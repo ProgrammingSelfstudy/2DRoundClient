@@ -19,7 +19,14 @@ from fb import Buf  # noqa: E402
 from csb import resource, pair  # noqa: E402
 
 
-def node(b, t):
+def color(b, field):
+    if field is None:
+        return [255, 255, 255, 255]
+    alpha, red, green, blue = b.b[field:field + 4]
+    return [red, green, blue, alpha]
+
+
+def node(b, t, styles=False):
     cn = b.string(b.field(t, 0))
     n = {"class": cn, "name": "", "pos": None, "scale": None, "anchor": None, "size": None, "res": [], "strings": [], "s9": None, "children": []}
     opt = b.field(t, 2)
@@ -37,7 +44,20 @@ def node(b, t):
                 for key, slot in (("pos", 7), ("scale", 8), ("anchor", 9), ("size", 11)):
                     v = pair(b, wt, slot)
                     n[key] = [round(v[0], 2), round(v[1], 2)] if v else None
-            if cn in ("ImageView", "Button"):
+                if styles:
+                    rotation = pair(b, wt, 2)
+                    if rotation and rotation[0] == rotation[1] and rotation[0]:
+                        n["angle"] = round(-rotation[0], 2)
+                    if cn == "Text" and (font := b.field(dt, 3)) is not None:
+                        n["textStyle"] = {"size": b.u32(font), "color": color(b, b.field(wt, 10))}
+                        outline, width = b.field(dt, 11), b.field(dt, 13)
+                        if outline is not None and b.b[outline] and width is not None:
+                            n["textStyle"]["outline"] = [color(b, b.field(dt, 12)), b.u32(width)]
+                    if cn == "Panel" and (fill := b.field(dt, 6)) is not None and b.u32(fill) == 1:
+                        rgba = color(b, b.field(dt, 3))
+                        opacity = b.field(dt, 7)
+                        n["fill"] = rgba[:3] + [b.b[opacity] if opacity is not None else 255]
+            if cn in ("ImageView", "Button") or (styles and cn == "Panel"):
                 cap_slot, size_slot, on_slot = (2, 3, 4) if cn == "ImageView" else (9, 10, 11)
                 c, z, e = b.field(dt, cap_slot), b.field(dt, size_slot), b.field(dt, on_slot)
                 if c is not None and e is not None:
@@ -62,13 +82,14 @@ def node(b, t):
     ch = b.field(t, 1)
     if ch is not None:
         base, cnt = b.vec(ch)
-        n["children"] = [node(b, b.table(base + 4 * k)) for k in range(cnt)]
+        n["children"] = [node(b, b.table(base + 4 * k), styles) for k in range(cnt)]
     return n
 
 
-def tree(path):
-    b = Buf(open(path, "rb").read())
-    return node(b, b.table(b.field(b.root(), 3)))
+def tree(path, *, styles=False):
+    with open(path, "rb") as source:
+        b = Buf(source.read())
+    return node(b, b.table(b.field(b.root(), 3)), styles)
 
 
 def show(n, ind=0):

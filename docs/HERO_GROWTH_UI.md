@@ -1,0 +1,41 @@
+# H5 英雄升星与进阶：原版对照
+
+## 调查结论
+
+原版 Lua 位于 `2DRoundAssets/source/restored-source/outputs/lua-restored-paths/0zWHhlnBORyiROK6lvI6VBn6vAbJRQqS/`。用 `pipeline/csb_tree.py` 核对了以下 CSB；运行时的星级、技能、材料列表和按钮文字由 Lua 填入，并非 CSB 中的占位文字。
+
+| 界面 | 原版 Lua → CSB | 原图和布局核对结果 |
+|---|---|---|
+| 升星 | `hero/view/hero_main_info_window.lua`、`hero_main_tab_upgrade_star_panel.lua` → `hero/hero_main_info_window.csb`、`hero/hero_main_tab_upgrade_star_panel.csb` | `tab_btn_2` 切换 `tab_container` 里的 680×360 页签，不开弹窗。`hero.plist` 用 `hero_info_tab_2`、`hero_info_24`；`common.plist` 用 `common_2019`（星/技能箭头）、`common_90017`（数值箭头）、`common_1097`（分隔线）、`common_90005`（消耗底图）、`common_1018`（升星按钮）、`common_1014`（红点）。`hero_model.lua:createStar` 使用 `common_90074/90075/90073`。`skill_item.lua` 使用 `common_1005/2018` 和 `resource/skillicon/`；6–10 星预览同一个槽位里第一个发生变化的非普攻技能。`param1..3` 按下一级 `partner_data.lua:attr_show` 显示，纯文案行没有左右值或箭头。 |
+| 选材 | 升星面板 `_onClickItemData` → `hero_controller.lua:openHeroUpgradeStarSelectPanel` → `hero/view/hero_upgrade_star_select_panel.lua` → `hero/hero_upgrade_star_select_panel.csb` | 点具体材料格才打开，不是 `hero_bag_window`，也不是按升星才打开。五列（128×140）、`HeroExhibitionItem` 0.9 倍，英魂也是可选格；`一键选取`、`确定` 及已选数量都在原节点。确定只回填当前格，点背景取消。`common.plist` 用 `common_1039/2007/2014/1024/1018/1017`。格子来自 `hero_exhibition_item.lua`：`common_1005`–`1010` 品质框、阵营与星级帧、`common_1043` 勾选、`common_90009` 锁、`common_90026` 来源入口，以及独立图 `resource/hero/txt_cn_hero_temp_01.png`。 |
+| 培养／进阶 | `hero_main_tab_train_panel.lua` → `hero/hero_main_tab_train_panel.csb`；`hero_break_panel.lua` → `hero/hero_break_panel.csb` | 培养页 CSB 已在 dev54；进阶窗口由培养打开。进阶沿用 `common_1039/2007/1024/1095/2008/90017/1018`、属性图标 `common_90021/90022/90023/90038`、物品图标及 `resource/bigbg/bigbg_3.png` 空技能画面。原版用已有的 `11016` 读下一阶属性。 |
+| 升星返还 | `mainui/mainui_controller.lua:handle12742` → `mainui/view/item_exhibition_view.lua`、`item_exhibition_list.lua` → `mainui/item_exhibition_view.csb` | 原版使用通用物品展示，不是祭坛的 `hero_reset_return_panel.csb`。使用 `levupgrade.plist` 的 `levupgrade_1/3/5`、`txt_cn_common_notice`、原物品格图；标题效果是 `E51020`，格子出现效果是 `E50104`。 |
+
+dev54 已有详情窗口、培养页、公共/英雄/升级图集，以及 `txt_cn_hero_temp_01`。`HeroExhibitionItem:setDefaultHead` 实际走原版 `resource/item/`，并不走 `resource/headicon/`：随机材料英雄按 `random_hero_icon` 使用 `29999.png`，英魂按 `item_data` 使用原物品图标。有指定英雄的材料格仍用该英雄的原头像。进阶空图和返还的两个效果在原提取源中有，但 dev54 未发布。
+
+H5 的配方和可消耗条件以现有 `herogrowthrules.ts`、`herogrowthdata.ts`、服务端返回的英雄和库存为准。原版 `attr_show`、技能槽号、材料来源展示等不用于决定合法性；不把 Lua 中与 H5 不同的配方带进请求。
+
+## 打包与交接
+
+本次合并包位于 `/tmp/hero-growth-release.XX9HPC/dev54-growth`；`fragment` 是独立叠加包。新增 137 条资源路径：4 份 CSB 转换（升星、选材、进阶、物品展示）、1 份 `tables/hero_growth_ui.json`、125 张技能图标、1 张 `bg/bigbg_3.webp`、`E51020` 和 `E50104` 的骨骼、图集、原贴图各一份。合并后的清单共有 9,955 条，`apply_release_overlay.py` 已逐文件校验长度和哈希；另核对了 743 条界面依赖路径、CSB 节点、图集帧和返还 `action3`。没有覆盖或发布已有 dev54。
+
+从客户端工作目录重建（`python3` 需安装 Pillow）：
+
+```sh
+ASSETS="$HOME/Documents/code/2DRoundAssets"
+WORK="$(mktemp -d)"
+python3 -I pipeline/build_hero_growth_ui.py \
+  "$ASSETS/source/restored-source" "$ASSETS/build/dev54" "$WORK/fragment"
+mkdir "$WORK/tables"
+cp -R "$ASSETS/build/dev54" "$WORK/base"
+python3 -B pipeline/apply_release_overlay.py \
+  "$WORK/base" "$WORK/fragment" "$WORK/tables" "$WORK/dev54-growth"
+```
+
+复制基础包是为避免沙箱禁止对只读目录建立硬链接；允许硬链接时可直接把基础包路径交给合并脚本。转包脚本也能从相邻的 `source/decrypted-images.zip` 读取尚未解包的原素材，并按解密索引验 SHA-256。协调者验收时须同时使用新 H5 客户端和合并包；没有升星布局与展示表的旧清单不会显示升星页签，也不会回退到绘制弹窗。
+
+## 缺项与验证
+
+- 四份 CSB 和可定位的原图均已找到。原版 `partner_data.lua` 在部分 15–20 星记录引用 `509104/509204/509304/509404`（`10504`）和 `227104/227204/227304`（`50501`），但原 `skill_data*.lua` 无这些技能定义，无法确定对应原图。遇到这些配置时不显示该技能预览，不用猜测图标或自绘素材顶替。
+- 祭坛和材料获取跳转不属于现有 H5 功能：保留原按钮/入口和位置，点击提示暂未开放。培养页现有的 H5「技能预览」快捷入口仍可用，改用原 `common_1017` 按钮图；它不冒充原版培养页节点。
+- `web/test/herogrowth.test.ts` 原断言不变；新增测试覆盖对比行、技能槽和一键选取。升星相关 6 项、带合并包和本机抓包夹具的 `npm test` 全部 55 项、资源脚本回归 7 项、Cocos TypeScript 检查均通过。未启动服务，未做真机画面对拍或 H5 应用构建。
