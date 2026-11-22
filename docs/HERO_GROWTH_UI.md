@@ -19,6 +19,8 @@ H5 的配方和可消耗条件以现有 `herogrowthrules.ts`、`herogrowthdata.t
 
 - 两个材料格的名称在头像框下方，原先不在卡片的 `TOUCH_END` 命中范围内，点名称会落到底层的输入拦截。现在整个材料格（头像、计数、名称）共用同一命中区，原布局位置不变。浏览器网络面板中的选材布局请求是清单对应的 `f/<哈希前两位>/<哈希>.json`，不是逻辑路径。
 - 点头像能请求布局，但选材窗首次渲染时，原版 CSB 背景填色用的 Cocos 内置 `white-texture`（2×2 RGBA、`Uint8Array`）被动态图集当成 `TexImageSource` 传给 WebGL2，触发 `texSubImage2D` 重载错误。勾选遮罩也用同一纹理。现在将同样的像素放进 `HTMLCanvasElement` 后再交给 Cocos，保留填色和透明度，不改 CDN 图片，也不关动态图集。
+- 升星按钮上的富文本默认参与触摸命中。如果按下在文字内，松手稍微移到文字外但仍在按钮图内，Cocos 会取消该触点，原按钮收不到 `TOUCH_END`。升星文字和消耗提示现在只负责显示，点击仍由原图的 `up_btn` 处理。
+- 提交前复核材料失败或请求结果未确认时，若同步后目标英雄的成长状态未变，则不重建详情页、保留选材草稿。成功时仍由 `11002` 和 `11006` 更新英雄列表，再由 `11005` 确认并重绘升星页，`11063` 刷新实际属性。
 
 ## 打包与交接
 
@@ -47,3 +49,14 @@ python3 -B pipeline/apply_release_overlay.py \
 - 祭坛和材料获取跳转不属于现有 H5 功能：保留原按钮/入口和位置，点击提示暂未开放。培养页现有的 H5「技能预览」快捷入口仍可用，改用原 `common_1017` 按钮图；它不冒充原版培养页节点。
 - `web/test/herogrowth.test.ts` 原断言不变；现有测试覆盖对比行、技能槽和一键选取。带新合并包和本机抓包夹具的 `npm test` 全部 55 项、资源脚本回归 8 项、Cocos TypeScript 检查均通过。
 - 用 Cocos 3.8.8 节点事件及动态图集代码做离线回归（WebGL 调用及服务端回包用夹具）：两格均能打开原版五列选材窗，勾选、取消和分组回填正常，材料齐全后发出的 `11005` 包分别包含指定英雄、通用英雄和英魂。两种遮罩共用的填色纹理仍能进动态图集。未启动服务或构建 H5，Chrome 联机对拍由协调者完成。
+
+`web/test/herogrowthflow.test.ts` 使用真实 Cocos 3.8.8 触摸分派和富文本命中逻辑，渲染与服务端回包由夹具代替。它覆盖从英雄列表进入详情、选齐一个指定英雄和六个通用英雄、跨文字边缘点击、`11005` 的两个材料数组、拒绝与重同步保留草稿，以及成功推送后的星级、战力、属性对比和新材料格。无需启动服务。在 `web/` 下运行：
+
+```sh
+COCOS_JS_DIR=/path/to/mini/build/web-mobile/cocos-js \
+COCOS_TYPESCRIPT=/path/to/typescript/lib/typescript.js \
+HERO_GROWTH_RELEASE=/path/to/dev54-growth \
+node --experimental-strip-types --no-warnings --test test/herogrowthflow.test.ts
+```
+
+也可带同样的三个环境变量运行 `npm test`；未设置时跳过这项外部夹具测试。抓包目录不在默认位置时，可用 `CAPTURES` 指向实际的 `testdata/captures`。

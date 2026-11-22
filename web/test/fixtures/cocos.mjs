@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runInThisContext } from "node:vm";
+
+const WIDTH = 720, HEIGHT = 1280;
+const SCRIPTS = fileURLToPath(new URL("../../../mini/assets/scripts/", import.meta.url));
+
+class Element extends EventTarget {
+  constructor(tag = "") { super(); this.tagName = tag.toUpperCase(); }
+  appendChild(child) { child.parentNode = this; return child; }
+  removeChild(child) { child.parentNode = null; }
+  getAttribute() { return null; }
+  setAttribute() {}
+  getBoundingClientRect() { return { x: 0, y: 0, width: WIDTH, height: HEIGHT, left: 0, top: 0 }; }
+  style = {};
+  width = WIDTH;
+  height = HEIGHT;
+}
+
+class HTMLCanvasElement extends Element {
+  constructor() { super("canvas"); }
+  getContext() {
+    return { fillRect() {}, createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }), putImageData() {} };
+  }
+}
+
+class HTMLImageElement extends Element { constructor() { super("img"); } }
+
+function installDOM() {
+  const elements = { GameDiv: new Element("div"), Cocos3dGameContainer: new Element("div"), GameCanvas: new HTMLCanvasElement() };
+  elements.GameDiv.appendChild(elements.Cocos3dGameContainer).appendChild(elements.GameCanvas);
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Chrome/140.0.0.0", appVersion: "Mac", platform: "MacIntel", language: "en-US" } });
+  Object.assign(globalThis, {
+    window: globalThis, self: globalThis, HTMLCanvasElement, HTMLImageElement, Image: HTMLImageElement,
+    HTMLElement: Element, Element, HTMLVideoElement: class extends Element {},
+    location: new URL("file:///fixture/index.html"),
+    screen: Object.assign(new EventTarget(), { width: WIDTH, height: HEIGHT, orientation: { type: "portrait-primary" } }),
+    innerWidth: WIDTH, innerHeight: HEIGHT, devicePixelRatio: 1,
+    addEventListener() {}, removeEventListener() {}, requestAnimationFrame() {}, cancelAnimationFrame() {},
+    document: Object.assign(new EventTarget(), {
+      body: new Element("body"), head: new Element("head"), documentElement: new Element("html"),
+      createElement: tag => tag === "canvas" ? new HTMLCanvasElement() : new Element(tag),
+      getElementById: id => elements[id], querySelector: () => null, getElementsByTagName: () => [],
+    }),
+  });
+}
+
+async function loadEngine(entry) {
+  const modules = new Map();
+  let registration;
+  globalThis.System = { register(dependencies, declare) { registration = { dependencies, declare }; } };
+  async function load(filename) {
+    if (modules.has(filename)) return modules.get(filename);
+    runInThisContext(readFileSync(filename, "utf8"), { filename });
+    const { dependencies, declare } = registration;
+    const exports = {};
+    modules.set(filename, exports);
+    const sibling = name => load(resolve(dirname(filename), name));
+    const instance = declare((key, value) => {
+      if (typeof key === "object") Object.assign(exports, key);
+      else exports[key] = value;
+      return value;
+    }, { meta: { url: filename }, import: sibling });
+    for (const [index, dependency] of dependencies.entries()) instance.setters[index]?.(await sibling(dependency));
+    await instance.execute();
+    return exports;
+  }
+  return load(entry);
+}
+
+function stubRendering(cc) {
+  const skipRendering = () => {};
+  for (const component of [cc.Label, cc.Sprite]) {
+    for (const hook of ["__preload", "onEnable", "onDisable", "onDestroy", "_flushAssembler", "updateMaterial"]) {
+      component.prototype[hook] = skipRendering;
+    }
+  }
+  cc.Label.prototype.updateRenderData = function () {
+    this.node.getComponent(cc.UITransform).setContentSize(this.string.length * this.fontSize, this.lineHeight);
+  };
+  class Graphics extends cc.Component { rect() {} fill() {} }
+  class Mask extends cc.Component { static Type = cc.Mask.Type; }
+  class Skeleton extends cc.Component {}
+  return { ...cc, Graphics, Mask, sp: { ...cc.sp, Skeleton } };
+}
+
+export async function cocosFixture({ engineDir, typescriptPath, releaseDir }) {
+  installDOM();
+  const cc = await loadEngine(resolve(engineDir, "cc.js"));
+  const engine = stubRendering(cc);
+  const typescript = createRequire(import.meta.url)(resolve(typescriptPath));
+  const manifest = JSON.parse(readFileSync(resolve(releaseDir, "manifest.web.json"), "utf8"));
+  const files = new Map(Object.values(manifest.files).map(meta => [`/cdn/f/${meta.hash.slice(0, 2)}/${meta.hash}.${meta.ext}`, meta]));
+  globalThis.fetch = async url => {
+    if (url.startsWith("/loginapi/")) return Response.json({ cdn_base: "/cdn", release: { version: manifest.version, manifest_url: "/manifest.web.json" } });
+    if (url === "/manifest.web.json") return Response.json(manifest);
+    assert.ok(files.has(url), `Unexpected fixture request: ${url}`);
+    return new Response(readFileSync(resolve(releaseDir, url.slice("/cdn/".length))));
+  };
+  cc.assetManager.loadRemote = (url, _options, done) => {
+    const meta = files.get(url);
+    assert.ok(meta, `Missing image in fixture: ${url}`);
+    const image = Object.assign(new HTMLImageElement(), { width: meta.w, height: meta.h, src: url, complete: true });
+    done(null, new cc.ImageAsset(image));
+  };
+  cc.builtinResMgr.init();
+
+  const modules = new Map();
+  function loadSource(filename) {
+    if (modules.has(filename)) return modules.get(filename);
+    if (filename === resolve(SCRIPTS, "spine.ts")) return { spineData: async () => ({}), setModel() {}, playSpine() {} };
+    const { outputText } = typescript.transpileModule(readFileSync(filename, "utf8"), {
+      fileName: filename, compilerOptions: { module: typescript.ModuleKind.CommonJS, target: typescript.ScriptTarget.ES2020 },
+    });
+    const exports = {};
+    modules.set(filename, exports);
+    const source = runInThisContext(`(function(require, exports) {${outputText}\n})`, { filename });
+    source(name => name === "cc" ? engine : loadSource(resolve(dirname(filename), `${name}.ts`)), exports);
+    return exports;
+  }
+  const load = name => loadSource(resolve(SCRIPTS, `${name}.ts`));
+  await load("cdn").loadRelease();
+  const scene = new cc.Scene("fixture");
+  const camera = {
+    visibility: cc.Layers.Enum.UI_2D, priority: 0, systemWindowId: 0,
+    screenToWorld(output, point) { output.set(point.x - WIDTH / 2, point.y - HEIGHT / 2, 0); },
+  };
+  scene._renderScene = { cameras: [camera] };
+  cc.director._root = { batcher2D: { getFirstRenderCamera: () => camera } };
+  cc.director._scene = scene;
+  scene._updateScene();
+  scene._activeInHierarchy = true;
+  const canvas = new cc.Node("Canvas");
+  canvas.layer = cc.Layers.Enum.UI_2D;
+  scene.addChild(canvas);
+
+  let touchId = 0;
+  function tap(node, startX = 0, endX = startX) {
+    const { x, y } = node.worldPosition;
+    const touch = new cc.Touch(x + WIDTH / 2 + startX, y + HEIGHT / 2, ++touchId);
+    for (const type of [cc.Input.EventType.TOUCH_START, cc.Input.EventType.TOUCH_END]) {
+      if (type === cc.Input.EventType.TOUCH_END) touch.setTouchInfo(touchId, x + WIDTH / 2 + endX, y + HEIGHT / 2);
+      const event = new cc.EventTouch([touch], true, type);
+      event.touch = touch;
+      cc.input._emitEvent(event);
+    }
+  }
+  async function settle() {
+    for (let frame = 0; frame < 4; frame++) {
+      await new Promise(resolve => setImmediate(resolve));
+      cc.CCObject._deferredDestroy();
+    }
+  }
+  return { cc, canvas, load, tap, settle };
+}
+
+export function findActive(root, name) {
+  if (!root.activeInHierarchy) return undefined;
+  if (root.name === name) return root;
+  for (const child of root.children) {
+    const found = findActive(child, name);
+    if (found) return found;
+  }
+  return undefined;
+}

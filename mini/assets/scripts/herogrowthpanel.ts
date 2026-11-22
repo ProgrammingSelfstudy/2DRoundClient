@@ -108,6 +108,7 @@ export function drawGrowthStars(parent: Node, star: number, spacing = 32) {
 
 function costLabel(parent: Node, name: string, fontSize: number) {
   const text = uiNode(parent, name, 0, 0, 0, 0).addComponent(RichText);
+  text.handleTouchEvent = false;
   text.fontSize = text.lineHeight = fontSize;
   text.horizontalAlign = HorizontalTextAlignment.CENTER;
   return text;

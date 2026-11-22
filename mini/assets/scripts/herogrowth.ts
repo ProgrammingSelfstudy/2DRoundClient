@@ -39,9 +39,9 @@ export function heroGrowth(app: App, openOwned: (detail: HeroDetail, hero: HeroI
     if (id === 22) return store.assets.heroExp;
     return store.items.filter(item => item.base_id === id).reduce((total, item) => total + item.quantity, 0);
   };
-  const redraw = (d: HeroDetail, h: HeroInfo) => {
+  const redraw = (d: HeroDetail, h: HeroInfo, onlyIfChanged = false) => {
     const current = find(h);
-    if (!d.isShowing(h)) return undefined;
+    if (!d.isShowing(h) || (onlyIfChanged && current && sameState(h, current))) return undefined;
     if (current) attempt(app, () => openOwned(d, current));
     else d.close();
     return current;
@@ -61,7 +61,7 @@ export function heroGrowth(app: App, openOwned: (detail: HeroDetail, hero: HeroI
         const current = find(h), payload = request();
         if (!current || !sameState(h, current) || !payload) {
           dialog?.close();
-          redraw(d, h);
+          redraw(d, h, starUp);
           app.toast("英雄或材料已更新，请重新选择");
           return;
         }
@@ -77,7 +77,7 @@ export function heroGrowth(app: App, openOwned: (detail: HeroDetail, hero: HeroI
           try {
             await app.ensureConnected();
             await Promise.all([store.refreshHeroes(), readBag()]);
-            redraw(d, h);
+            redraw(d, h, starUp);
           } catch (err) {
             console.warn("hero growth refresh:", (err as Error).message);
           }
