@@ -1,0 +1,15 @@
+{
+  "send": {
+    "13550": [
+      {"name": "view", "type": "uint8"},
+      {"name": "career", "type": "uint8"}
+    ]
+  },
+  "recv": {
+    "13550": [
+      {"name": "code", "type": "uint8"},
+      {"name": "msg", "type": "string"},
+      {"name": "data", "type": "string"}
+    ]
+  }
+}

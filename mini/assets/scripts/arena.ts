@@ -1,25 +1,25 @@
 import { Node } from "cc";
 import { attempt, type App } from "./app";
 import {
-  ARENA_COMBAT, ARENA_DEFENSE, ARENA_LEVEL, arenaApi, arenaAttemptCost, arenaChestStatus, arenaRefreshSeconds, arenaResult,
-  arenaTicketCount, type ArenaLobby, type ArenaOpponent, type ArenaRewards, type Ranking,
+  ARENA_COMBAT, ARENA_DEFENSE, ARENA_LEVEL, ARENA_UI, arenaApi, arenaAttemptCost, arenaChestStatus, arenaRefreshSeconds,
+  arenaResult, arenaTicketCount, type ArenaArt, type ArenaLobby, type ArenaOpponent, type ArenaRewards, type Ranking,
 } from "./arenadata";
-import { arenaButton, buildArenaPage } from "./arenapage";
-import { buildArenaOpponent, buildArenaPurchase, buildArenaRank, buildArenaReports, buildArenaResult, buildArenaRewards } from "./arenapanels";
+import { buildArenaPage } from "./arenapage";
+import { buildArenaOpponent, buildArenaPurchase, buildArenaReports, buildArenaResult, buildArenaStats } from "./arenapanels";
+import { buildGlobalRank, buildRankMenu } from "./arenarank";
+import { BATTLE, arenaLine, arenaTap } from "./arenawidgets";
 import { Feed, runFight } from "./battleflow";
 import { buildBattleScene } from "./battlescene";
 import { hasFile, loadJson } from "./cdn";
-import { chapterMap, H, W } from "./design";
+import { H, W } from "./design";
 import type { FormationFeature } from "./formation";
-import type { PartnerTable } from "./herocell";
+import { WHITE, uiImage } from "./moduleui";
 import type { Msg } from "./shared/proto/codec";
 import { blockInput } from "./ui";
 
 const OK = 1;
 const REFRESH_COOLDOWN = 3;
-const itemFallback: Record<number, string> = {
-  1: "贝里", 8: "竞技声望", 22: "英雄经验", 10002: "远航刷新券", 10403: "高级召唤券", 37002: "高级探宝券", 14001: "强者招募令",
-};
+const CHALLENGE_RESULT = 20210, REPLAY_END = 20006;
 
 export function arenaFeature(app: App, formation: FormationFeature) {
   const { session, store, windows } = app;
@@ -27,50 +27,49 @@ export function arenaFeature(app: App, formation: FormationFeature) {
   const tap = (f: () => Promise<unknown>) => attempt(app, f);
   const tickets = () => arenaTicketCount(store.items);
   let opened = false, busy = false, fighting = false, generation = 0, rankGeneration = 0;
-  let lobby: ArenaLobby | null = null, rewardState: ArenaRewards | null = null, selected: ArenaOpponent | null = null;
+  let lobby: ArenaLobby | null = null, rewardState: ArenaRewards | null = null;
+  let settlement: Msg | undefined;
   let refreshUntil = 0;
   let tick: ReturnType<typeof setInterval> | undefined;
-  let skipBattle: (() => void) | undefined;
-  let partners: PartnerTable | null = null;
+  let skipNext = false, reportAttention = Number(session.last.get(20223)?.flag) === 1;
+  let endPlayback: (() => void) | undefined;
+  let artwork: Promise<ArenaArt> | undefined;
+  const art = () => artwork ??= loadJson<ArenaArt>(ARENA_UI).catch(e => { artwork = undefined; throw e; });
 
-  async function itemNames() {
-    const items = await loadJson<Record<string, [string]>>("tables/items.json").catch(() => null);
-    return (bid: number) => items?.[bid]?.[0] ?? itemFallback[bid] ?? `道具 ${bid}`;
-  }
-
-  const page = windows.define("popup", async parent => {
-    partners = await loadJson<PartnerTable>("tables/partners.json").catch(() => null);
-    const p = buildArenaPage(parent, partners, {
-      close, refresh: () => tap(refresh), retry: () => tap(retry), defense: () => tap(defense),
-      buy: () => tap(openPurchase), rewards: () => tap(openRewards), reports: () => tap(openReports),
-      rank: () => tap(() => openRank(true)), detail: opponent => tap(() => openOpponent(opponent)),
-    });
-    const stopBag = store.watch("bag", paint);
-    const stopAssets = store.watch("assets", paint);
-    p.root.once(Node.EventType.NODE_DESTROYED, () => {
-      opened = false;
-      ++generation;
-      clearInterval(tick);
-      stopBag();
-      stopAssets();
-    });
-    return p;
-  }, w => w.show(false));
-  const detail = windows.define("popup", async parent => buildArenaOpponent(parent, partners, () => detail.hide(), () => tap(challenge)), w => w.show(false));
-  const purchase = windows.define("popup", async parent => buildArenaPurchase(parent, () => purchase.hide(), () => tap(buy)), w => w.show(false));
-  const rewards = windows.define("popup", async parent => buildArenaRewards(parent, await itemNames(), () => rewards.hide(), count => tap(() => claim(count))), w => w.show(false));
-  const reports = windows.define("popup", async parent => buildArenaReports(parent, () => reports.hide(), id => tap(() => replay(id))), w => w.show(false));
-  const result = windows.define("popup", async parent => buildArenaResult(parent, await itemNames(), () => result.hide(), id => tap(() => replay(id))), w => w.show(false));
-  const rank = windows.define("popup", async parent => {
-    const stages = await loadJson<Record<string, [string]>>("tables/dungeons.json").catch(() => null);
-    return buildArenaRank(parent, id => stages?.[id]?.[0] ?? `关卡 ${id}`, () => rank.hide(), kind => tap(() => loadRank(kind)));
+  const page = windows.define("popup", async parent => buildArenaPage(parent, await art(), {
+    close, refresh: () => tap(refresh), defense: () => tap(defense), buy: () => tap(openPurchase),
+    reports: () => tap(openReports), rank: () => tap(openArenaRank),
+    detail: o => tap(() => openOpponent(o)), challenge: o => tap(() => selectOpponent(o)),
+    chest: count => tap(() => openChest(count)), skip: () => tap(toggleSkip),
+    unavailable: () => app.toast("暂未开放"),
+  }), w => w.show(false));
+  const detail = windows.define("popup", parent => buildArenaOpponent(parent, () => detail.hide(), o => tap(() => selectOpponent(o))), w => w.show(false));
+  const purchase = windows.define("popup", parent => buildArenaPurchase(parent, () => purchase.hide(), count => tap(() => buy(count))), w => w.show(false));
+  const reports = windows.define("popup", parent => buildArenaReports(parent, () => reports.hide(), id => tap(() => replay(id))), w => w.show(false));
+  const result = windows.define("popup", async parent => buildArenaResult(parent, await art(), () => result.hide(), () => tap(openStats)), w => {
+    stats.hide();
+    w.show(false);
+    settlement = undefined;
+  });
+  const stats = windows.define("popup", parent => buildArenaStats(parent, () => stats.hide()), w => w.show(false));
+  const rankMenu = windows.define("popup", parent => buildRankMenu(parent, () => rankMenu.hide(), kind => tap(() => openBoard(kind)),
+    () => app.toast("跨服排行榜暂未开放")), w => { ++rankGeneration; w.show(false); });
+  const globalRank = windows.define("popup", async parent => {
+    const stages = await loadJson<Record<string, [string]>>("tables/dungeons.json");
+    return buildGlobalRank(parent, id => stages[id]?.[0] ?? `关卡 ${id}`, () => globalRank.hide());
   }, w => { ++rankGeneration; w.show(false); });
+
   const battle = windows.define("popup", async parent => {
-    const scene = await buildBattleScene(parent);
+    const scene = await buildBattleScene(parent, "battle");
     blockInput(scene.root, W, H);
-    const skip = arenaButton(scene.root, "查看结算", W - 117, 100, 186, 88, () => skipBattle?.());
-    return { root: scene.root, scene, skip };
-  }, w => w.scene.stop());
+    const [skip, exit] = await Promise.all([
+      uiImage(scene.root, "arena_skip", BATTLE, "battle_10028.png", W - 41, H / 2 + 175, 78, 49, [20, 24, 1, 2]),
+      uiImage(scene.root, "arena_exit_replay", BATTLE, "battle_exit.png", W - 60, H - 140),
+    ]);
+    arenaLine(skip, "skip_label", "跳过", 39, 24, 74, 24, WHITE);
+    for (const button of [skip, exit]) arenaTap(button, () => endPlayback?.());
+    return { root: scene.root, scene, skip, exit };
+  }, w => { w.scene.stop(); w.scene.show(false); });
 
   const current = (at: number) => opened && at === generation;
   const cooldown = () => arenaRefreshSeconds(refreshUntil / 1000, performance.now() / 1000);
@@ -78,21 +77,33 @@ export function arenaFeature(app: App, formation: FormationFeature) {
 
   function paint() {
     if (!opened) return;
-    page.ready()?.setControls(lobby, busy, tickets(), cooldown());
+    page.ready()?.setControls(lobby, tickets(), cooldown());
     const offer = purchase.ready();
-    if (offer?.root.active) offer.set(store.assets.gold, tickets(), busy);
-    const chests = rewards.ready();
-    if (chests?.root.active && rewardState) chests.set(rewardState, busy);
+    if (offer?.root.active) offer.set(store.assets.gold, busy);
+  }
+  function markReports(on: boolean) {
+    reportAttention = on;
+    page.ready()?.reportAttention(on);
   }
 
   function close() {
     ++generation;
     ++rankGeneration;
     opened = busy = false;
-    lobby = rewardState = selected = null;
+    lobby = rewardState = null;
     clearInterval(tick);
-    for (const win of [page, detail, purchase, rewards, reports, result, rank, battle]) win.hide();
+    for (const win of [page, detail, purchase, reports, result, stats, rankMenu, globalRank, battle]) win.hide();
   }
+
+  const stopBag = store.watch("bag", paint);
+  const stopAssets = store.watch("assets", paint);
+  const stopReports = session.on(20223, row => markReports(Number(row.flag) === 1));
+  windows.layer("popup").once(Node.EventType.NODE_DESTROYED, () => {
+    close();
+    stopBag();
+    stopAssets();
+    stopReports();
+  });
 
   async function exclusive(work: (at: number) => Promise<void>) {
     if (busy || !opened) return;
@@ -113,73 +124,79 @@ export function arenaFeature(app: App, formation: FormationFeature) {
       const next = await api.lobby();
       if (!current(at)) return;
       lobby = next;
-      refreshUntil = performance.now() + Math.min(REFRESH_COOLDOWN,
-        arenaRefreshSeconds(next.standing.refreshAt, Date.now() / 1000)) * 1000;
-      p.setLobby(lobby, "");
+      const wait = arenaRefreshSeconds(next.standing.refreshAt, Date.now() / 1000);
+      refreshUntil = performance.now() + Math.min(REFRESH_COOLDOWN, wait) * 1000;
+      await p.setLobby(lobby, "");
     } catch (e) {
       if (!current(at)) return;
       console.warn("竞技场列表", e);
       lobby = null;
-      p.setLobby(null, "竞技场资料加载失败");
+      await p.setLobby(null, "竞技场资料加载失败，请刷新");
     }
     paint();
   }
 
-  async function retry() {
-    const at = generation;
-    try {
-      await exclusive(syncLobby);
-    } catch (e) {
-      if (current(at)) {
-        page.ready()?.setLobby(null, "连接失败，请重试");
-        throw e;
-      }
+  async function syncRewards(at: number) {
+    const state = await api.rewards();
+    if (current(at)) {
+      rewardState = state;
+      page.ready()?.setRewards(state, skipNext);
     }
   }
 
   async function open() {
     if (opened) return;
-    if (store.role.lev < ARENA_LEVEL) {
-      app.toast(`竞技场需达到 ${ARENA_LEVEL} 级`);
-      return;
-    }
+    if (store.role.lev < ARENA_LEVEL) { app.toast(`竞技场需达到 ${ARENA_LEVEL} 级`); return; }
+    if (!hasFile(ARENA_UI)) { app.toast("当前资源版本缺少竞技场素材"); return; }
     close();
     opened = true;
     const at = generation;
-    const p = await page.front();
-    if (!current(at)) return;
-    p.setLobby(null, "");
-    p.show(true);
-    tick = setInterval(paint, 250);
-    await retry();
+    try {
+      const p = await page.front();
+      if (!current(at)) return;
+      await p.setLobby(null, "正在加载竞技场…");
+      if (!current(at)) return;
+      p.setTab(0);
+      p.setRewards(null, false);
+      p.reportAttention(reportAttention);
+      p.show(true);
+      tick = setInterval(paint, 500);
+      await exclusive(readArena);
+    } catch (e) {
+      if (!current(at)) return;
+      if (!page.ready()?.root.active) close();
+      else if (!lobby) await page.ready()!.setLobby(null, "竞技场资料加载失败，请刷新");
+      throw e;
+    }
+  }
+
+  async function readArena(at: number) {
+    await Promise.all([syncLobby(at), syncRewards(at).catch(error => console.warn("竞技场宝箱", error))]);
   }
 
   async function refresh() {
-    if (cooldown() > 0 || !lobby) return;
+    const remaining = cooldown();
+    if (lobby && remaining > 0) { app.toast(`请在${remaining}秒后刷新`); return; }
     await exclusive(async at => {
-      const reply = await api.refresh();
-      if (!current(at)) return;
-      if (Number(reply.code) !== OK) app.toast(String(reply.msg || "刷新失败"));
-      await syncLobby(at);
+      if (lobby) {
+        const reply = await api.refresh();
+        if (!current(at)) return;
+        if (Number(reply.code) !== OK) app.toast(String(reply.msg || "刷新失败"));
+      }
+      await readArena(at);
     });
   }
 
   async function defense() {
-    if (busy || !lobby) return;
-    const at = generation;
-    await app.ensureConnected();
-    if (current(at)) await formation.open(undefined, { kind: ARENA_DEFENSE, onlyTab: "竞技场防守", isOpen: () => current(at) });
+    await exclusive(at => formation.open(undefined, { kind: ARENA_DEFENSE, onlyTab: "竞技场防守", isOpen: () => current(at) }));
   }
 
   async function openOpponent(o: ArenaOpponent) {
     await exclusive(async at => {
-      const w = await detail.front();
-      if (!current(at)) return;
       try {
-        const entry = await api.detail(o);
+        const [w, entry] = await Promise.all([detail.front(), api.detail(o)]);
         if (!current(at)) return;
-        selected = entry;
-        w.set(entry, attemptCost());
+        w.set(entry);
         w.show(true);
       } catch (e) {
         if (!current(at)) return;
@@ -190,144 +207,209 @@ export function arenaFeature(app: App, formation: FormationFeature) {
     });
   }
 
-  async function openPurchase() {
-    if (busy || !opened) return;
-    const at = generation;
-    const w = await purchase.front();
-    if (!current(at)) return;
-    w.show(true);
-    paint();
+  function available(o: ArenaOpponent) {
+    const entry = lobby?.opponents.find(row => row.slot === o.slot && row.id === o.id && row.server === o.server);
+    if (!entry) { app.toast("对手已变化，请刷新列表"); return false; }
+    if (entry.fought) { app.toast("已经挑战过该对手"); return false; }
+    if (attemptCost() === "none") { app.toast("挑战次数不足"); return false; }
+    return true;
   }
 
-  async function buy() {
-    const w = purchase.ready();
+  async function selectOpponent(o: ArenaOpponent) {
+    if (busy || !opened || !available(o)) return;
     await exclusive(async at => {
-      if (!w?.root.active) return;
-      const reply = await api.buy();
+      detail.hide();
+      await formation.open(() => challenge(o), {
+        kind: 0, onlyTab: "队伍", arenaAttack: true, isOpen: () => current(at),
+      });
+    });
+  }
+
+  async function openPurchase() {
+    if (!opened || busy) return;
+    const at = generation;
+    const w = await purchase.front();
+    if (current(at)) w.open(store.assets.gold);
+  }
+
+  async function buy(count: number) {
+    if (!count) { app.toast("钻石不足"); return; }
+    await exclusive(async at => {
+      if (!purchase.ready()?.root.active) return;
+      const reply = await api.buy(count);
       if (!current(at)) return;
       if (Number(reply.code) !== OK) { app.toast(String(reply.msg || "钻石不足")); return; }
       purchase.hide();
-      app.toast("已购买 1 张竞技挑战券");
+      app.toast(String(reply.msg || "购买成功"));
       await syncLobby(at);
     });
   }
 
-  async function openRewards() {
+  async function openChest(count: number) {
+    if (busy || !opened) return;
+    if (!rewardState || arenaChestStatus(count, rewardState) !== "ready") {
+      page.ready()?.previewChest(count);
+      return;
+    }
     await exclusive(async at => {
-      const [w, state] = await Promise.all([rewards.front(), api.rewards()]);
+      const reply = await api.claim(count);
       if (!current(at)) return;
-      rewardState = state;
-      w.show(true);
-      paint();
+      app.toast(String(reply.msg || (Number(reply.code) === OK ? "领取成功" : "领取失败")));
+      if (Number(reply.code) === OK) await session.request(10500, {}, 10500);
+      if (current(at)) await syncRewards(at);
     });
   }
 
-  async function claim(count: number) {
-    if (!rewardState || arenaChestStatus(count, rewardState) !== "ready") return;
-    await exclusive(async at => {
-      if (!rewards.ready()?.root.active) return;
-      try {
-        const reply = await api.claim(count);
-        if (!current(at)) return;
-        app.toast(String(reply.msg || (Number(reply.code) === OK ? "领取成功" : "领取失败")));
-        if (Number(reply.code) === OK) await session.request(10500, {}, 10500); // apply the chest item to the H5 backpack
-      } finally {
-        if (current(at)) {
-          const state = await api.rewards();
-          if (current(at)) rewardState = state;
-        }
-      }
-    });
+  async function toggleSkip() {
+    const at = generation;
+    const { skipCount } = await art();
+    if (!current(at) || busy) return;
+    if ((rewardState?.fights ?? 0) < skipCount) {
+      app.toast(`本赛季中挑战达${skipCount}次后可跳过战斗`);
+      return;
+    }
+    skipNext = !skipNext;
+    page.ready()?.setRewards(rewardState, skipNext);
   }
 
   async function openReports() {
     await exclusive(async at => {
       const [w, entries] = await Promise.all([reports.front(), api.reports()]);
       if (!current(at)) return;
-      w.set(entries);
+      await w.set(entries, store.role);
+      if (!current(at)) return;
+      markReports(false);
       w.show(true);
     });
   }
 
-  async function openRank(fromArena = false) {
-    if (fromArena && (busy || !opened)) return;
-    const at = ++rankGeneration;
-    const w = await rank.front();
-    if (at !== rankGeneration) return;
-    w.show(true);
-    await loadRank(fromArena ? 5 : 6);
+  async function openArenaRank() {
+    if (!opened || busy) return;
+    const p = page.ready()!;
+    p.setTab(1);
+    await p.rank.set(null, store.role, "正在加载排行…");
+    try {
+      await exclusive(async at => {
+        const data = await api.rank(5);
+        if (current(at)) await p.rank.set(data, store.role, "");
+      });
+    } catch (e) {
+      if (!opened) return;
+      await p.rank.set(null, store.role, "排行榜加载失败，请点榜单重试");
+      throw e;
+    }
   }
 
-  async function loadRank(kind: Ranking) {
-    const w = rank.ready();
-    if (!w?.root.active) return;
+  async function openRank() {
+    if (!hasFile(ARENA_UI)) { app.toast("当前资源版本缺少排行榜素材"); return; }
     const at = ++rankGeneration;
-    w.set(kind, null, "正在加载排行…");
+    const menu = await rankMenu.front();
+    if (at !== rankGeneration) return;
+    await menu.set([]);
+    if (at !== rankGeneration) return;
+    menu.show(true);
+    await app.ensureConnected();
+    if (at !== rankGeneration) return;
+    const leaders = await api.rankLeaders();
+    if (at === rankGeneration) await menu.set(leaders);
+  }
+
+  async function openBoard(kind: Ranking) {
+    const at = ++rankGeneration;
+    const w = await globalRank.front();
+    if (at !== rankGeneration) return;
+    await w.set(kind, null, store.role, "正在加载排行…");
+    if (at !== rankGeneration) return;
+    w.show(true);
     try {
       await app.ensureConnected();
       if (at !== rankGeneration) return;
       const data = await api.rank(kind);
-      if (at === rankGeneration) w.set(kind, data, "");
+      if (at === rankGeneration) await w.set(kind, data, store.role, "");
     } catch (e) {
       if (at !== rankGeneration) return;
-      console.warn("排行榜", e);
-      w.set(kind, null, "排行榜加载失败，请点榜单重试");
+      await w.set(kind, null, store.role, "排行榜加载失败");
+      throw e;
     }
   }
 
-  async function challenge() {
-    const o = selected;
-    if (!o || o.fought || attemptCost() === "none") return;
+  async function challenge(o: ArenaOpponent) {
+    if (!available(o)) return;
     await exclusive(async at => {
-      if (!detail.ready()?.root.active) return;
-      const outcome = await play(at, () => api.challenge(o), 20210);
+      const data = await art();
+      const canSkip = (rewardState?.fights ?? 0) >= data.skipCount;
+      const auto = canSkip && skipNext;
+      const outcome = await play(at, () => api.challenge(o, auto), CHALLENGE_RESULT, data, auto, canSkip);
       if (!current(at)) return;
-      detail.hide();
-      await syncLobby(at);
+      await readArena(at);
       if (!current(at) || !outcome) return;
       const w = await result.front();
-      if (current(at)) { w.set(arenaResult(outcome)); w.show(true); }
+      if (!current(at)) return;
+      settlement = outcome;
+      markReports(true);
+      const groups = outcome.hurt_statistics as Msg[] | undefined;
+      await w.set(arenaResult(outcome), store.role, !!groups?.length);
+      if (current(at)) w.show(true);
     });
   }
 
-  async function replay(id: number) {
-    if (id <= 0) return;
-    await exclusive(async at => { await play(at, () => api.replay(id), 20006); });
+  async function openStats() {
+    if (!settlement) return;
+    const reply = settlement, at = generation;
+    const w = await stats.front();
+    if (!current(at) || reply !== settlement) return;
+    await w.set(reply, store.role.name);
+    if (current(at) && reply === settlement) w.show(true);
   }
 
-  async function play(at: number, request: () => Promise<Msg>, resultCmd: number): Promise<Msg | undefined> {
+  async function replay(id: number) {
+    if (id <= 0) { app.toast("暂无录像"); return; }
+    await exclusive(async at => { await play(at, () => api.replay(id), REPLAY_END, await art()); });
+  }
+
+  async function play(at: number, request: () => Promise<Msg>, end: number, data: ArenaArt, auto = false, canSkip = false) {
     const w = await battle.front();
     if (!current(at)) return;
-    const feed = new Feed(session, [20027, 20002, 20004, resultCmd]);
+    const feed = new Feed(session, [20027, 20002, 20004, end]);
     let accepted = false, finished = false;
     fighting = true;
     try {
       const reply = await request();
       if (Number(reply.code) !== OK) { app.toast(String(reply.msg || "战斗未能开始")); return; }
       accepted = true;
-      const first = await feed.take([20027, resultCmd]);
-      if (first.cmd === resultCmd) { finished = true; return first.msg; }
+      const first = await feed.take([20027, end]);
+      if (first.cmd === end) { finished = true; return first.msg; }
       if (Number(first.msg.combat_type) !== ARENA_COMBAT) {
         accepted = false;
         throw new Error("收到的战斗类型不匹配");
       }
-      const label = resultCmd === 20006 ? "结束回放" : "查看结算";
-      w.skip.set(true, label);
-      skipBattle = () => {
+
+      w.exit.active = end === REPLAY_END;
+      w.skip.active = end === CHALLENGE_RESULT;
+      endPlayback = () => {
+        if (end === CHALLENGE_RESULT && !canSkip) {
+          app.toast(`本赛季中挑战达${data.skipCount}次后可跳过战斗`);
+          return;
+        }
         try {
           session.send(20062, {});
-          w.skip.set(false, "正在结束…");
+          w.exit.active = w.skip.active = false;
         } catch {
           app.toast("连接已断开");
         }
       };
-      const map = Number(session.last.get(20000)?.combat_map ?? 0);
-      const hasMap = map > 0 && (hasFile(`bg/battle/${map}/b_bg.webp`) || hasFile(`bg/battle/${map}/map_bg.webp`));
-      const outcome = await runFight(session, feed, w.scene, first.msg, hasMap ? map : chapterMap(0), resultCmd);
+
+      let outcome: Msg;
+      if (auto) {
+        session.send(20062, {});
+        outcome = (await feed.take([end])).msg;
+      } else {
+        outcome = await runFight(session, feed, w.scene, first.msg, data.map, end);
+      }
       finished = true;
       return outcome;
     } catch (e) {
-      if (resultCmd === 20006) throw e;
+      if (end === REPLAY_END) throw e;
       console.warn("竞技场战斗", e);
       if (current(at)) app.toast(accepted ? "播放中断，结算可在战报中查看" : "挑战连接中断，请查看次数和战报");
     } finally {
@@ -335,7 +417,7 @@ export function arenaFeature(app: App, formation: FormationFeature) {
         try { session.send(20062, {}); } catch { /* the server already saved the challenge */ }
       }
       feed.close();
-      skipBattle = undefined;
+      endPlayback = undefined;
       battle.hide();
       fighting = false;
     }

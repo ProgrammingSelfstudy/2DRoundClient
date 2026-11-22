@@ -4,12 +4,12 @@ import { Node } from "cc";
 import type { App } from "./app";
 import { hasFile, loadJson } from "./cdn";
 import type { HallowsChoice } from "./formdialogs";
-import { buildFormPanel, type Formation } from "./formpanel";
+import { buildFormPanel, type Formation, type FormOptions } from "./formpanel";
 import type { Hero } from "./herocell";
 import type { Msg } from "./shared/proto/codec";
 
 export interface FormationFeature {
-  open(onFight?: () => Promise<void>, options?: { kind: number; onlyTab?: string; isOpen(): boolean }): Promise<void>;
+  open(onFight?: () => Promise<void>, options?: FormOptions & { kind: number; isOpen(): boolean }): Promise<void>;
   onInspect(f: (hero: Hero, isOpen: () => boolean) => void): void;
 }
 
@@ -60,7 +60,7 @@ export function formationFeature(app: App): FormationFeature {
       if (!isCurrent()) return;
       const parent = form.root.parent!;
       form.root.setSiblingIndex(parent.children.length - 1);
-      form.open(reply, store.heroes, onFight, options?.onlyTab);
+      form.open(reply, store.heroes, onFight, options);
     },
     onInspect(f) { inspect = f; },
   };

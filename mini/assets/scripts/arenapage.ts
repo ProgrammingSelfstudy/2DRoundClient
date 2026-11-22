@@ -1,190 +1,175 @@
-import { Color, Graphics, HorizontalTextAlignment, Label, Node, Sprite } from "cc";
-import { hasFile, spriteFrame } from "./cdn";
-import { H, W } from "./design";
-import { heroCellMaker, type PartnerTable } from "./herocell";
-import { uiLabel, uiNode } from "./moduleui";
-import { blockInput } from "./ui";
-import { arenaAttemptCost, type ArenaLobby, type ArenaOpponent } from "./arenadata";
+import { Color, Node, Sprite } from "cc";
+import {
+  ARENA_CHESTS, arenaAttemptCost, arenaChestStatus, type ArenaArt, type ArenaLobby, type ArenaOpponent,
+  type ArenaRewards, type AttemptCost,
+} from "./arenadata";
+import { buildArenaRank } from "./arenarank";
+import {
+  COMMON, TICKET, arenaGoods, arenaHead, arenaImage, arenaLayout, arenaLine, arenaRows, arenaTabWindow, arenaTap,
+  arenaText,
+} from "./arenawidgets";
+import { place, sizeOf } from "./inventorydialog";
+import { WHITE, uiImage, uiNode } from "./moduleui";
+import { playSpine, spineNode } from "./spine";
 
-export const ARENA_GOLD = new Color(244, 204, 123);
-export const ARENA_LIGHT = new Color(249, 244, 231);
-export const ARENA_MUTED = new Color(182, 198, 210);
-export const ARENA_GREEN = new Color(152, 222, 171);
-export const ARENA_RED = new Color(255, 164, 150);
-const NIGHT = new Color(16, 27, 43);
-const PANEL = new Color(28, 42, 59);
-const ROW = new Color(40, 58, 76);
-const LINE = new Color(79, 96, 113);
-const DISABLED = new Color(51, 65, 81);
-const ACTION = new Color(240, 188, 94);
-const format = new Intl.NumberFormat("zh-CN");
-const calendar = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-});
-export const arenaNumber = (n: number) => format.format(n);
-export const arenaDate = (unix: number) => unix > 0 ? calendar.format(unix * 1000) : "—";
-export const arenaChange = (n: number) => n > 0 ? `+${arenaNumber(n)}` : arenaNumber(n);
-
-export function arenaLabel(parent: Node, text: string, x: number, y: number, w: number, h: number, size: number,
-  color = ARENA_LIGHT, left = false): Label {
-  const label = uiLabel(parent, "text", text, x, y, w, h, size, color);
-  label.enableWrapText = false;
-  if (left) label.horizontalAlign = HorizontalTextAlignment.LEFT;
-  return label;
-}
-
-export function arenaBlock(parent: Node, name: string, x: number, y: number, w: number, h: number, color = ROW): Node {
-  const node = uiNode(parent, name, x, y, w, h);
-  const g = node.addComponent(Graphics);
-  g.fillColor = color;
-  g.rect(-w / 2, -h / 2, w, h);
-  g.fill();
-  return node;
-}
-
-export function arenaButton(parent: Node, text: string, x: number, y: number, w: number, h: number, tap: () => void, primary = false) {
-  const node = uiNode(parent, text, x, y, w, h);
-  const box = node.addComponent(Graphics);
-  const label = arenaLabel(node, text, 0, 0, w - 14, h - 8, 26);
-  label.isBold = primary;
-  let enabled: boolean | undefined, selected: boolean | undefined;
-  function set(on: boolean, title = text, active = primary) {
-    label.string = title;
-    if (enabled === on && selected === active) return;
-    enabled = on;
-    selected = active;
-    label.color = on && active ? NIGHT : on ? ARENA_LIGHT : ARENA_MUTED;
-    box.clear();
-    box.fillColor = on ? active ? ACTION : ROW : DISABLED;
-    box.roundRect(-w / 2, -h / 2, w, h, 9);
-    box.fill();
-  }
-  node.on(Node.EventType.TOUCH_END, () => { if (enabled) tap(); });
-  set(true);
-  return { node, set };
-}
-
-export function arenaFrame(parent: Node, name: string, title: string, height: number, onClose: () => void) {
-  const root = uiNode(parent, name, 0, 0, W, H);
-  root.active = false;
-  blockInput(root, W, H);
-  root.getChildByName("block")!.setPosition(0, 0);
-  const full = height === H, width = full ? W : 656, top = height / 2;
-  arenaBlock(root, "shade", 0, 0, W * 3, H * 3, full ? NIGHT : new Color(9, 16, 29, 215));
-  const body = arenaBlock(root, "body", 0, 0, width, height, PANEL);
-  arenaBlock(body, "title_rule", 0, top - 119, width - 44, 2, LINE);
-  const heading = arenaLabel(body, title, 40, top - 62, width - 254, 78, 40, ARENA_GOLD);
-  heading.isBold = true;
-  const back = arenaButton(body, "返回", -width / 2 + 83, top - 62, 110, 84, onClose);
-  return { root, body, heading, back, show(on: boolean) { root.active = on; } };
-}
-
-export function arenaFace(parent: Node, name: string, face: number, x: number, y: number, size: number) {
-  const holder = arenaBlock(parent, "portrait", x, y, size, size, PANEL);
-  arenaLabel(holder, Array.from(name)[0] || "?", 0, 0, size - 6, size - 6, 26, ARENA_GOLD);
-  const id = face > 10000000 ? Math.floor(face / 10000) : face;
-  const path = `icons/head/${id}.webp`;
-  if (!hasFile(path)) return;
-  const sprite = uiNode(holder, "face", 0, 0, size, size).addComponent(Sprite);
-  sprite.sizeMode = Sprite.SizeMode.CUSTOM;
-  void spriteFrame(path).then(frame => { if (sprite.isValid) sprite.spriteFrame = frame; }, () => {});
-}
-
-export function arenaLineup(parent: Node, table: PartnerTable | null, heroes: ArenaOpponent["heroes"], x: number, y: number, size: number) {
-  const pitch = size + 6;
-  if (!heroes.length) {
-    arenaLabel(parent, "暂无防守阵容", x + 155, y, 310, size, 24, ARENA_MUTED, true);
-    return;
-  }
-  const make = table && heroCellMaker(table, parent.layer);
-  heroes.slice(0, 6).forEach((hero, i) => {
-    const px = x + size / 2 + i * pitch;
-    if (!make) {
-      arenaFace(parent, String(hero.bid), hero.bid, px, y, size);
-      return;
-    }
-    const cell = make({ ...hero, partner_id: 0, power: 0 });
-    cell.setScale(size / 119, size / 119, 1);
-    cell.setPosition(px, y);
-    parent.addChild(cell);
-  });
-}
-
-interface ArenaPageActions {
+interface ArenaActions {
   close(): void;
   refresh(): void;
-  retry(): void;
   defense(): void;
   buy(): void;
-  rewards(): void;
   reports(): void;
   rank(): void;
+  challenge(opponent: ArenaOpponent): void;
   detail(opponent: ArenaOpponent): void;
+  chest(count: number): void;
+  skip(): void;
+  unavailable(): void;
 }
 
-export function buildArenaPage(parent: Node, heroes: PartnerTable | null, actions: ArenaPageActions) {
-  const frame = arenaFrame(parent, "arena", "竞技场", H, actions.close);
-  const { body } = frame;
-  const season = arenaLabel(body, "", 0, 479, 632, 56, 25, ARENA_MUTED);
-  const stats = arenaBlock(body, "standing", 0, 377, 648, 124);
-  const numbers = ["积分", "本服排名", "免费次数", "挑战券"].map((name, i) => {
-    const x = (i - 1.5) * 162;
-    if (i) arenaBlock(stats, "divider", x - 81, 0, 2, 74, LINE);
-    arenaLabel(stats, name, x, 29, 151, 38, 22, ARENA_MUTED);
-    const l = arenaLabel(stats, "—", x, -19, 146, 58, 40, i === 0 ? ARENA_GOLD : ARENA_LIGHT);
-    l.isBold = true;
-    return l;
+const TABS = ["挑战", "排名榜", "日常奖励", "排名奖励"];
+const GREEN_OUTLINE = new Color(41, 74, 21);
+const textTime = (sec: number) => [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60]
+  .map(part => String(part).padStart(2, "0")).join(":");
+
+export async function buildArenaPage(parent: Node, art: ArenaArt, actions: ArenaActions) {
+  const w = await arenaTabWindow(parent, "arena_page", "竞技场", `bg/battle/${art.map}/b_bg.webp`, actions.close);
+  const [panel, rank, row] = await Promise.all([
+    arenaLayout(w.container, "arena/arena_loop_challenge_panel", ["add_times_bg_0", "tips"]),
+    buildArenaRank(w.container),
+    arenaLayout(w.container, "arena/arean_loop_challenge_item", ["same_guild", "Image_1"]),
+  ]);
+  panel.root.name = "arena_challenge_panel";
+  place(panel.root, 0, 0);
+  place(rank.root, 0, 0);
+  const view = panel.node("scroll_container");
+  const rows = arenaRows(view, row.root, 10, 5, 4);
+  const statusLabel = arenaLine(view, "arena_list_status", "", 317, 211, 570, 24);
+  const refresh = panel.node("refresh_btn");
+  const refreshLabel = arenaText(refresh.getChildByName("label")!, "刷新", 144);
+  const ticketLabel = arenaText(panel.node("text_add_time"), "", 112);
+  const seasonLabel = arenaText(panel.node("time_label"), "", 116);
+  const lootProgress = panel.node("box_bar").getComponent(Sprite)!;
+  const weeklyCount = arenaText(panel.node("change_num"), "", 157);
+  const skipCheck = panel.node("check_jump_fight");
+  const log = panel.node("my_log_btn");
+  const logTip = log.getChildByName("tips")!;
+  arenaText(log.getChildByName("label")!, "挑战记录", 100);
+  arenaText(panel.node("challenge_shop").getChildByName("label")!, "竞技商城", 100);
+  arenaText(panel.node("time_label_0"), "距离结束:", 108);
+  arenaText(panel.node("title"), "积分：", 70);
+  arenaTap(refresh, actions.refresh);
+  arenaTap(panel.node("protect_btn"), actions.defense);
+  arenaTap(panel.node("addtimes_btn"), actions.buy);
+  arenaTap(log, actions.reports);
+  arenaTap(panel.node("challenge_shop"), actions.unavailable);
+  arenaTap(panel.node("btn_jump_fight"), actions.skip);
+  arenaTap(panel.node("Text_1"), actions.skip);
+  await Promise.all([
+    arenaImage(panel.node("Sprite_8"), "bg/bigbg_4.webp"),
+    arenaImage(panel.node("add_times_sprite"), TICKET, .5),
+    arenaImage(row.node("icon"), TICKET, .4),
+  ]);
+
+  const chestBox = panel.node("box_panel");
+  const barWidth = sizeOf(chestBox.getChildByName("Image_2")!).width;
+  const boxes = await Promise.all(ARENA_CHESTS.map(async (chest, i) => {
+    const box = chestBox.getChildByName(`box_${i + 1}`)!;
+    place(box, barWidth * (i + 1) / ARENA_CHESTS.length, box.position.y);
+    arenaText(box.getChildByName("num")!, chest.count, 60);
+    arenaTap(box, () => actions.chest(chest.count));
+    const effect = await spineNode(`spine/fx/${art.chestEffects[i]}/action`, "action1", box);
+    place(effect.node, sizeOf(box).width / 2, 15);
+    return { box, effect, animation: "action1" };
+  }));
+  const preview = uiNode(panel.root, "arena_chest_preview", 0, 0, 640, 800);
+  sizeOf(preview).setAnchorPoint(0, 0);
+  place(preview, 0, 0);
+  preview.active = false;
+  arenaTap(preview, () => { preview.active = false; });
+  const previewFrame = await uiImage(preview, "chest_reward", COMMON, "common_1056.png", 0, 0, 169, 169, [16, 14, 17, 15]);
+  const previewItems = await Promise.all(ARENA_CHESTS.map(chest => arenaGoods(previewFrame, chest.bid, 0, 78, 100, .8)));
+  const previewQuantity = arenaLine(previewFrame, "chest_quantity", "", 78, 58, 100, 22, WHITE);
+
+  let cost: AttemptCost = "none";
+  let renderActions: Array<(cost: AttemptCost) => void> = [];
+  function setTab(index: 0 | 1) {
+    preview.active = false;
+    w.markTab(index);
+    panel.root.active = index === 0;
+    rank.root.active = index === 1;
+  }
+  w.configureTabs(TABS, index => {
+    if (index === 0) setTab(0);
+    else if (index === 1) actions.rank();
+    else actions.unavailable();
   });
-  arenaLabel(body, "挑战对手", -209, 267, 230, 58, 30, ARENA_LIGHT, true).isBold = true;
-  const refresh = arenaButton(body, "刷新", 253, 266, 142, 84, actions.refresh);
-  const list = uiNode(body, "opponents", 0, 0, 648, 1);
-  const retry = arenaButton(body, "重试", 0, -115, 150, 84, actions.retry, true);
-  const status = arenaLabel(body, "", 0, -50, 630, 62, 26, ARENA_MUTED);
-  const screens = [
-    arenaButton(body, "赛季奖励", -222, -371, 200, 86, actions.rewards),
-    arenaButton(body, "战报", 0, -371, 200, 86, actions.reports),
-    arenaButton(body, "排行榜", 222, -371, 200, 86, actions.rank),
-    arenaButton(body, "防守阵容", -166, -477, 312, 86, actions.defense),
-    arenaButton(body, "购买挑战券", 166, -477, 312, 86, actions.buy),
-  ];
-  const note = arenaLabel(body, "", 0, -565, 630, 52, 24, ARENA_MUTED);
-  let rows: { opponent: ArenaOpponent; button: ReturnType<typeof arenaButton> }[] = [];
-  let interactive = false;
+  setTab(0);
   return {
-    ...frame,
-    setLobby(lobby: ArenaLobby | null, error: string) {
-      for (const child of list.children.slice()) child.destroy();
-      rows = [];
-      season.string = lobby ? `赛季结束 · ${arenaDate(lobby.standing.seasonEnd)}（北京时间）` : "";
-      numbers[0].string = lobby ? arenaNumber(lobby.standing.score) : "—";
-      numbers[1].string = lobby ? lobby.standing.rank > 0 ? String(lobby.standing.rank) : "未上榜" : "—";
-      numbers[2].string = lobby ? String(lobby.standing.free) : "—";
-      status.string = error || (lobby ? lobby.opponents.length ? "" : "暂无对手，刷新后重试" : "正在加载竞技场…");
-      retry.node.active = !lobby && !!error;
-      rows = (lobby?.opponents ?? []).map((opponent, i) => {
-        const row = arenaBlock(list, "opponent", 0, 135 - i * 165, 648, 148);
-        arenaFace(row, opponent.name, opponent.face, -266, 10, 80);
-        arenaLabel(row, opponent.name, -45, 45, 342, 42, 30, ARENA_LIGHT, true).isBold = true;
-        arenaLabel(row, `${arenaNumber(opponent.score)} 分 · 战力 ${arenaNumber(opponent.power)}`, -45, 7, 342, 35, 23, ARENA_MUTED, true);
-        arenaLineup(row, heroes, opponent.heroes, -216, -40, 44);
-        const target = uiNode(row, "opponent_details", -88, 0, 472, 148);
-        target.on(Node.EventType.TOUCH_END, () => { if (interactive) actions.detail(opponent); });
-        const button = arenaButton(row, "挑战", 238, -3, 140, 84, () => actions.detail(opponent), true);
-        return { opponent, button };
+    ...w, rank, setTab,
+    reportAttention(on: boolean) { logTip.active = on; },
+    previewChest(count: number) {
+      const i = ARENA_CHESTS.findIndex(chest => chest.count === count);
+      if (i < 0) return;
+      const x = boxes[i].box.position.x;
+      sizeOf(previewFrame).setAnchorPoint(x + 169 > 640 ? 1 : .5, 0);
+      place(previewFrame, x, 108);
+      previewItems.forEach((item, j) => { item.active = j === i; });
+      previewQuantity.string = `x${ARENA_CHESTS[i].quantity}`;
+      preview.active = true;
+    },
+    async setLobby(data: ArenaLobby | null, status: string) {
+      arenaText(panel.node("rank"), data?.standing.rank ? `排名: ${data.standing.rank}名` : "排名: —", 132);
+      arenaText(panel.node("score"), data?.standing.score ?? "—", 71);
+      statusLabel.string = status || (data && !data.opponents.length ? "暂无可挑战的对手" : "");
+      renderActions = [];
+      await rows.fill(data?.opponents ?? [], async (root, o, i) => {
+        root.name = `arena_opponent_${o.slot}`;
+        const box = root.getChildByName("container")!;
+        arenaText(box.getChildByName("role_name")!, o.name, 285);
+        arenaText(box.getChildByName("role_score")!, o.score || "???", 102);
+        arenaText(box.getChildByName("role_power")!, o.power || "???", 120);
+        const button = box.getChildByName("challenge_btn")!;
+        const icon = button.getChildByName("icon")!;
+        const caption = arenaLine(button, "challenge_cost", "", 62.5, 26.5, 117, 24, WHITE);
+        caption.enableOutline = true;
+        caption.outlineColor = GREEN_OUTLINE;
+        button.active = !o.fought;
+        box.getChildByName("finish_img")!.active = o.fought;
+        arenaTap(button, () => actions.challenge(o));
+        renderActions[i] = next => {
+          icon.active = next !== "free";
+          place(caption.node, next === "free" ? 62.5 : 74, 26.5);
+          caption.string = next === "free" ? "免费挑战" : "1 挑战";
+          caption.color = next === "none" ? new Color(255, 160, 151) : WHITE;
+        };
+        renderActions[i](cost);
+        const head = await arenaHead(box, 74, 66, .95);
+        head.set(o.face, o.level);
+        arenaTap(head.node, () => actions.detail(o));
       });
     },
-    setControls(lobby: ArenaLobby | null, busy: boolean, tickets: number, cooldown: number) {
-      interactive = !!lobby && !busy;
-      screens.forEach(button => button.set(interactive));
-      retry.set(!busy);
-      refresh.set(interactive && cooldown === 0, cooldown ? `刷新 ${cooldown}s` : "刷新");
-      numbers[3].string = String(tickets);
-      const cost = arenaAttemptCost(lobby?.standing.free ?? 0, tickets);
-      for (const { opponent, button } of rows) {
-        button.set(interactive && !opponent.fought && cost !== "none", opponent.fought ? "已挑战" : "挑战");
-      }
-      note.string = !lobby ? "" : cost === "none" ? "免费次数已用完，可购买挑战券继续挑战"
-        : cost === "ticket" ? "挑战消耗 1 张挑战券" : "本次挑战消耗 1 次免费次数";
+    setControls(data: ArenaLobby | null, tickets: number, cooldown: number) {
+      cost = arenaAttemptCost(data?.standing.free ?? 0, tickets);
+      ticketLabel.string = data ? `免费${data.standing.free} · ${tickets}` : String(tickets);
+      refreshLabel.string = cooldown ? textTime(cooldown) : "刷新";
+      refresh.getComponent(Sprite)!.grayscale = cooldown > 0;
+      seasonLabel.string = textTime(Math.max(0, (data?.standing.seasonEnd ?? 0) - Math.floor(Date.now() / 1000)));
+      renderActions.forEach(update => update(cost));
+    },
+    setRewards(data: ArenaRewards | null, checked: boolean) {
+      skipCheck.active = checked && (data?.fights ?? 0) >= art.skipCount;
+      weeklyCount.string = data ? `( 挑战${data.fights}次 )` : "";
+      const segment = data ? ARENA_CHESTS.findIndex(chest => chest.count > data.fights) : 0;
+      const start = segment > 0 ? ARENA_CHESTS[segment - 1].count : 0;
+      const limit = ARENA_CHESTS[segment]?.count ?? 1;
+      lootProgress.fillRange = segment === -1 ? 1 : (segment + ((data?.fights ?? 0) - start) / (limit - start)) / ARENA_CHESTS.length;
+      boxes.forEach((box, i) => {
+        const state = data ? arenaChestStatus(ARENA_CHESTS[i].count, data) : "locked";
+        const animation = state === "ready" ? "action2" : state === "claimed" ? "action3" : "action1";
+        if (box.animation === animation) return;
+        box.animation = animation;
+        playSpine(box.effect, animation, true);
+      });
     },
   };
 }

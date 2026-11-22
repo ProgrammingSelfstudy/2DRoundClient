@@ -6,6 +6,16 @@ export const ARENA_DEFENSE = 1;
 export const ARENA_COMBAT = 2;
 export const ARENA_TICKET = 10103;
 export const ARENA_TICKET_PRICE = 20;
+export const ARENA_MIN_HERO_STAR = 5;
+export const ARENA_UI = "tables/arena_ui.json";
+
+export interface ArenaArt {
+  map: number;
+  skipCount: number;
+  chestEffects: string[];
+  winEffect: string;
+  loseEffect: string;
+}
 
 // Display counterparts of the server's season chests and ticket price. The server applies all costs and rewards.
 export const ARENA_CHESTS = [
@@ -56,14 +66,19 @@ export interface ArenaReport {
 }
 export interface ArenaResult {
   opponent: string;
+  opponentFace: number;
+  opponentLevel: number;
+  opponentScore: number;
+  opponentChange: number;
   won: boolean;
   score: number;
   change: number;
   replay: number;
   rewards: { bid: number; quantity: number }[];
 }
-interface RankRow { rank: number; name: string; level: number; face: number; value: number }
-export interface RankList { rank: number; value: number; rows: RankRow[] }
+export interface RankRow { rank: number; name: string; level: number; face: number; value: number; power: number; worship: number }
+export interface RankList { rank: number; value: number; worship: number; rows: RankRow[] }
+export interface RankLeader { kind: number; name: string; face: number }
 
 const num = (v: unknown) => Number(v ?? 0);
 const rows = (v: unknown): Msg[] => Array.isArray(v) ? v : [];
@@ -76,7 +91,8 @@ function opponent(row: Msg): ArenaOpponent {
   return {
     slot: num(row.idx), id: num(row.rid), server: String(row.srv_id), name: String(row.name), level: num(row.lev), face: num(row.face),
     power: num(row.power), score: num(row.score), points: num(row.get_score), fought: num(row.status) !== 0,
-    heroes: rows(row.p_list).map(h => ({ pos: num(h.pos), bid: num(h.bid), lev: num(h.lev), star: num(h.star) })).sort((a, b) => a.pos - b.pos),
+    heroes: rows(row.p_list).map(h => ({ pos: num(h.pos), bid: num(h.bid), lev: num(h.lev), star: num(h.star) }))
+      .filter(h => h.star >= ARENA_MIN_HERO_STAR).sort((a, b) => a.pos - b.pos),
   };
 }
 
@@ -92,6 +108,8 @@ export const arenaRefreshSeconds = (refreshAt: number, now: number) => Math.max(
 export function arenaResult(reply: Msg): ArenaResult {
   return {
     opponent: String(reply.tar_name || reply.target_role_name || "对手"), won: num(reply.result) === 1,
+    opponentFace: num(reply.tar_face), opponentLevel: num(reply.tar_lev), opponentScore: num(reply.tar_score),
+    opponentChange: num(reply.result) === 1 ? -Math.abs(num(reply.lose_score)) : Math.abs(num(reply.lose_score)),
     score: num(reply.score), change: num(reply.get_score), replay: num(reply.replay_id),
     rewards: rows(reply.items).map(r => ({ bid: num(r.bid), quantity: num(r.num) })),
   };
@@ -112,8 +130,8 @@ export function arenaApi(session: Pick<Session, "request">) {
       return { ...opponent(reply), slot: selected.slot, points: selected.points, fought: selected.fought };
     },
     refresh: () => call(20206),
-    buy: () => call(20207, { num: 1 }),
-    challenge: (o: ArenaOpponent) => call(20203, { rid: o.id, srv_id: o.server, is_auto: 0 }),
+    buy: (count = 1) => call(20207, { num: count }),
+    challenge: (o: ArenaOpponent, auto = false) => call(20203, { rid: o.id, srv_id: o.server, is_auto: Number(auto) }),
     claim: (count: number) => call(20209, { num: count }),
     replay: (id: number) => call(20036, { replay_id: id, replay_srv_id: "" }),
     async rewards(): Promise<ArenaRewards> {
@@ -127,17 +145,23 @@ export function arenaApi(session: Pick<Session, "request">) {
         change: num(r.score), replay: num(r.replay_id), time: num(r.time),
       }));
     },
+    async rankLeaders(): Promise<RankLeader[]> {
+      const reply = await call(12902, { is_cluster: 0 });
+      return rows(reply.rank_list).map(r => ({ kind: num(r.type), name: String(r.name), face: num(r.face_id) }));
+    },
     async rank(kind: Ranking): Promise<RankList> {
       if (kind === 5) {
         const reply = await call(20221);
-        return { rank: num(reply.rank), value: num(reply.score), rows: rows(reply.rank_list).map(r => ({
+        return { rank: num(reply.rank), value: num(reply.score), worship: num(reply.worship), rows: rows(reply.rank_list).map(r => ({
           rank: num(r.rank), name: String(r.name), level: num(r.lev), face: num(r.face), value: num(r.score),
+          power: num(r.power), worship: num(r.worship),
         })) };
       }
       const reply = await call(12900, { type: kind, start: 1, num: 100, is_cluster: 0 });
       if (num(reply.type) !== kind) throw new Error("排行榜已切换，请重试");
-      return { rank: num(reply.my_idx), value: num(reply.my_val1), rows: rows(reply.rank_list).map(r => ({
+      return { rank: num(reply.my_idx), value: num(reply.my_val1), worship: 0, rows: rows(reply.rank_list).map(r => ({
         rank: num(r.idx), name: String(r.name), level: num(r.lev), face: num(r.face_id), value: num(r.val1),
+        power: num(r.power), worship: num(r.worship),
       })) };
     },
   };

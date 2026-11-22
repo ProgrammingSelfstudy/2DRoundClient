@@ -14,28 +14,45 @@ export interface Logged {
 
 export class GameSocket {
   private ws: WebSocket | null = null;
-  private parser = new FrameParser();
+  private stateListeners = new Set<(state: string) => void>();
   onLog: (e: Logged) => void = () => {};
   onState: (s: string) => void = () => {};
   onFrame: (cmd: number, msg: Msg | null) => void = () => {};
 
+  get isOpen(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  watchState(listener: (state: string) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => { this.stateListeners.delete(listener); };
+  }
+
+  private emitState(state: string) {
+    for (const listener of Array.from(this.stateListeners)) listener(state);
+    this.onState(state);
+  }
+
   connect(url: string) {
     this.close();
-    this.parser = new FrameParser();
-    this.onState("connecting");
+    this.emitState("connecting");
+    const parser = new FrameParser();
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     // a socket that was replaced or closed by us must not touch the state of the current one
-    ws.onopen = () => this.ws === ws && this.onState("open");
+    ws.onopen = () => this.ws === ws && this.emitState("open");
     ws.onclose = e => {
-      if (this.ws !== null && this.ws !== ws) return;
+      if (this.ws !== ws) return;
+      this.ws = null;
       // 1000 is a normal close; 1005 is what a browser reports when a close arrives without a status code. Neither is a fault.
-      this.onState(e.code === 1000 || e.code === 1005 ? `closed-ok (${e.code})` : `closed (${e.code})`);
+      this.emitState(e.code === 1000 || e.code === 1005 ? `closed-ok (${e.code})` : `closed (${e.code})`);
     };
-    ws.onerror = () => this.ws === ws && this.onState("error");
+    ws.onerror = () => this.ws === ws && this.emitState("error");
     ws.onmessage = ev => {
+      if (this.ws !== ws) return;
       try {
-        for (const f of this.parser.push(new Uint8Array(ev.data as ArrayBuffer))) {
+        for (const f of parser.push(new Uint8Array(ev.data as ArrayBuffer))) {
+          if (this.ws !== ws) return;
           const fields = recv[f.cmd];
           let msg: Msg | null = null, error: string | undefined;
           if (!fields) error = "no schema for this command";
@@ -60,7 +77,10 @@ export class GameSocket {
   }
 
   close() {
-    this.ws?.close(1000, "client closed"); // with a status code the server logs a clean close, not "no status received"
+    const ws = this.ws;
+    if (!ws) return;
     this.ws = null;
+    ws.close(1000, "client closed");
+    this.emitState("closed-ok (1000)");
   }
 }

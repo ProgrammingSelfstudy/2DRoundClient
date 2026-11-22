@@ -38,7 +38,7 @@ test("arena reads a full lobby after standing and loads the current defense", as
   assert.deepEqual(lobby.standing, { rank: 3, score: 1000, free: 2, refreshAt: 100, seasonEnd: 500 });
   assert.deepEqual(lobby.opponents.map(o => [o.slot, o.id, o.fought]), [[1, 45, false], [2, target.rid, true]]);
   const detail = await api.detail(lobby.opponents[1]);
-  assert.deepEqual(detail.heroes.map(h => h.pos), [2, 6]);
+  assert.deepEqual(detail.heroes.map(h => h.pos), [6]);
   assert.equal(detail.points, 19);
   assert.equal(detail.fought, true);
   conn.done();
@@ -81,9 +81,11 @@ test("arena sends a challenge with the listed realm and shows the server's loss 
   const api = arenaApi(conn);
   const [enemy] = (await api.lobby()).opponents;
   assert.equal((await api.challenge(enemy)).code, 1);
-  const settlement = { result: 2, score: 1005, get_score: 0, tar_name: "对手", replay_id: 88, items: [{ bid: 1, num: 12000 }] };
+  const settlement = { result: 2, score: 1005, get_score: 0, tar_name: "对手", tar_lev: 28, tar_face: 10508, tar_score: 1080,
+    replay_id: 88, items: [{ bid: 1, num: 12000 }] };
   const result = arenaResult(decode(recv[20210], encode(recv[20210], settlement)));
-  assert.deepEqual(result, { opponent: "对手", won: false, score: 1005, change: 0, replay: 88, rewards: [{ bid: 1, quantity: 12000 }] });
+  assert.deepEqual(result, { opponent: "对手", opponentFace: 10508, opponentLevel: 28, opponentScore: 1080, opponentChange: 0,
+    won: false, score: 1005, change: 0, replay: 88, rewards: [{ bid: 1, quantity: 12000 }] });
   conn.done();
 });
 
@@ -104,7 +106,8 @@ test("arena reports preserve the defense perspective and the signed score change
 
 test("arena and general rankings use the matching self-rank and row fields", async () => {
   const conn = wireSession([
-    { cmd: 20221, reply: { rank: 2, score: 985, rank_list: [{ rank: 1, score: 1120, name: "甲", lev: 30, face: 20401 }] } },
+    { cmd: 12902, body: { is_cluster: 0 }, reply: { rank_list: [{ type: 6, name: "乙", face_id: 10508 }] } },
+    { cmd: 20221, reply: { rank: 2, score: 985, worship: 2, rank_list: [{ rank: 1, score: 1120, name: "甲", lev: 30, face: 20401, power: 1298 }] } },
     ...[2, 3, 6].map(kind => ({
       cmd: 12900, body: { type: kind, start: 1, num: 100, is_cluster: 0 }, reply: { type: kind, my_idx: 0, rank_list: [
         { idx: 1, val1: kind === 2 ? 10010 : 7, name: "乙", lev: 11, face_id: 10508 },
@@ -112,12 +115,13 @@ test("arena and general rankings use the matching self-rank and row fields", asy
     })),
   ]);
   const api = arenaApi(conn);
+  assert.deepEqual(await api.rankLeaders(), [{ kind: 6, name: "乙", face: 10508 }]);
   const arena = await api.rank(5);
-  assert.deepEqual(arena, { rank: 2, value: 985, rows: [{ rank: 1, value: 1120, name: "甲", level: 30, face: 20401 }] });
+  assert.deepEqual(arena, { rank: 2, value: 985, worship: 2, rows: [{ rank: 1, value: 1120, name: "甲", level: 30, face: 20401, power: 1298, worship: 0 }] });
   for (const kind of [2, 3, 6] as const) {
     const board = await api.rank(kind);
     assert.equal(board.rank, 0);
-    assert.deepEqual(board.rows[0], { rank: 1, value: kind === 2 ? 10010 : 7, name: "乙", level: 11, face: 10508 });
+    assert.deepEqual(board.rows[0], { rank: 1, value: kind === 2 ? 10010 : 7, name: "乙", level: 11, face: 10508, power: 0, worship: 0 });
   }
   conn.done();
 });

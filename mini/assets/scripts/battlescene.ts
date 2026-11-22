@@ -3,9 +3,10 @@
 // of the design width and height, the role layer sits 300 above the bottom). How a skill is played (its animation, the run to the target and back, the
 // screen shake, hurt or not) is worked out by skillplan.ts from tables/skill_fx.json; this file carries it out. Skill effects and the elf come later.
 import { Color, Director, Graphics, HorizontalTextAlignment, Label, Node, Sprite, Tween, UIOpacity, UITransform, Vec3, VerticalTextAlignment, director, sp, tween, view } from "cc";
-import { hasFile, loadJson, spriteFrame } from "./cdn";
+import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { playSpine, preloadSpines, setModel, spineData, spineNode } from "./spine";
 import { W, H } from "./design";
+import { GUILD_BOSS_COMBAT } from "./guildmodel";
 import { hookCast } from "./hookplan";
 import { attackOf, backTarget, battleCell, battleZOrder, blackOf, effectInfo, hitEvent, hitShare, hookEnemyCells, movePlan, moveTarget, shakeSteps } from "./skillplan";
 import type { Cell, Fx, MovePlan } from "./skillplan";
@@ -103,6 +104,9 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
   blackLayer.active = false;
   const top = layer("top", 0, 0); // the result banner, above the fighters
   const roundNode = layer("round", 0, 0); // the round counter, kept apart from the banner so a new fight can clear one without the other
+  const guildDamage = layer("guild_damage", W / 2, H / 2 + 290);
+  guildDamage.active = false;
+  let guildDamageValue: Label | undefined;
   let tapped = () => {};
   let lastCast: CastInfo | null = null;
   root.on(Node.EventType.TOUCH_END, () => tapped());
@@ -334,6 +338,28 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     tween(n).to(0.7, { position: n.position.clone().add3f(0, 70, 0) }).call(() => n.destroy()).start();
   };
 
+  async function showGuildDamage() {
+    if (!guildDamageValue) {
+      // BattleSceneNewView.addGuildBossUI uses a right-anchored caption and a number five pixels to its right.
+      const frame = await atlasFrame("ui/battle/battle.json", "txt_cn_battle_total_hurt.png");
+      const caption = new Node("damage_caption");
+      caption.layer = root.layer;
+      caption.addComponent(UITransform).setAnchorPoint(1, 1);
+      const sprite = caption.addComponent(Sprite);
+      sprite.sizeMode = Sprite.SizeMode.RAW;
+      sprite.spriteFrame = frame;
+      guildDamage.addChild(caption);
+      const node = text(guildDamage, "0", 28, Color.WHITE, 5, 0);
+      node.getComponent(UITransform)!.setAnchorPoint(0, 1);
+      guildDamageValue = node.getComponent(Label)!;
+      guildDamageValue.horizontalAlign = HorizontalTextAlignment.LEFT;
+      guildDamageValue.outlineColor = new Color(64, 31, 14);
+      guildDamageValue.outlineWidth = 2;
+    }
+    guildDamageValue.string = "0";
+    guildDamage.active = true;
+  }
+
   // buff_list of an effect: action 1 adds a status (its name floats up, green for a benefit, red for a harm), 2 takes it off, 3 only refreshes its rounds
   const applyBuffs = (e: Msg) => {
     const list = e.buff_list as Msg[] | undefined;
@@ -554,6 +580,9 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     const change = Number(e.hp_changed);
     const share = hitShare(change, n);
     vitals.hp = last ? Math.max(0, Number(e.hp)) : Math.max(1, vitals.hp + share); // after the last hit it is the server's, so rounding in the parts leaves no drift
+    if (last && f.group === 2 && guildDamage.active && guildDamageValue) {
+      guildDamageValue.string = String(Math.max(0, vitals.hpMax - vitals.hp));
+    }
     drawBar(f, vitals);
     if (change < 0) {
       float(f, String(-share), e.is_crit ? new Color(255, 200, 40, 255) : new Color(255, 255, 255, 255), Boolean(e.is_crit));
@@ -633,6 +662,9 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         single.setScale(scale, scale, 1);
         await picture(single, backdrop);
       } else await Promise.all([picture(far, `bg/battle/${mapId}/m_bg.webp`), picture(ground, `bg/battle/${mapId}/map_bg.webp`)]);
+      if (mine !== token) return;
+      guildDamage.active = false;
+      if (mode === "battle" && Number(opening.combat_type) === GUILD_BOSS_COMBAT) await showGuildDamage();
       if (mine !== token) return;
       const poses: Promise<void>[] = [];
       const objects = opening.objects as Msg[];
