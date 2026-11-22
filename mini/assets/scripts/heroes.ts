@@ -9,11 +9,12 @@ import { listedHeroes } from "./herofilter";
 import type { PartnerTable } from "./herocell";
 import { HeroPage, buildHeroPage } from "./heropage";
 import { buildSkillPreview } from "./skillpreview";
+import type { HeroEquipmentFeature } from "./inventoryfeature";
 import type { Win } from "./windows";
 
 export interface HeroFeature { page: Win<HeroPage> }
 
-export function heroFeature(app: App, formation: FormationFeature): HeroFeature {
+export function heroFeature(app: App, formation: FormationFeature, gear: HeroEquipmentFeature): HeroFeature {
   const { session, store, windows, log } = app;
 
   const preview = windows.define("popup", parent => buildSkillPreview(parent, log), w => w.close());
@@ -26,7 +27,7 @@ export function heroFeature(app: App, formation: FormationFeature): HeroFeature 
   }
 
   const makeDetail = async (parent: Node) => {
-    const d = await buildHeroDetail(parent);
+    const d = await buildHeroDetail(parent, gear);
     d.onPreview(h => attempt(app, async () => (await preview.front()).open(h.bid, h.star)));
     d.onSkill((id, info, locked, source) => attempt(app, async () => {
       const tip = await skillTip.front();

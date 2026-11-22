@@ -5,10 +5,11 @@ import type { Hero } from "./herocell";
 import type { City } from "./shared/city";
 import type { Msg } from "./shared/proto/codec";
 import type { Session } from "./shared/session";
+import { EQUIPMENT_BAG, ITEM_BAG, patchBag, readBagSlot, type Slot } from "./inventorymodel";
+export type { Slot } from "./inventorymodel";
 
 export interface Role { name: string; lev: number; exp: number; expMax: number; power: number; vipLev: number; faceId: number }
 export interface Assets { coin: number; gold: number; heroExp: number }
-export interface Slot { base_id: number; quantity: number }
 
 // heroes also: 11002 (one hero changed)   role: 10301 (and the level, exp and power the server sends apart: 10302, 10306)   assets: 10302   heroes: 11025
 // bag: 10500 (items), 10501 (equipment)   drama: 13000, 13001   icons: 10922, 10924, 10923
@@ -41,8 +42,24 @@ export class Store {
       const i = this.heroes.findIndex(x => x.partner_id === h.partner_id);
       if (i >= 0) this.heroes[i] = h; else this.heroes.push(h);
     }));
+    session.on(11012, m => this.set("heroes", () => {
+      const i = this.heroes.findIndex(h => h.partner_id === num(m.partner_id));
+      if (i >= 0) this.heroes[i] = { ...this.heroes[i], power: num(m.power) };
+    }));
+    session.on(11001, m => this.set("heroes", () => {
+      for (const p of (m.partners as Msg[]) || []) {
+        const id = num(p.partner_id);
+        if (!this.heroes.some(h => h.partner_id === id)) {
+          this.heroes.push({ partner_id: id, bid: num(p.bid), lev: num(p.lev), star: num(p.star), power: num(p.power), break_lev: num(p.break_lev) });
+        }
+      }
+    }));
     session.on(10500, m => this.set("bag", () => { this.items = slots(m); }));
     session.on(10501, m => this.set("bag", () => { this.equips = slots(m); }));
+    for (const cmd of [10510, 10511, 10512]) session.on(cmd, m => this.set("bag", () => {
+      this.items = patchBag(this.items, ITEM_BAG, m, cmd === 10511);
+      this.equips = patchBag(this.equips, EQUIPMENT_BAG, m, cmd === 10511);
+    }));
     session.on(13000, m => this.set("drama", () => { this.drama = m; }));
     session.on(13001, m => this.set("drama", () => { this.drama = { ...(this.drama || {}), ...m }; })); // the new stage after a win: the fields 13000 has too
     session.on(10922, () => this.set("icons", () => this.readIcons()));
@@ -62,8 +79,7 @@ export class Store {
     if (assets) { this.readAssets(assets); this.role = { ...this.role, lev: num(assets.lev) || this.role.lev, exp: num(assets.exp) }; }
     if (power) this.role = { ...this.role, power: num(power.power) };
     if (heroes) this.readHeroes(heroes);
-    this.items = city.items.map(slot);
-    this.equips = city.equips.map(slot);
+    this.set("bag", () => { this.items = city.items.map(readBagSlot); this.equips = city.equips.map(readBagSlot); });
     this.drama = city.drama;
     this.icons = city.icons.slice();
   }
@@ -135,5 +151,4 @@ export class Store {
   }
 }
 
-const slot = (m: Msg): Slot => ({ base_id: num(m.base_id), quantity: num(m.quantity) });
-const slots = (m: Msg): Slot[] => ((m.item_list as Msg[] | undefined) || []).map(slot);
+const slots = (m: Msg): Slot[] => ((m.item_list as Msg[] | undefined) || []).map(readBagSlot);

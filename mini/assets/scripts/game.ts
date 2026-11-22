@@ -2,7 +2,7 @@
 // (heroes, campaign, ...) defines its own windows and talks to the server itself; this file only puts them together.
 import { Node, screen } from "cc";
 import { App, attempt } from "./app";
-import { buildBackpackPage } from "./backpackpage";
+import { inventoryFeature } from "./inventoryfeature";
 import { campaignFeature } from "./campaign";
 import { buildCityScene } from "./citybg";
 import { devtools } from "./devtools";
@@ -23,12 +23,9 @@ export async function enterCity(app: App): Promise<void> {
   const formation = formationFeature(app);
   let navigate = (_target: string) => {};
   const campaign = campaignFeature(app, formation, target => navigate(target));
-  const heroes = heroFeature(app, formation);
-  const bag = windows.define("page", async parent => {
-    const b = await buildBackpackPage(parent);
-    store.follow("bag", () => b.setItems(store.items, store.equips));
-    return b;
-  }, w => w.show(false));
+  const inventory = inventoryFeature(app);
+  const heroes = heroFeature(app, formation, inventory.gear);
+  const bag = inventory.page;
 
   const main = await buildMainPage(windows.layer("bar"));
   let tab = 1;

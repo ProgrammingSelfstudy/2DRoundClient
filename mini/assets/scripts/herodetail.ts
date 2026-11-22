@@ -1,7 +1,6 @@
 // The hero info window: the original `hero/hero_main_info_window` (HeroMainInfoWindow). Opened by tapping a cell of the hero list. Shows the
 // window's own background, the hero's model (Spine, when the release carries it), name, camp, stars and power, and the attribute list the
-// server sends in 11063 in the tab area, or the hero's skills (name, picture, text) from the client's own table. The other tabs (equipment, talent)
-// have no page yet.
+// server sends in 11063 in the tab area, or the hero's skills from the client's own table.
 import { BlockInputEvents, Color, Graphics, HorizontalTextAlignment, Label, Mask, Node, Sprite, UITransform, VerticalTextAlignment, sp } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout, opaqueBase } from "./ui";
@@ -10,6 +9,8 @@ import { W, H } from "./design";
 import { playSpine, setModel, spineData } from "./spine";
 import { type CatalogGrowth, catalogEntry } from "./herocell";
 import type { SkillInfo } from "./skillcatalog";
+import { buildHeroEquipmentPanel } from "./heroequipmentpanel";
+import type { HeroEquipmentFeature } from "./inventoryfeature";
 
 export interface HeroInfo { partner_id: number; bid: number; lev: number; star: number; power: number; break_lev?: number }
 type Attrs = { [key: string]: unknown };
@@ -38,7 +39,7 @@ const shown = (key: string, v: number) => (PERCENT.has(key) ? `${v / 10}%` : Str
 
 export interface HeroDetail { root: Node; open(h: HeroInfo, attrs: Attrs | null): void; openCatalog(bid: number, star: number): void; setAssets(a: { coin: number; heroExp: number }): void; setAttrs(partnerId: number, attrs: Attrs): void; close(): void; onClose(f: () => void): void; onLevelUp(f: (h: HeroInfo) => void): void; onPreview(f: (h: HeroInfo) => void): void; onSkill(f: SkillTap): void; onSwitch(f: (dir: number, from: HeroInfo) => void): void; onNotice(f: (text: string) => void): void }
 
-export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
+export async function buildHeroDetail(canvas: Node, gear?: HeroEquipmentFeature): Promise<HeroDetail> {
   const [win, table, models, skills, trainTree, growth, items, equipTree, attrTree] = await Promise.all([
     loadJson<LNode>("layouts/hero/hero_main_info_window.json"),
     loadJson<PartnerTable>("tables/partners.json"),
@@ -46,7 +47,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     loadJson<SkillInfo>("tables/hero_skill_info.json").catch(() => null), // a release without it just has no skill page
     loadJson<LNode>("layouts/hero/hero_main_tab_train_panel.json"),
     loadJson<Growth>("tables/hero_growth.json"),
-    loadJson<{ [id: string]: [string, number] }>("tables/items.json"),
+    loadJson<{ [id: string]: [string, number, number, number] }>("tables/items.json"),
     loadJson<LNode>("layouts/hero/hero_main_tab_equip_panel.json"),
     loadJson<LNode>("layouts/hero/hero_tips_attr_panel.json"),
   ]);
@@ -129,43 +130,13 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   powerLabel.outlineColor = new Color(70, 30, 10, 255);
   const container = node("tab_container");
 
-  // The equipment panel (HeroMainTabEquipPanel, layout hero/hero_main_tab_equip_panel.csb) hangs on lay_hero, centred on it: four equipment slots (weapon, shoes,
-  // clothes, hat) with the empty slot's silhouette, two locked slots (the level of the first, the star of the second) and the buttons "一键穿戴" / "一键卸下".
-  // The client does not read what a hero wears yet, so the slots are shown empty.
-  const equipBuilt = await buildLayout(equipTree, lay, {});
-  const eq = (name: string) => equipBuilt.byName.get(name)!;
-  equipBuilt.root.setPosition(-340, 0.5 * lay.getComponent(UITransform)!.height - 186.49, 0);
-  const SILHOUETTE = [7, 10, 9, 8];
-  SILHOUETTE.forEach((icon, i) => {
-    const slot = new Node("equip_slot");
-    slot.layer = lay.layer;
-    slot.addComponent(UITransform).setContentSize(119, 119);
-    slot.setScale(0.8, 0.8, 1);
-    const fs = slot.addComponent(Sprite);
-    fs.sizeMode = Sprite.SizeMode.CUSTOM;
-    fs.color = new Color(92, 70, 60, 255); // the original's empty slot is dark brown; its background node is a csb whose tint this build does not read, so this is by eye
-    atlasFrame(COMMON, "common_1005.png").then(sf => { if (fs.isValid) fs.spriteFrame = sf; }, () => {});
-    const pic = new Node("empty_icon");
-    pic.layer = lay.layer;
-    pic.addComponent(UITransform);
-    const ps = pic.addComponent(Sprite);
-    ps.sizeMode = Sprite.SizeMode.RAW;
-    atlasFrame("ui/hero/hero.json", `hero_info_${icon}.png`).then(sf => { if (ps.isValid) ps.spriteFrame = sf; }, () => {});
-    slot.addChild(pic);
-    slot.on(Node.EventType.TOUCH_END, () => noticeFn("暂未开放"));
-    eq(`equip_node${i + 1}`).addChild(slot);
-  });
-  // the two locked slots: the Lua scales the lock, its text and the box by 0.8 / 0.9
-  [["5", `${100}级解锁`], ["6", "7星解锁"]].forEach(([n, text]) => {
-    for (const name of [`img_lock${n}`, `lab_lock${n}`]) eq(name).setScale(0.8, 0.8, 1);
-    eq(`lab_lock${n}`).getComponent(Label)!.string = text;
-    for (const name of [`artifacts_bg_${Number(n) - 4}`]) eq(name).setScale(0.9, 0.9, 1);
-    const box = eq(`equip_node${n}`).getChildByName("box_34");
-    box?.setScale(0.9, 0.9, 1);
-  });
-  for (const name of ["key_up_btn", "discharge_btn"]) eq(name).on(Node.EventType.TOUCH_END, () => noticeFn("暂未开放"));
-
   let current = 0, shownBid = 0, closeFn = () => {};
+  let currentAttrs: Attrs | null = null;
+  const equipPanel = await buildHeroEquipmentPanel(lay, equipTree, items, gear, (id, attrs) => {
+    if (id !== current) return;
+    powerLabel.string = String(attrs.power);
+    setAttrs(id, attrs);
+  });
 
   // The full attribute window (HeroTipsAttrPanel, layout hero/hero_tips_attr_panel.csb): base attributes, special attributes (three rows of four, one of
   // seven), each with its picture (PathTool.AttrIcon), name and value, and the "加成项" block at the bottom whose button folds the lower half away.
@@ -527,7 +498,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     });
   };
 
-  const close = () => { shownHero = null; root.active = false; closeFn(); };
+  const close = () => { shownHero = null; current = 0; equipPanel.close(); root.active = false; closeFn(); };
   node("close_btn").on(Node.EventType.TOUCH_END, close);
 
   function open(h: HeroInfo, attrs: Attrs | null) {
@@ -538,7 +509,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     nameLabel.string = base?.[0] ?? String(h.bid);
     powerLabel.string = String(h.power);
     for (const name of ["left_btn", "right_btn"]) node(name).active = h.partner_id !== 0; // a library card is not in a list of yours
-    equipBuilt.root.active = h.partner_id !== 0; // and wears nothing
+    equipPanel.open(h.partner_id, nameLabel.string);
     atlasFrame(COMMON, `${CAMP[base?.[1] ?? 0] ?? "common_90071"}.png`).then(sf => { if (campIcon.isValid) campIcon.spriteFrame = sf; }, () => {});
     // stars: 5 along a row, 30 apart, centred on star_node
     starNode.removeAllChildren();
@@ -565,6 +536,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
       }).catch(e => console.warn(`hero info ${model}:`, (e as Error).message));
     }
     shownBid = h.bid;
+    currentAttrs = attrs;
     drawAttrs(attrs, h.bid);
     drawBase(attrs);
     drawTrain(h);
@@ -575,13 +547,20 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     root.active = true;
   }
 
+  function setAttrs(partnerId: number, attrs: Attrs) {
+    if (partnerId !== current) return;
+    currentAttrs = { ...currentAttrs, ...attrs };
+    drawAttrs(currentAttrs, shownBid);
+    drawBase(currentAttrs);
+  }
+
   return {
     root, open,
     openCatalog(bid, star) {
       const { hero, attrs } = catalogEntry(growth, bid, star);
       open(hero, attrs);
     },
-    setAttrs(partnerId, attrs) { if (partnerId === current) { drawAttrs(attrs, shownBid); drawBase(attrs); } },
+    setAttrs,
     setAssets(a) { wealth = a; if (root.active && shownHero) drawTrain(shownHero); },
     close,
     onClose(f) { closeFn = f; },
