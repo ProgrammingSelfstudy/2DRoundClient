@@ -9,6 +9,7 @@ import { devtools } from "./devtools";
 import { formationFeature } from "./formation";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
+import { mailWelfareFeature } from "./mailwelfare";
 import { starTowerFeature } from "./startower";
 import { summonFeature } from "./summon";
 import type { Win } from "./windows";
@@ -31,6 +32,7 @@ export async function enterCity(app: App): Promise<void> {
   }, w => w.show(false));
 
   const main = await buildMainPage(windows.layer("bar"));
+  const welfare = mailWelfareFeature(app);
   let tab = 1;
   const tower = starTowerFeature(app, formation, shown => main.icons.show(!shown && tab === 1));
   const summon = summonFeature(app, shown => main.icons.show(!shown && tab === 1),
@@ -51,6 +53,7 @@ export async function enterCity(app: App): Promise<void> {
   store.follow("icons", () => main.icons.setPushed(store.icons));
   const iconModules: Record<string, CampaignEntry> = { "日常": "tasks", "日常任务": "tasks", "远航": "voyage", "在线礼包": "online", "神技": "hallows", "我要变强": "stronger", "通关奖励": "milestones" };
   main.icons.onIcon(name => {
+    if (welfare.openIcon(name)) return;
     if (name === "召唤" || name === "高级召唤" || name === "招募") { navigate("summon"); return; }
     const entry = iconModules[name];
     if (entry) attempt(app, () => campaign.modules.open(entry));
@@ -62,6 +65,7 @@ export async function enterCity(app: App): Promise<void> {
   const selectTab = (t: number) => {
     if (tower.fighting()) return;
     campaign.modules.cancel();
+    welfare.close();
     summon.close();
     tower.close();
     main.select(t);
