@@ -217,6 +217,8 @@ export async function buildGoodsCell(parent: Node, assets: InventoryArt, scale =
   fill.type = Sprite.Type.FILLED;
   fill.fillType = Sprite.FillType.HORIZONTAL;
   const progressText = uiLabel(progress.node, "progress", "", 0, 0, 107, 19, 18, Color.WHITE);
+  numBg.setSiblingIndex(main.children.length - 1);
+  num.node.setSiblingIndex(main.children.length - 1);
   await Promise.all([
     inventoryFrame(COMMON, "common_90074").then(sf => stars.forEach(s => { s.spriteFrame = sf; })),
     setArt(shard, COMMON, "common_90055"), setArt(dot, COMMON, "common_1014"),
@@ -233,25 +235,30 @@ export async function buildGoodsCell(parent: Node, assets: InventoryArt, scale =
     const next = ++version;
     const bid = slot?.base_id ?? 0;
     const data = assets.items[bid], info = assets.art.items[bid];
-    frame.spriteFrame = assets.frames[Math.min(5, data?.[3] ?? 0)] ?? assets.frames[0];
+    frame.spriteFrame = assets.frames[0]; // The original empty slot (common_1005), also used when an icon is missing.
     silhouette.node.active = !slot;
     icon.spriteFrame = null;
+    shard.node.active = camp.node.active = false;
+    stars.forEach(s => { s.node.active = false; });
     const path = itemIcon(assets.items, bid);
     if (slot && hasFile(path)) void spriteFrame(path).then(sf => {
-      if (icon.isValid && next === version) icon.spriteFrame = sf;
+      if (!icon.isValid || next !== version) return;
+      icon.spriteFrame = sf;
+      frame.spriteFrame = assets.frames[Math.min(5, data?.[3] ?? 0)] ?? assets.frames[0];
+      shard.node.active = data?.[2] === 102;
+      const campFrame = data?.[4] === 3 && CAMP_FRAMES[info?.[5] ?? 0];
+      if (campFrame) void inventoryFrame(COMMON, campFrame).then(sf => {
+        if (!camp.isValid || next !== version) return;
+        camp.spriteFrame = sf;
+        camp.node.active = true;
+      }, () => {});
+      const starCount = Math.min(stars.length, ordinaryEquipment(assets.items, bid) ? info?.[4] ?? 0
+        : data?.[4] === 3 || data?.[2] === 100 ? info?.[3] ?? 0 : 0);
+      stars.forEach((s, i) => {
+        s.node.active = i < starCount;
+        if (s.node.active) place(s.node, 59.5 + (i - (starCount - 1) / 2) * 12, 15);
+      });
     }, () => {});
-    shard.node.active = data?.[2] === 102;
-    const campFrame = data?.[4] === 3 && CAMP_FRAMES[info?.[5] ?? 0];
-    camp.node.active = !!campFrame;
-    if (campFrame) void inventoryFrame(COMMON, campFrame).then(sf => {
-      if (camp.isValid && next === version) camp.spriteFrame = sf;
-    }, () => {});
-    const starCount = Math.min(stars.length, ordinaryEquipment(assets.items, bid) ? info?.[4] ?? 0
-      : data?.[4] === 3 || data?.[2] === 100 ? info?.[3] ?? 0 : 0);
-    stars.forEach((s, i) => {
-      s.node.active = i < starCount;
-      if (s.node.active) place(s.node, 59.5 + (i - (starCount - 1) / 2) * 12, 15);
-    });
     const quantity = slot?.quantity ?? 0;
     numBg.active = num.node.active = !!slot && !need && (count || quantity > 1);
     num.string = String(quantity);

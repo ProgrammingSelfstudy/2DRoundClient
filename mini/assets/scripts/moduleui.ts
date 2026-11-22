@@ -82,6 +82,8 @@ export function uiScroll(view: Node) {
   clip.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
   const x = -ut.width / 2, y = ut.height / 2;
   const content = uiNode(clip, "content", x, y, ut.width, 0);
+  // The content's origin is already at the viewport's top left. Keep layout placement on that same origin.
+  content.getComponent(UITransform)!.setAnchorPoint(0, 1);
   const scroll = dragScroll(view, content, "y");
   return {
     content,

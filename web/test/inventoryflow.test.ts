@@ -196,7 +196,11 @@ test("original backpack and equipment windows drive the H5 inventory through Coc
   await settle();
   await click(goods(99955));
   assert.equal(panelLabel("name"), "每日签到礼包");
-  assert.equal(button("description").getComponent(cc.RichText).handleTouchEvent, false);
+  const description = button("description");
+  assert.equal(description.getComponent(cc.RichText).handleTouchEvent, false);
+  const detailClip = button("scroll_view").getChildByName("scroll_clip").getComponent(cc.UITransform);
+  const textStart = detailClip.convertToNodeSpaceAR(description.worldPosition);
+  assert.equal(textStart.x + detailClip.width / 2, 20);
   assert.deepEqual(sendFor(10560), [{ items: [{ bid: 99955 }] }]);
   await click(button("tab_btn_3"));
   assert.equal(panelLabel("title_label"), "批量使用");

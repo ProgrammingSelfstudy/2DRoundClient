@@ -86,10 +86,11 @@ function stubRendering(cc) {
   cc.Label.prototype.updateRenderData = function () {
     this.node.getComponent(cc.UITransform).setContentSize(this.string.length * this.fontSize, this.lineHeight);
   };
+  // Keep the engine's mask hit tests while skipping creation of its stencil renderer.
+  cc.Mask.prototype._changeRenderType = skipRendering;
   class Graphics extends cc.Component { rect() {} fill() {} }
-  class Mask extends cc.Component { static Type = cc.Mask.Type; }
   class Skeleton extends cc.Component {}
-  return { ...cc, Graphics, Mask, sp: { ...cc.sp, Skeleton } };
+  return { ...cc, Graphics, sp: { ...cc.sp, Skeleton } };
 }
 
 function looseArraySpread(typescript) {
@@ -190,13 +191,20 @@ export async function cocosFixture({ engineDir, typescriptPath, releaseDir }) {
   function swipe(node, x, y) {
     gesture(center(node), [[cc.Input.EventType.TOUCH_START, 0, 0], [cc.Input.EventType.TOUCH_MOVE, x, y], [cc.Input.EventType.TOUCH_END, x, y]]);
   }
+  function wheel(node, deltaY) {
+    const { x, y } = center(node);
+    const event = new cc.EventMouse(cc.Input.EventType.MOUSE_WHEEL, false);
+    event.setLocation(x + WIDTH / 2, y + HEIGHT / 2);
+    event.setScrollData(0, deltaY);
+    cc.input._emitEvent(event);
+  }
   async function settle() {
     for (let frame = 0; frame < 4; frame++) {
       await new Promise(resolve => setImmediate(resolve));
       cc.CCObject._deferredDestroy();
     }
   }
-  return { cc, canvas, load, tap, tapCenter, swipe, settle };
+  return { cc, canvas, load, tap, tapCenter, swipe, wheel, settle };
 }
 
 export function findActive(root, name) {

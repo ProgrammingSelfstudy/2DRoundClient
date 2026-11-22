@@ -18,7 +18,8 @@ const TABS = [
   { name: "幽灵", sub: 6, storage: ITEM_BAG },
   { name: "神装", sub: 5, storage: EQUIPMENT_BAG },
 ];
-const COLS = 5, CELL = 119, GRID_WIDTH = 620, GRID_HEIGHT = 600;
+const COLS = 5, MIN_ROWS = 6, CELL = 119, COL_GAP = 4, ROW_GAP = 10, SHARD_ROW_GAP = 30;
+const GRID_WIDTH = 620, GRID_HEIGHT = 600;
 const TAB_WIDTH = 128, TAB_STEP = TAB_WIDTH + 5, TAB_VIEW = 640;
 const TAB_TRAVEL = TAB_STEP * (TABS.length - 1) + TAB_WIDTH - TAB_VIEW;
 
@@ -77,6 +78,7 @@ export async function buildBackpackPage(parent: Node, actions: {
   const view = uiNode(holder, "item_scrollview", 0, 0, GRID_WIDTH, GRID_HEIGHT);
   place(view, 54 + GRID_WIDTH / 2, 85 + GRID_HEIGHT / 2);
   const scroll = uiScroll(view);
+  const top = scroll.content.position.y;
   const quick = node("quick_sell_btn");
   touch(quick, () => actions.quickSell(root));
 
@@ -84,9 +86,9 @@ export async function buildBackpackPage(parent: Node, actions: {
   let shards: ReadonlyMap<number, ItemDetail> = new Map();
   let shardReads = 0;
   let maxOffset = 0;
-  const step = () => CELL + (tab === 2 ? 30 : 10);
+  const step = () => CELL + (tab === 2 ? SHARD_ROW_GAP : ROW_GAP);
   const need = (s: Slot) => shards.get(s.base_id)?.cost.find(c => c.bid === s.base_id)?.num ?? 0;
-  const cells = await Promise.all(Array.from({ length: 6 * COLS }, async (_, i) => {
+  const cells = await Promise.all(Array.from({ length: MIN_ROWS * COLS }, async (_, i) => {
     const cell = await buildGoodsCell(scroll.content, assets);
     let slot: Slot | undefined;
     touch(cell.root, () => {
@@ -94,16 +96,17 @@ export async function buildBackpackPage(parent: Node, actions: {
     });
     return {
       draw(row: number) {
-        slot = shown[row * COLS + i % COLS];
+        const col = i % COLS;
+        slot = shown[row * COLS + col];
         cell.root.name = slot ? `goods_${slot.base_id}` : "goods_item";
-        cell.move(CELL / 2 + (i % COLS) * (CELL + 4), -CELL / 2 - row * step());
-        cell.show(slot, { need: tab === 2 && slot ? need(slot) : 0 });
+        cell.move(CELL / 2 + col * (CELL + COL_GAP), -CELL / 2 - row * step());
+        cell.show(slot, { count: tab === 1, need: tab === 2 && slot ? need(slot) : 0 });
       },
     };
   }));
 
   function render() {
-    const first = Math.floor(Math.max(0, scroll.content.position.y - GRID_HEIGHT / 2) / step());
+    const first = Math.floor(Math.max(0, scroll.content.position.y - top) / step());
     cells.forEach((cell, i) => cell.draw(first + Math.floor(i / COLS)));
   }
 
@@ -121,11 +124,13 @@ export async function buildBackpackPage(parent: Node, actions: {
       }
       return (bRow?.[3] ?? 0) - (aRow?.[3] ?? 0) || (art.sort[bRow?.[2]] ?? 0) - (art.sort[aRow?.[2]] ?? 0) || b.base_id - a.base_id;
     });
-    const height = Math.max(6, Math.ceil(shown.length / COLS)) * step() - (step() - CELL);
+    // The original shard list reserves its last gap for the composition bar below the cell.
+    const rows = Math.max(MIN_ROWS, Math.ceil(shown.length / COLS));
+    const height = rows * step() - (tab === 2 ? 0 : ROW_GAP);
     maxOffset = Math.max(0, height - GRID_HEIGHT);
     scroll.resize(height);
-    const y = reset ? GRID_HEIGHT / 2 : Math.min(scroll.content.position.y, GRID_HEIGHT / 2 + maxOffset);
-    scroll.content.setPosition(-GRID_WIDTH / 2, y, 0);
+    const y = reset ? top : Math.min(scroll.content.position.y, top + maxOffset);
+    scroll.content.setPosition(scroll.content.position.x, y, 0);
     render();
   }
 
@@ -160,7 +165,6 @@ export async function buildBackpackPage(parent: Node, actions: {
   touch(node("right_arrow"), () => { if (tab < TABS.length - 1) selectTab(tab + 1); });
   view.on(Node.EventType.TOUCH_MOVE, render);
   view.on(Node.EventType.MOUSE_WHEEL, (event: { getScrollY(): number }) => {
-    const top = GRID_HEIGHT / 2;
     const y = Math.max(top, Math.min(top + maxOffset, scroll.content.position.y - event.getScrollY()));
     scroll.content.setPosition(scroll.content.position.x, y, 0);
     render();
