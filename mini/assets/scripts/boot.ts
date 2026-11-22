@@ -16,6 +16,7 @@ import { runSkillButtons, runSkillDemo } from "./skilldemo";
 import { runSkillTune } from "./skilltunepanel";
 import { GameSocket } from "./shared/net";
 import { Session } from "./shared/session";
+import { SocialSession } from "./shared/social";
 import { enterGame, httpRegister, randomCredentials } from "./shared/login";
 import { loadMainCity } from "./shared/city";
 
@@ -96,6 +97,7 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
     else if (state.startsWith("closed")) { authenticated = false; stopHeartbeat(); log.record("disconnected"); }
   };
   const session = new Session(sock);
+  const social = new SocialSession(session);
   const startHeartbeat = () => {
     authenticated = true;
     stopHeartbeat();
@@ -170,7 +172,7 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
         return reconnecting;
       };
       const app: App = { session, store, windows, log, query: q, ensureConnected, toast: text => toast(tips, text) };
-      await enterCity(app);
+      await enterCity(app, social);
       log.record("city");
       disposeFeedback?.();
       disposeFeedback = mountFeedback({

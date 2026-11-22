@@ -9,12 +9,14 @@ import { devtools } from "./devtools";
 import { formationFeature } from "./formation";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
+import { socialFeature } from "./social";
+import type { SocialSession } from "./shared/social";
 import { starTowerFeature } from "./startower";
 import { summonFeature } from "./summon";
 import type { Win } from "./windows";
 import type { CampaignEntry } from "./campaignhud";
 
-export async function enterCity(app: App): Promise<void> {
+export async function enterCity(app: App, social: SocialSession): Promise<void> {
   const { store, windows, query, log } = app;
 
   const city = await buildCityScene(windows.layer("scene"));
@@ -31,6 +33,7 @@ export async function enterCity(app: App): Promise<void> {
   }, w => w.show(false));
 
   const main = await buildMainPage(windows.layer("bar"));
+  const socialPanel = socialFeature(app, main, social);
   let tab = 1;
   const tower = starTowerFeature(app, formation, shown => main.icons.show(!shown && tab === 1));
   const summon = summonFeature(app, shown => main.icons.show(!shown && tab === 1),
@@ -51,6 +54,7 @@ export async function enterCity(app: App): Promise<void> {
   store.follow("icons", () => main.icons.setPushed(store.icons));
   const iconModules: Record<string, CampaignEntry> = { "日常": "tasks", "日常任务": "tasks", "远航": "voyage", "在线礼包": "online", "神技": "hallows", "我要变强": "stronger", "通关奖励": "milestones" };
   main.icons.onIcon(name => {
+    if (name === "好友") { navigate("friends"); return; }
     if (name === "召唤" || name === "高级召唤" || name === "招募") { navigate("summon"); return; }
     const entry = iconModules[name];
     if (entry) attempt(app, () => campaign.modules.open(entry));
@@ -86,6 +90,7 @@ export async function enterCity(app: App): Promise<void> {
   main.onTab(selectTab);
   navigate = target => {
     if (tower.fighting()) return;
+    if (target === "friends" || target === "chat") { socialPanel.open(target); return; }
     if (target === "summon" || target === "recruit") {
       campaign.modules.cancel();
       tower.close();
@@ -110,7 +115,7 @@ export async function enterCity(app: App): Promise<void> {
 
   // A direct entry for reviewing a recovered module against live account data.
   const module = query.get("module");
-  if (query.get("page") === "campaign" || (module && !["tower", "summon", "recruit"].includes(module))) selectTab(4);
+  if (query.get("page") === "campaign" || (module && !["tower", "summon", "recruit", "friends", "chat"].includes(module))) selectTab(4);
   if (module) navigate(module);
   else if (query.get("page") === "summon") navigate("summon");
   else if (query.get("page") === "tower") navigate("tower");
