@@ -2,10 +2,19 @@ import { md5 } from "./md5.ts";
 import type { Msg } from "./proto/codec.ts";
 import type { Session } from "./session.ts";
 
-export interface SocialPlayer { rid: number; srvId: string; name: string; level: number }
+export interface SocialPlayer {
+  rid: number; srvId: string; name: string; level: number;
+  faceId?: number; sex?: number; power?: number; online?: boolean; lastSeen?: number; vip?: number;
+}
 export interface SocialFriend extends SocialPlayer { online: boolean; sentGift: boolean; hasGift: boolean }
+export interface SocialProfile {
+  player: SocialPlayer;
+  guild: string;
+  showVip: boolean;
+  heroes: { partner_id: number; bid: number; lev: number; star: number; power: number }[];
+}
 export interface ChatLine { player: SocialPlayer; mine: boolean; text: string; tick: number }
-export interface Conversation { player: SocialPlayer; lines: ChatLine[]; unread: number }
+export interface Conversation { player: SocialPlayer; lines: ChatLine[]; unread: number; hidden?: boolean }
 export type PublicChannel = 1 | 4;
 export type ChatTarget = PublicChannel | SocialPlayer;
 export type FriendAction = "apply" | "accept" | "decline" | "remove" | "block" | "unblock" | "gift" | "claim";
@@ -14,6 +23,7 @@ type Listener = (change: Change, notice?: string) => void;
 interface ChannelLog { lines: ChatLine[]; unread: Set<string> }
 
 export const MAX_CHAT_CHARS = 100;
+export const MAX_SEARCH_CHARS = 14;
 const MAX_LINES = 50;
 const MAX_CONVERSATIONS = 50;
 const emptyChannel = (): ChannelLog => ({ lines: [], unread: new Set() });
@@ -21,6 +31,9 @@ const NO_LINES: readonly ChatLine[] = [];
 const messages = (value: Msg[string] | undefined): Msg[] => Array.isArray(value) ? value : [];
 const playerFrom = (msg: Msg): SocialPlayer => ({
   rid: Number(msg.rid), srvId: String(msg.srv_id ?? ""), name: String(msg.name || "玩家"), level: Number(msg.lev ?? 0),
+  faceId: Number(msg.face_id ?? 0), sex: msg.sex === undefined ? undefined : Number(msg.sex), power: msg.power === undefined ? undefined : Number(msg.power),
+  online: msg.is_online === undefined ? undefined : Number(msg.is_online) === 1,
+  lastSeen: Number(msg.login_out_time ?? 0), vip: Number(msg.is_show_vip) === 1 ? 0 : Number(msg.vip_lev ?? 0),
 });
 const friendFrom = (msg: Msg): SocialFriend => ({
   ...playerFrom(msg), online: Number(msg.is_online) === 1, sentGift: Number(msg.is_present) === 1, hasGift: Number(msg.is_draw) === 1,
@@ -69,9 +82,12 @@ export class SocialSession {
   private reading: string | PublicChannel | null = null;
   private listeners = new Set<Listener>();
   private earlyPushes: [number, Msg][] = [];
+  private refreshing?: Promise<void>;
+  private readonly storage?: Pick<Storage, "getItem" | "setItem">;
 
-  constructor(session: Pick<Session, "on" | "request">) {
+  constructor(session: Pick<Session, "on" | "request">, storage?: Pick<Storage, "getItem" | "setItem">) {
     this.session = session;
+    this.storage = storage;
     session.on(10301, msg => this.setRole(msg));
     for (const cmd of [10302, 12721, 12722, 12761, 13300, 13301, 13302, 13304, 13308, 13310, 13311, 13330]) {
       session.on(cmd, msg => {
@@ -95,9 +111,10 @@ export class SocialSession {
 
   private setRole(msg: Msg) {
     const role = playerFrom(msg);
+    const newRole = !this.role || playerKey(this.role) !== playerKey(role);
     const guildId = Number(msg.gid ?? 0);
     this.guildName = String(msg.gname ?? "");
-    if (this.role && playerKey(this.role) !== playerKey(role)) {
+    if (newRole) {
       this.friends.clear();
       this.requests.clear();
       this.blocked.clear();
@@ -111,6 +128,7 @@ export class SocialSession {
     }
     this.role = role;
     this.guildId = guildId;
+    if (newRole) this.restoreChats(role);
     for (const [cmd, push] of this.earlyPushes.splice(0)) this.receive(cmd, push);
     this.changed("role");
   }
@@ -135,8 +153,10 @@ export class SocialSession {
       return;
     }
     const chat = this.privateChats.get(this.reading);
-    if (chat?.unread) {
+    if (chat?.unread || chat?.hidden) {
       chat.unread = 0;
+      chat.hidden = false;
+      this.saveChats();
       this.changed("chat");
     }
   }
@@ -159,6 +179,7 @@ export class SocialSession {
       if (cmd === 12721) {
         const flag = Number(msg.flag);
         if ((flag === 1 || flag === 2) && this.addPrivate(playerFrom(msg), msg, flag === 1)) {
+          this.saveChats();
           this.changed("chat", flag === 2 ? "收到新的私聊消息" : undefined);
         }
       } else {
@@ -167,7 +188,10 @@ export class SocialSession {
           const player = playerFrom(from);
           for (const line of messages(from.msg_list)) if (this.addPrivate(player, line, false)) received = true;
         }
-        if (received) this.changed("chat", "收到离线私聊消息");
+        if (received) {
+          this.saveChats();
+          this.changed("chat", "收到离线私聊消息");
+        }
       }
       return;
     }
@@ -194,6 +218,7 @@ export class SocialSession {
         const friend = this.friends.get(key);
         if (!friend) return;
         friend.online = Number(msg.is_online) === 1;
+        friend.lastSeen = Number(msg.login_out_time ?? 0);
         break;
       }
       case 13302: {
@@ -238,7 +263,7 @@ export class SocialSession {
     this.blocked.set(key, player);
     this.friends.delete(key);
     this.requests.delete(key);
-    this.privateChats.delete(key);
+    if (this.privateChats.delete(key)) this.saveChats();
     for (const chat of Object.values(this.channels)) {
       const visible = chat.lines.filter(line => playerKey(line.player) !== key);
       if (visible.length !== chat.lines.length) this.setChannelLines(chat, visible);
@@ -280,24 +305,84 @@ export class SocialSession {
     return true;
   }
 
-  async refreshFriends(): Promise<void> {
-    await Promise.all([13300, 13311, 13330].map(cmd => this.session.request(cmd, {}, cmd)));
+  private chatStorageKey(role: SocialPlayer) { return `2dround.social.private.${playerKey(role)}`; }
+
+  private restoreChats(role: SocialPlayer) {
+    if (!this.storage) return;
+    try {
+      const saved: unknown = JSON.parse(this.storage.getItem(this.chatStorageKey(role)) ?? "null");
+      if (!Array.isArray(saved)) return;
+      for (const chat of saved.slice(-MAX_CONVERSATIONS) as Conversation[]) {
+        const player = chat?.player;
+        if (!player?.rid || typeof player.srvId !== "string" || typeof player.name !== "string" || !Array.isArray(chat.lines)) continue;
+        const lines = chat.lines.slice(-MAX_LINES).filter(line => typeof line?.text === "string" &&
+          typeof line.mine === "boolean" && Number.isFinite(line.tick)).map(line => ({ ...line, player }));
+        const unread = Math.min(lines.length, Math.max(0, Number(chat.unread) || 0));
+        this.privateChats.set(playerKey(player), { player, lines, unread, hidden: chat.hidden === true });
+      }
+    } catch { /* Private chat still works when storage is unavailable. */ }
+  }
+
+  private saveChats() {
+    if (!this.role || !this.storage) return;
+    try { this.storage.setItem(this.chatStorageKey(this.role), JSON.stringify(Array.from(this.privateChats.values()))); }
+    catch { /* Keep the current session's conversations. */ }
+  }
+
+  dismissConversation(player: SocialPlayer) {
+    const key = playerKey(player);
+    const chat = this.privateChats.get(key);
+    if (!chat) return;
+    if (this.friends.has(key)) {
+      chat.unread = 0;
+      chat.hidden = true;
+    } else this.privateChats.delete(key);
+    this.saveChats();
+    this.changed("chat");
+  }
+
+  refreshFriends(): Promise<void> {
+    return this.refreshing ??= Promise.all([13300, 13311, 13330].map(cmd => this.session.request(cmd, {}, cmd)))
+      .then(() => {}).finally(() => { this.refreshing = undefined; });
   }
 
   async search(value: string): Promise<SocialPlayer[]> {
     const name = value.trim();
-    if (!name || Array.from(name).length > 12) throw new Error("请输入 1 至 12 字的角色名");
+    if (!name || Array.from(name).length > MAX_SEARCH_CHARS) throw new Error(`请输入 1 至 ${MAX_SEARCH_CHARS} 字的角色名`);
     const reply = await this.session.request(13314, { name }, 13314);
     return messages(reply.role_list).map(playerFrom).filter(player => !this.role || playerKey(player) !== playerKey(this.role));
+  }
+
+  async recommend(): Promise<SocialPlayer[]> {
+    const reply = await this.session.request(13320, {}, 13320);
+    return messages(reply.recommend_list).map(playerFrom);
+  }
+
+  async profile(player: SocialPlayer): Promise<SocialProfile> {
+    const reply = await this.session.request(10315, { rid: player.rid, srv_id: player.srvId }, 10315);
+    const found = playerFrom(reply);
+    if (playerKey(found) !== playerKey(player)) throw new Error("未收到该玩家的资料");
+    return {
+      player: found, guild: String(reply.gname ?? ""),
+      showVip: Number(reply.is_show_vip) !== 1,
+      heroes: messages(reply.partner_list).map(row => ({
+        partner_id: Number(row.id), bid: Number(row.bid), lev: Number(row.lev), star: Number(row.star), power: 0,
+      })),
+    };
   }
 
   async changeFriend(action: FriendAction, player: SocialPlayer): Promise<string> {
     const [cmd, fields] = friendCommands[action];
     const reply = await this.session.request(cmd, { rid: player.rid, srv_id: player.srvId, ...fields }, cmd);
     const key = playerKey(player);
-    if (action === "decline") this.requests.delete(key); // 13305 uses code 0 for a refusal
-    else if (Number(reply.code) !== 1) throw new Error(String(reply.msg || "操作失败"));
-    if (action === "remove") this.friends.delete(key);
+    // 13305 uses code 0 for a successful refusal, as well as for rejected requests.
+    const declined = action === "decline" && String(reply.msg) === "已拒绝申请";
+    if (Number(reply.code) !== 1 && !declined) throw new Error(String(reply.msg || "操作失败"));
+    if (action === "decline") this.requests.delete(key);
+    if (action === "remove") {
+      this.friends.delete(key);
+      if (this.privateChats.delete(key)) this.saveChats();
+    }
     if (action === "block") this.block(player);
     if (action === "unblock") this.blocked.delete(key);
     if (action === "gift" || action === "claim") {
@@ -310,6 +395,16 @@ export class SocialSession {
       }
     }
     this.changed("friends");
+    return String(reply.msg || "操作成功");
+  }
+
+  async giftBatch(claim: boolean): Promise<string> {
+    const list = Array.from(this.friends.values()).filter(friend => claim ? friend.hasGift : !friend.sentGift)
+      .map(friend => ({ rid: friend.rid, srv_id: friend.srvId }));
+    if (!list.length) throw new Error(claim ? "暂无可领取礼物" : "暂无可赠送的好友");
+    const reply = await this.session.request(13317, { code: Number(claim), list }, 13317);
+    if (Number(reply.code) !== 1) throw new Error(String(reply.msg || "操作失败"));
+    await this.refreshFriends();
     return String(reply.msg || "操作成功");
   }
 

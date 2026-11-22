@@ -2,21 +2,23 @@
 // (heroes, campaign, ...) defines its own windows and talks to the server itself; this file only puts them together.
 import { Node, screen } from "cc";
 import { App, attempt } from "./app";
-import { buildBackpackPage } from "./backpackpage";
+import { inventoryFeature } from "./inventoryfeature";
 import { campaignFeature } from "./campaign";
 import { buildCityScene } from "./citybg";
 import { devtools } from "./devtools";
 import { formationFeature } from "./formation";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
+import { mailWelfareFeature } from "./mailwelfare";
+import { SocialSession } from "./shared/social";
+import { shopFeature } from "./shop";
 import { socialFeature } from "./social";
-import type { SocialSession } from "./shared/social";
 import { starTowerFeature } from "./startower";
 import { summonFeature } from "./summon";
 import type { Win } from "./windows";
 import type { CampaignEntry } from "./campaignhud";
 
-export async function enterCity(app: App, social: SocialSession): Promise<void> {
+export async function enterCity(app: App, social = new SocialSession(app.session)): Promise<void> {
   const { store, windows, query, log } = app;
 
   const city = await buildCityScene(windows.layer("scene"));
@@ -25,22 +27,33 @@ export async function enterCity(app: App, social: SocialSession): Promise<void> 
   const formation = formationFeature(app);
   let navigate = (_target: string) => {};
   const campaign = campaignFeature(app, formation, target => navigate(target));
-  const heroes = heroFeature(app, formation);
-  const bag = windows.define("page", async parent => {
-    const b = await buildBackpackPage(parent);
-    store.follow("bag", () => b.setItems(store.items, store.equips));
-    return b;
-  }, w => w.show(false));
+  const inventory = inventoryFeature(app, () => navigate("heroes"));
+  const heroes = heroFeature(app, formation, inventory.gear);
+  const bag = inventory.page;
 
   const main = await buildMainPage(windows.layer("bar"));
-  const socialPanel = socialFeature(app, main, social);
   let tab = 1;
+  const socialPanel = socialFeature(app, main, social, shown => {
+    if (!city.root.isValid) return;
+    city.root.active = !shown;
+    main.icons.show(!shown && tab === 1);
+  });
+  const welfare = mailWelfareFeature(app, heroes.inspectRewardHero, main.icons.setMailAttention, shown => {
+    if (!city.root.isValid) return;
+    city.root.active = !shown;
+    main.icons.show(!shown && tab === 1);
+  });
   const tower = starTowerFeature(app, formation, shown => main.icons.show(!shown && tab === 1));
   const summon = summonFeature(app, shown => main.icons.show(!shown && tab === 1),
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
+  const shop = shopFeature(app);
   city.onBuilding(bd => {
     if (bd.bid === 5) navigate("summon");
     else if (bd.bid === 4) navigate("tower");
+    else if (bd.bid === 1) {
+      campaign.modules.cancel();
+      attempt(app, shop.open);
+    }
     else app.toast(`${bd.name.replace("图标", "")}：暂未开放`);
   });
   const devLev = query.get("lev"); // ?lev= is a dev override to see the icons of a higher level
@@ -53,8 +66,9 @@ export async function enterCity(app: App, social: SocialSession): Promise<void> 
   store.follow("assets", () => main.setAssets(store.assets));
   store.follow("icons", () => main.icons.setPushed(store.icons));
   const iconModules: Record<string, CampaignEntry> = { "日常": "tasks", "日常任务": "tasks", "远航": "voyage", "在线礼包": "online", "神技": "hallows", "我要变强": "stronger", "通关奖励": "milestones" };
-  main.icons.onIcon(name => {
-    if (name === "好友") { navigate("friends"); return; }
+  main.icons.onIcon((id, name) => {
+    if (welfare.openIcon(id)) return;
+    if (id === 1) { navigate("friends"); return; }
     if (name === "召唤" || name === "高级召唤" || name === "招募") { navigate("summon"); return; }
     const entry = iconModules[name];
     if (entry) attempt(app, () => campaign.modules.open(entry));
@@ -66,8 +80,11 @@ export async function enterCity(app: App, social: SocialSession): Promise<void> 
   const selectTab = (t: number) => {
     if (tower.fighting()) return;
     campaign.modules.cancel();
+    socialPanel.close();
+    welfare.close();
     summon.close();
     tower.close();
+    shop.close();
     main.select(t);
     if (t === 1) log.record("city");
     else if (t === 2) log.record("heroes");
@@ -94,12 +111,14 @@ export async function enterCity(app: App, social: SocialSession): Promise<void> 
     if (target === "summon" || target === "recruit") {
       campaign.modules.cancel();
       tower.close();
+      shop.close();
       attempt(app, summon.open);
       return;
     }
     if (target === "tower") {
       campaign.modules.cancel();
       summon.close();
+      shop.close();
       attempt(app, tower.open);
       return;
     }

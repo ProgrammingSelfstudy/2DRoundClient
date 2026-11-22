@@ -1,158 +1,107 @@
-export const socialStyle = `
-.round-social {
-  --wood: #2a1b13;
-  --panel: #36241a;
-  --ink: #fff0d5;
-  --muted: #e1c5a5;
-  --edge: #8d633d;
-  --gold: #efbc72;
-  --error: #ffbaa7;
-  position: fixed;
-  inset: 0;
-  z-index: 10900;
-  pointer-events: none;
-  color: var(--ink);
-  color-scheme: dark;
-  font: 16px/1.4 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+import { Color, EditBox, HorizontalTextAlignment, Label, Node, Sprite, VerticalTextAlignment } from "cc";
+import { COMMON, picture, place, setArt, sizeOf } from "./inventorydialog";
+import { buildPlayerHead } from "./mainpage";
+import { uiLabel, uiNode, uiScroll } from "./moduleui";
+import { buildLayout, type LNode } from "./ui";
+import type { SocialPlayer } from "./shared/social";
+
+export const MAINUI = "ui/mainui/mainui.json";
+export const FRIEND = "ui/friend/friend.json";
+export const TAB_YELLOW = new Color(248, 194, 60);
+export const TAB_OUTLINE = new Color(2, 0, 25);
+export const FRIEND_INK = new Color(144, 93, 56);
+export const CHAT_INK = new Color(104, 69, 42);
+export const EMPTY_MARK = "bg/bigbg_3.webp";
+
+export function at(parent: Node, name: string, x: number, y: number, w: number, h: number, ax = .5, ay = .5) {
+  const n = uiNode(parent, name, 0, 0, w, h);
+  sizeOf(n).setAnchorPoint(ax, ay);
+  place(n, x, y);
+  return n;
 }
-.round-social [hidden] { display: none !important; }
-.round-social button, .round-social input {
-  box-sizing: border-box;
-  min-height: 44px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  padding: 6px 10px;
-  background: var(--panel);
-  color: var(--ink);
-  font: inherit;
+
+export async function art(parent: Node, name: string, atlas: string, frame: string,
+  x: number, y: number, w = 0, h = 0, cap?: number[]) {
+  const sprite = picture(parent, name, x, y, w, h);
+  if (cap) sprite.type = Sprite.Type.SLICED;
+  await setArt(sprite, atlas, frame, cap);
+  return sprite.node;
 }
-.round-social button { cursor: pointer; white-space: nowrap; touch-action: manipulation; }
-.round-social button:hover:enabled { background: #68452a; }
-.round-social button:disabled { color: var(--muted); opacity: .7; cursor: default; }
-.round-social button[aria-pressed="true"], .round-social button.primary {
-  color: var(--wood);
-  background: var(--gold);
-  border-color: var(--gold);
-  font-weight: 650;
+
+export function textAt(parent: Node, name: string, text: string, x: number, y: number, w: number, h: number,
+  font: number, color: Color, ax = .5, ay = .5) {
+  const label = uiLabel(parent, name, "", 0, 0, w, h, font, color);
+  label.string = text;
+  label.enableWrapText = false;
+  label.horizontalAlign = ax === 0 ? HorizontalTextAlignment.LEFT : ax === 1 ? HorizontalTextAlignment.RIGHT : HorizontalTextAlignment.CENTER;
+  sizeOf(label.node).setAnchorPoint(ax, ay);
+  place(label.node, x, y);
+  return label;
 }
-.round-social button[aria-pressed="true"]:hover, .round-social button.primary:hover:enabled { background: #ffda9f; }
-.round-social :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.round-social ::selection { color: var(--wood); background: var(--gold); }
-.round-social input { width: 100%; min-width: 0; caret-color: var(--gold); }
-.round-social input::placeholder { color: var(--muted); opacity: 1; }
-.round-social .social-launch {
-  position: absolute;
-  left: max(calc(env(safe-area-inset-left) + 8px), calc((100vw - 56.25vh) / 2 + 8px));
-  bottom: max(calc(env(safe-area-inset-bottom) + 8px), calc(min(29vw, 16.3125vh) + 8px));
-  display: flex;
-  gap: 6px;
-  pointer-events: auto;
+
+export function outline(label: Label, color: Color) {
+  label.enableOutline = true;
+  label.outlineColor = color;
+  label.outlineWidth = 2;
 }
-.round-social .social-launch button { background: var(--wood); font-weight: 600; min-width: 52px; }
-.round-social .badge {
-  display: inline-block;
-  margin-inline-start: 4px;
-  padding: 1px 5px;
-  border-radius: 12px;
-  color: #fff5e5;
-  background: #a73524;
-  font-size: 12px;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-  vertical-align: 1px;
+
+export async function socialButton(parent: Node, name: string, title: string, frame: string,
+  x: number, y: number, w: number, h: number, font = 24, cap = [17, 17, 16, 17]) {
+  const button = await art(parent, name, COMMON, frame, x, y, w, h, cap);
+  outline(textAt(button, "label", title, w / 2, h / 2, w - 8, h - 6, font, Color.WHITE),
+    frame === "common_1027" ? new Color(118, 69, 25) : TAB_OUTLINE);
+  return button;
 }
-.round-social dialog {
-  --top: max(10px, env(safe-area-inset-top));
-  --bottom: max(10px, env(safe-area-inset-bottom));
-  position: fixed;
-  box-sizing: border-box;
-  inset: auto 0;
-  top: calc(var(--viewport-top, 0px) + (var(--viewport-height, 100vh) + var(--top) - var(--bottom)) / 2);
-  transform: translateY(-50%);
-  width: min(460px, calc(100vw - 20px), max(320px, calc(56.25vh - 16px)));
-  height: min(620px, calc(var(--viewport-height, 100vh) - var(--top) - var(--bottom)));
-  max-height: none;
-  margin: 0 auto;
-  padding: 12px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  color: var(--ink);
-  background: var(--wood);
-  border: 1px solid var(--edge);
-  border-radius: 14px;
-  pointer-events: auto;
+
+export function socialScroll(viewport: Node, axis: "x" | "y" = "y") {
+  const scroll = uiScroll(viewport, axis);
+  viewport.on(Node.EventType.MOUSE_WHEEL, (event: { getScrollY(): number }) => scroll.scrollTo(scroll.offset() - event.getScrollY()));
+  return scroll;
 }
-.round-social dialog[open], .round-social .social-view { display: flex; flex-direction: column; gap: 10px; }
-.round-social dialog::backdrop { background: rgb(16 10 7 / .72); }
-.round-social .social-view { flex: 1; min-height: 0; }
-.round-social .social-header, .round-social nav, .round-social form,
-.round-social .chat-context, .round-social .social-summary, .round-social .social-actions,
-.round-social .social-confirm { display: flex; align-items: center; gap: 6px; }
-.round-social .social-header { justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid var(--edge); }
-.round-social button.close { background: transparent; }
-.round-social .social-tabs { gap: 4px; }
-.round-social .social-tabs button { flex: 1; padding-inline: 3px; font-size: 14px; }
-.round-social .social-summary { justify-content: space-between; color: var(--muted); font-size: 13px; }
-.round-social .social-summary button { font-size: 14px; }
-.round-social .social-scroll {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-  scrollbar-color: var(--edge) transparent;
-  overscroll-behavior: contain;
-  padding: 3px;
+
+export async function playerHead(parent: Node, name: string, x: number, y: number, scale: number,
+  level?: [number, number], sex?: [number, number]) {
+  const holder = at(parent, name, x, y, 108, 108);
+  holder.setScale(scale, scale, 1);
+  const showFace = await buildPlayerHead(holder, false);
+  let levelLabel: Label | undefined;
+  if (level) {
+    const banner = await art(holder, "level_bg", COMMON, "common_1030", level[0], level[1]);
+    sizeOf(banner).setAnchorPoint(0, 0);
+    const { width, height } = sizeOf(banner);
+    levelLabel = textAt(banner, "level", "", width / 2 - 2, height / 2 + 1, width, height, 18, Color.WHITE);
+    outline(levelLabel, new Color(59, 47, 39));
+  }
+  const gender = sex ? picture(holder, "sex", sex[0], sex[1]) : undefined;
+  if (gender) sizeOf(gender.node).setAnchorPoint(0, 0);
+  return {
+    holder,
+    show(player: SocialPlayer) {
+      showFace(player.faceId ?? 0);
+      if (levelLabel) {
+        levelLabel.node.parent!.active = player.level > 0;
+        levelLabel.string = String(player.level);
+      }
+      if (gender) {
+        gender.node.active = player.sex === 0 || player.sex === 1;
+        if (gender.node.active) void setArt(gender, COMMON, `common_sex${player.sex}`);
+      }
+    },
+  };
 }
-.round-social .person-row { padding: 9px 2px; border-bottom: 1px solid #60462f; }
-.round-social .person-row:last-child { border-bottom: 0; }
-.round-social .person-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.round-social .person-name { font-weight: 650; overflow-wrap: anywhere; }
-.round-social .person-meta, .round-social .empty, .round-social .social-status, .round-social time {
-  color: var(--muted);
-  font-size: 14px;
+
+export async function socialInput(parent: Node, name: string, placeholder: string, atlas: string, frame: string,
+  x: number, y: number, width: number, height: number, font: number, maxLength: number) {
+  const bg = await art(parent, name + "_bg", atlas, frame, x, y, width, height, [15, 15, 5, 5]);
+  const field: LNode = {
+    class: "TextField", name, pos: null, scale: null, anchor: [.5, .5], size: [width - 16, height],
+    strings: [{ slot: 0, text: placeholder }], res: [], s9: null, children: [],
+  };
+  const { root } = await buildLayout(field, bg, { inputFontSize: font });
+  const input = root.getComponent(EditBox)!;
+  input.maxLength = maxLength;
+  input.textLabel!.color = new Color(96, 56, 32);
+  input.placeholderLabel!.color = new Color(122, 96, 65);
+  input.placeholderLabel!.verticalAlign = VerticalTextAlignment.CENTER;
+  return input;
 }
-.round-social .social-actions { flex-wrap: wrap; justify-content: end; }
-.round-social .social-actions button { font-size: 14px; }
-.round-social .social-extra { margin-top: 6px; }
-.round-social .person-row > .conversation {
-  width: 100%;
-  display: block;
-  text-align: start;
-  padding: 8px;
-  background: transparent;
-  border: 0;
-}
-.round-social .conversation .person-meta { display: block; overflow: hidden; text-overflow: ellipsis; }
-.round-social .empty { text-align: center; margin: 20px 6px; }
-.round-social .chat-context { justify-content: space-between; }
-.round-social .chat-context strong { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.round-social .chat-line { margin-bottom: 11px; }
-.round-social .chat-line.mine { text-align: end; }
-.round-social .chat-line p { margin: 0; overflow-wrap: anywhere; }
-.round-social .chat-line time { margin-inline-start: 7px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.round-social .chat-line button {
-  min-height: 44px;
-  max-width: 100%;
-  padding: 0;
-  color: var(--gold);
-  border: 0;
-  background: transparent;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: start;
-}
-.round-social .chat-line button:hover:enabled { background: transparent; color: #ffda9f; }
-.round-social .chat-line.mine span { color: var(--gold); }
-.round-social .social-count { color: var(--muted); font-size: 12px; min-width: 2ch; text-align: end; }
-.round-social .social-confirm { flex-wrap: wrap; padding: 8px; background: var(--panel); border-radius: 8px; }
-.round-social .social-confirm span { flex: 1 1 100%; overflow-wrap: anywhere; }
-.round-social .social-status { margin: 0; overflow-wrap: anywhere; }
-.round-social .social-status:empty { display: none; }
-.round-social .social-status[data-error="true"] { color: var(--error); }
-.round-social .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-@media (max-width: 360px) {
-  .round-social dialog { padding: 9px; }
-  .round-social .person-head { flex-wrap: wrap; }
-}
-`;

@@ -1,561 +1,385 @@
-import { MAX_CHAT_CHARS, chatKey, playerKey } from "./shared/social";
-import type { ChatLine, ChatTarget, FriendAction, PublicChannel, SocialPlayer, SocialSession } from "./shared/social";
-import { socialStyle } from "./socialstyle";
+import { BlockInputEvents, Color, HorizontalTextAlignment, Label, Node, RichText, Sprite, view } from "cc";
+import { spriteFrame } from "./cdn";
+import { W, H } from "./design";
+import { COMMON, loadInventoryLayout, picture, place, sizeOf, touch } from "./inventorydialog";
+import { buildLayout, solidSprite } from "./ui";
+import {
+  art, at, CHAT_INK, EMPTY_MARK, MAINUI, outline, playerHead, socialButton, socialInput, socialScroll,
+  TAB_OUTLINE, TAB_YELLOW, textAt,
+} from "./socialstyle";
+import { chatKey, MAX_CHAT_CHARS, playerKey, type ChatLine, type ChatTarget, type PublicChannel, type SocialPlayer, type SocialSession } from "./shared/social";
 
-export type SocialPage = "friends" | "chat";
-type RosterTab = "list" | "requests" | "search" | "blocked";
-type ChatTab = PublicChannel | "private";
+type ChatTab = PublicChannel | "private" | "province" | "cross" | "system";
+const CHANNELS: readonly [ChatTab, string][] = [
+  ["province", "同省"], ["cross", "跨服"], [1, "世界"], [4, "公会"], ["private", "私聊"], ["system", "系统"],
+];
+const BOTTOM_HEIGHT = 108;
+const TOP_HEIGHT = 97;
+const EMPTY_INK = new Color(105, 55, 5);
+const TEXT_ESCAPE = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+const label = (node: Node) => node.getComponent(Label)!;
 
-interface PanelOptions {
-  connect(): Promise<void>;
-  announce(text: string): void;
-  showLaunch(): boolean;
+interface ChatActions {
+  close(): void;
+  history(channel: PublicChannel): void;
+  send(target: ChatTarget, text: string): Promise<boolean>;
+  profile(player: SocialPlayer): void;
+  friends(): void;
+  dismiss(player: SocialPlayer, confirm: () => void): void;
+  notice(text: string): void;
 }
 
-const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-const countText = (n: number) => n > 99 ? "99+" : String(n);
-
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  e.className = className;
-  e.textContent = text;
-  return e;
+export async function buildCityChatBubble(parent: Node, open: () => void) {
+  const bubble = at(parent, "city_chat_bubble", W - 45, BOTTOM_HEIGHT + 60 + 512, 44, 44);
+  await art(bubble, "chat_main_icon", MAINUI, "mainui_chat_main_icon", 22, 22);
+  const badge = await art(bubble, "chat_red_container", MAINUI, "mainui_1034", 44, 48);
+  const countLabel = textAt(badge, "chat_red_num", "", 18, 14, 34, 26, 18, Color.WHITE);
+  badge.active = false;
+  let x = W - 45, y = BOTTOM_HEIGHT + 60 + 512, dragged = false;
+  const fit = () => place(bubble, x, y - Math.max(0, (view.getVisibleSize().height - H) / 2));
+  fit();
+  view.on("design-resolution-changed", fit);
+  bubble.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
+  bubble.on(Node.EventType.TOUCH_START, () => { dragged = false; });
+  bubble.on(Node.EventType.TOUCH_MOVE, (event: {
+    getUILocation(): { x: number; y: number }; getUIStartLocation(): { x: number; y: number }; getUIDelta(): { x: number; y: number };
+  }) => {
+    const now = event.getUILocation(), start = event.getUIStartLocation();
+    dragged ||= Math.abs(now.x - start.x) > 30 || Math.abs(now.y - start.y) > 30;
+    if (!dragged) return;
+    const delta = event.getUIDelta();
+    x = Math.min(W - 40, Math.max(40, x + delta.x));
+    y = Math.min(view.getVisibleSize().height - TOP_HEIGHT - 60, Math.max(BOTTOM_HEIGHT + 60, y + delta.y));
+    fit();
+  });
+  touch(bubble, () => { if (!dragged) open(); });
+  return {
+    root: bubble,
+    count(count: number) { badge.active = count > 0; countLabel.string = String(Math.min(99, count)); },
+  };
 }
 
-function button(text: string, click: () => void, disabled = false): HTMLButtonElement {
-  const b = element("button", "", text);
-  b.type = "button";
-  b.disabled = disabled;
-  b.addEventListener("click", click);
-  return b;
+function messageList(viewport: Node, actions: ChatActions) {
+  const scroll = socialScroll(viewport);
+  const { width } = sizeOf(viewport);
+  let previous: Node | undefined, last: readonly ChatLine[] | undefined, lastKey: number | string | undefined;
+  let placeRows: (() => void) | undefined;
+  let revision = 0, length = 0;
+  const layoutRows = () => {
+    if (!viewport.activeInHierarchy || !placeRows) return;
+    placeRows();
+    placeRows = undefined;
+  };
+
+  async function message(parent: Node, line: ChatLine, sender: SocialPlayer, showTime: boolean, index: number) {
+    const row = at(parent, "chat_line", 0, 0, width, 0, 0, 1);
+    const bodyNode = at(row, "chat_message", 0, 0, 0, 0, line.mine ? 1 : 0, .5);
+    const body = bodyNode.addComponent(RichText);
+    body.handleTouchEvent = false;
+    body.fontSize = 22;
+    body.lineHeight = 27;
+    body.fontColor = CHAT_INK;
+    body.maxWidth = 420;
+    body.horizontalAlign = line.mine ? HorizontalTextAlignment.RIGHT : HorizontalTextAlignment.LEFT;
+    // Strings from chat are literal, including anything that resembles RichText tags.
+    body.string = line.text.replace(/[&<>]/g, character => TEXT_ESCAPE[character as keyof typeof TEXT_ESCAPE]);
+    const bg = await art(row, "chat_message_bg", MAINUI, "mainui_chat_bg_0", 0, 0, 64, 64, [20, 30, 1, 1]);
+    if (line.mine) bg.setScale(-1, 1, 1);
+    bg.setSiblingIndex(0);
+    const headX = line.mine ? width - 46 : 52;
+    const avatar = await playerHead(row, `chat_avatar_${index}`, headX, 0, .8, undefined, [70, 3]);
+    avatar.show(sender);
+    touch(avatar.holder, () => { if (!line.mine && scroll.moved() < 12) actions.profile(sender); });
+    const name = textAt(row, "chat_sender", sender.name, 0, 0, 392, 25, 20, new Color(78, 32, 12), line.mine ? 1 : 0);
+    const time = showTime ? textAt(row, "chat_time", new Date(line.tick * 1000).toLocaleTimeString("zh-CN", {
+      hour12: false, timeZone: "Asia/Shanghai",
+    }), 0, 0, 150, 24, 20, new Color(78, 32, 12)) : undefined;
+    return (top: number) => {
+      // RichText lays out its child labels once the staging node becomes active.
+      const textWidth = bodyNode.children.reduce((max, child) =>
+        Math.max(max, line.mine ? -child.position.x : child.position.x + sizeOf(child).width), 0);
+      const bubbleWidth = Math.min(453, Math.max(64, 33 + textWidth));
+      const bubbleHeight = Math.max(64, sizeOf(bodyNode).height + 10);
+      const height = bubbleHeight + 62;
+      const middle = height - 52 - bubbleHeight / 2;
+      sizeOf(row).setContentSize(width, height);
+      sizeOf(bg).setContentSize(bubbleWidth, bubbleHeight);
+      row.setPosition(0, -top, 0);
+      place(bg, line.mine ? width - 91 - bubbleWidth / 2 : 97 + bubbleWidth / 2, middle);
+      place(bodyNode, line.mine ? width - 114 : 119, middle);
+      place(avatar.holder, headX, height - 50);
+      place(name.node, line.mine ? width - 106 : 100, height - 30);
+      if (time) place(time.node, width / 2, height - 12);
+      return height;
+    };
+  }
+
+  return {
+    fit() {
+      const pinned = scroll.offset() >= length - sizeOf(viewport).height - 12;
+      scroll.resize(length);
+      if (pinned) scroll.scrollTo(Infinity);
+    },
+    render(target: ChatTarget | null, lines: readonly ChatLine[], me: SocialPlayer | null) {
+      const key = target === null ? undefined : chatKey(target);
+      if (last === lines && lastKey === key) { layoutRows(); return; }
+      const switched = lastKey !== key;
+      const pinned = switched || scroll.offset() >= length - sizeOf(viewport).height - 12;
+      last = lines;
+      lastKey = key;
+      const stamp = ++revision;
+      if ((switched || !lines.length) && previous) { previous.active = false; previous.destroy(); previous = undefined; }
+      placeRows = undefined;
+      const next = at(scroll.content, "chat_history", 0, 0, width, 0, 0, 1);
+      next.active = false;
+      void Promise.all(lines.map((line, index) => message(next, line, line.mine && me ? me : line.player,
+        typeof target === "object" && target !== null && (index === 0 || line.tick - lines[index - 1].tick >= 300), index))).then(rows => {
+        if (stamp !== revision || !viewport.isValid) { next.destroy(); return; }
+        if (previous) { previous.active = false; previous.destroy(); }
+        previous = next;
+        next.active = true;
+        placeRows = () => {
+          length = rows.reduce((top, placeRow) => top + placeRow(top), 0);
+          scroll.resize(length);
+          if (pinned) scroll.scrollTo(Infinity);
+        };
+        layoutRows();
+      }).catch(err => {
+        next.destroy();
+        if (stamp === revision && viewport.isValid) { last = undefined; actions.notice((err as Error).message); }
+      });
+    },
+  };
 }
 
-const setBadge = (owner: HTMLElement, n: number) => {
-  const badge = owner.querySelector<HTMLElement>(".badge")!;
-  badge.hidden = !n;
-  badge.textContent = n ? countText(n) : "";
-};
-
-export function mountSocialPanel(social: SocialSession, options: PanelOptions) {
-  const root = element("div", "round-social");
-  root.innerHTML = `
-    <div class="social-launch" hidden>
-      <button type="button" data-launch="friends" aria-haspopup="dialog">好友<span class="badge" hidden></span></button>
-      <button type="button" data-launch="chat" aria-haspopup="dialog">聊天<span class="badge" hidden></span></button>
-    </div>
-    <span class="sr-only" role="status"></span>
-    <dialog aria-label="好友和聊天">
-      <header class="social-header">
-        <nav aria-label="好友和聊天">
-          <button type="button" data-page="friends">好友<span class="badge" hidden></span></button>
-          <button type="button" data-page="chat">聊天<span class="badge" hidden></span></button>
-        </nav>
-        <button type="button" class="close">关闭</button>
-      </header>
-      <section class="social-view social-friends" aria-label="好友管理">
-        <nav class="social-tabs" aria-label="好友列表">
-          <button type="button" data-roster="list">好友列表<span class="badge" hidden></span></button>
-          <button type="button" data-roster="requests">申请<span class="badge" hidden></span></button>
-          <button type="button" data-roster="search">搜索</button>
-          <button type="button" data-roster="blocked">黑名单</button>
-        </nav>
-        <div class="social-summary"><span></span><button type="button" class="refresh">刷新</button></div>
-        <form class="social-search" hidden>
-          <input type="search" aria-label="角色名" placeholder="输入角色名" maxlength="24" required>
-          <button type="submit" class="primary">搜索</button>
-        </form>
-        <div class="social-scroll roster" tabindex="0" role="region" aria-label="玩家列表"></div>
-      </section>
-      <section class="social-view social-chat" aria-label="聊天频道" hidden>
-        <nav class="social-tabs" aria-label="频道">
-          <button type="button" data-chat="1">世界<span class="badge" hidden></span></button>
-          <button type="button" data-chat="private">私聊<span class="badge" hidden></span></button>
-          <button type="button" data-chat="4">公会<span class="badge" hidden></span></button>
-        </nav>
-        <div class="chat-context" hidden></div>
-        <div class="social-scroll thread" tabindex="0" role="region" aria-label="聊天记录"></div>
-        <form class="compose" hidden>
-          <input type="text" aria-label="文字消息" maxlength="200" enterkeyhint="send" autocomplete="off" required>
-          <span class="social-count" aria-hidden="true"></span>
-          <button type="submit" class="primary">发送</button>
-        </form>
-      </section>
-      <div class="social-confirm" role="group" aria-label="确认操作" hidden>
-        <span></span><button type="button" class="cancel">取消</button><button type="button" class="primary confirm"></button>
-      </div>
-      <p class="social-status" role="status"></p>
-    </dialog>`;
-  root.append(element("style", "", socialStyle));
-  document.body.append(root);
-
-  const get = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
-  const dialog = get<HTMLDialogElement>("dialog");
-  const close = get<HTMLButtonElement>(".close");
-  const launch = get(".social-launch");
-  const announcement = get(".sr-only");
-  const roster = get(".roster");
-  const summary = get(".social-summary");
-  const refresh = get<HTMLButtonElement>(".refresh");
-  const searchForm = get<HTMLFormElement>(".social-search");
-  const searchInput = get<HTMLInputElement>(".social-search input");
-  const searchButton = get<HTMLButtonElement>(".social-search button");
-  const thread = get(".thread");
-  const context = get(".chat-context");
-  const composer = get<HTMLFormElement>(".compose");
-  const input = get<HTMLInputElement>(".compose input");
-  const send = get<HTMLButtonElement>(".compose button");
-  const confirmation = get(".social-confirm");
-  const confirmButton = get<HTMLButtonElement>(".confirm");
-  const cancel = get<HTMLButtonElement>(".cancel");
-  const status = get(".social-status");
-
-  let page: SocialPage = "friends";
-  let rosterTab: RosterTab = "list";
-  let chatTab: ChatTab = 1;
-  let peer: SocialPlayer | null = null;
-  let menuKey = "";
-  let pendingConfirm: { action: "remove" | "block"; player: SocialPlayer; button: HTMLButtonElement } | null = null;
-  let pendingRoster = false, pendingSearch = false, pendingAction = false, sending = false;
-  let results: SocialPlayer[] | null = null;
-  let query = "";
-  let revision = 0;
-  let disposed = false;
-  let lastNoticeAt = 0;
-  let threadView: { key: number | string; lines: readonly ChatLine[] } | null = null;
-  let contextKey = "";
-  let inputKey: number | string | null = null;
-  const drafts = new Map<number | string, string>();
-  const loadingHistory = new Set<PublicChannel>();
-
-  const sayStatus = (text: string, error = false) => {
-    status.textContent = text;
-    status.dataset.error = String(error);
-  };
-  const errorText = (error: unknown, fallback: string) => {
-    const message = error instanceof Error ? error.message : "";
-    return !message || /^(no answer|answer \d+|not connected)/.test(message) ? fallback : message;
-  };
-  const target = (): ChatTarget | null => {
-    if (chatTab === 1) return 1;
-    if (chatTab === 4) return social.guildId ? 4 : null;
-    return peer && !social.blocked.has(playerKey(peer)) ? peer : null;
-  };
-  const readCurrent = () => social.read(dialog.open && page === "chat" ? target() : null);
-  const badgeTotal = () => social.unread(1) + social.unread(4) + social.unreadPrivate;
-  const updateBadges = () => {
-    for (const kind of ["friends", "chat"]) {
-      const n = kind === "friends" ? social.requests.size + social.pendingGifts : badgeTotal();
-      setBadge(get(`[data-launch="${kind}"]`), n);
-      const tab = get(`[data-page="${kind}"]`);
-      tab.setAttribute("aria-pressed", String(kind === page));
-      setBadge(tab, n);
+export async function buildSocialChat(parent: Node, social: SocialSession, actions: ChatActions) {
+  const [tabTree, emptyFrame] = await Promise.all([loadInventoryLayout("common/common_tab_btn"), spriteFrame(EMPTY_MARK)]);
+  const root = at(parent, "social_chat", W / 2, H / 2, W, H);
+  root.active = false;
+  const shade = at(root, "chat_mask", W / 2, H / 2, W * 3, H * 3);
+  solidSprite(shade, new Color(0, 0, 0, 128));
+  touch(shade, actions.close);
+  // ChatWindow builds these shells in Lua. The free height comes from MainUiView.getFreeSize.
+  const stage = at(root, "chat_back_bg", 1, BOTTOM_HEIGHT + 20, W, H - TOP_HEIGHT - BOTTOM_HEIGHT, 0, 0);
+  stage.addComponent(BlockInputEvents);
+  const bg = await art(stage, "chat_shell", COMMON, "common_1003", 360, 1040, 720, 975, [62, 52, 2, 2]);
+  sizeOf(bg).setAnchorPoint(.5, 1);
+  const tabBar = at(bg, "chat_tabs", 0, 920, W, 0, 0, .5);
+  const tabs = await Promise.all(CHANNELS.map(async ([key, value], i) => {
+    const { root: tab, byName } = await buildLayout(tabTree, tabBar, { panelImages: true });
+    tab.name = `chat_tab_${key}`;
+    sizeOf(tab).setContentSize(120, 60);
+    place(tab, 10 + i * 115, -30);
+    const input = byName.get("container")!;
+    sizeOf(input).setContentSize(120, 60);
+    const normal = byName.get("unselect_bg")!, active = byName.get("select_bg")!;
+    for (const frame of [normal, active]) {
+      sizeOf(frame).setContentSize(120, 60);
+      place(frame, 60, 30);
     }
-    setBadge(get('[data-roster="list"]'), social.pendingGifts);
-    setBadge(get('[data-roster="requests"]'), social.requests.size);
-    setBadge(get('[data-chat="1"]'), social.unread(1));
-    setBadge(get('[data-chat="4"]'), social.unread(4));
-    setBadge(get('[data-chat="private"]'), social.unreadPrivate);
-  };
-  const selectTabs = (kind: "roster" | "chat", selected: string) => {
-    for (const b of root.querySelectorAll<HTMLButtonElement>(`[data-${kind}]`)) {
-      b.setAttribute("aria-pressed", String(b.dataset[kind] === selected));
-    }
-  };
+    const badge = byName.get("tab_tips")!, count = byName.get("red_num")!;
+    place(badge, 120 * .88, 49);
+    place(count, 120 * .88 - 2, 49);
+    const title = byName.get("title")!;
+    label(title).string = value;
+    outline(label(title), TAB_OUTLINE);
+    place(title, 60, 25);
+    touch(input, () => select(key));
+    return { key, active, normal, badge, count, title };
+  }));
+  const paper = await art(bg, "chat_paper", COMMON, "common_1002", 12, 15, 695, 883, [37, 35, 2, 2]);
+  sizeOf(paper).setAnchorPoint(0, 0);
+  const interior = await art(paper, "chat_background", MAINUI, "mainui_chat_1004", 2, 2, 691, 875, [24, 24, 107, 89]);
+  sizeOf(interior).setAnchorPoint(0, 0);
+  const pattern = picture(paper, "chat_pattern", 695 / 2, 6);
+  pattern.spriteFrame = await spriteFrame("bg/pattern_3.webp");
+  sizeOf(pattern.node).setAnchorPoint(.5, 0);
+  const shrink = await art(stage, "chat_close", COMMON, "txt_cn_common_1107", 73, 27);
+  touch(shrink, actions.close);
 
-  const changeView = () => {
-    revision++;
-    sayStatus("");
-    pendingConfirm = null;
-    confirmation.hidden = true;
-    readCurrent();
+  const compose = await art(paper, "chat_compose", MAINUI, "mainui_chat_bottom_bg", 2, 22, 691, 86, [2, 4, 2, 2]);
+  sizeOf(compose).setAnchorPoint(0, 0);
+  const input = await socialInput(compose, "chat_input", "请输入信息", MAINUI, "mainui_chat_input_bg",
+    78 + 18 + 331 / 2, 43 - 12 - 18 + 30, 331, 60, 22, MAX_CHAT_CHARS * 2);
+  const send = await socialButton(compose, "chat_send", "发送", "common_1017", 590, 43, 155, 62, 26, [17, 17, 24, 17]);
+  const face = await art(compose, "chat_ref", MAINUI, "mainui_chat_face_icon", 78 + 18 * 2 + 331 + 24, 43);
+  touch(face, () => actions.notice("表情和分享暂未开放"));
+
+  const publicView = at(bg, "chat_public_viewport", 20, 123, 679, 761, 0, 0);
+  const publicMessages = messageList(publicView, actions);
+  const publicEmpty = picture(publicView, "chat_public_empty", 679 / 2, 761 / 2);
+  publicEmpty.spriteFrame = emptyFrame;
+  publicEmpty.node.setScale(1.2, 1.2, 1);
+  const publicEmptyText = textAt(publicView, "chat_empty_label", "暂时没有人说话", 679 / 2, 761 / 2 - 90, 330, 35, 26, EMPTY_INK);
+
+  const privatePanel = at(paper, "chat_private", 695 / 2, 108, 685, 757, .5, 0);
+  const contactBg = await art(privatePanel, "chat_contact_bg", MAINUI, "mainui_chat_1003", 685 / 2, 747, 648, 128, [11, 10, 2, 2]);
+  sizeOf(contactBg).setAnchorPoint(.5, 1);
+  const contactView = at(contactBg, "chat_contact_viewport", 10, 125, 628, 122, 0, 1);
+  const contacts = socialScroll(contactView, "x");
+  const privateView = at(privatePanel, "chat_private_viewport", 0, 0, 681, 617, 0, 0);
+  const privateMessages = messageList(privateView, actions);
+  const privateEmpty = picture(privateView, "chat_private_empty", 342, 396);
+  privateEmpty.spriteFrame = emptyFrame;
+  privateEmpty.node.setScale(1.2, 1.2, 1);
+  const privateEmptyText = textAt(privateView, "chat_empty_label", "暂时没有人说话", 342, 306, 330, 35, 24, EMPTY_INK);
+
+  function fit() {
+    const extra = Math.max(0, (view.getVisibleSize().height - H) / 2);
+    sizeOf(stage).setContentSize(720, 1075 + extra * 2);
+    place(stage, 1, BOTTOM_HEIGHT + 20 - extra);
+    sizeOf(bg).setContentSize(720, 975 + extra * 2);
+    place(bg, 360, 1040 + extra * 2);
+    place(tabBar, 0, 920 + extra * 2);
+    sizeOf(paper).setContentSize(695, 883 + extra * 2);
+    place(paper, 12, 15);
+    sizeOf(interior).setContentSize(691, 875 + extra * 2);
+    sizeOf(publicView).setContentSize(679, 761 + extra * 2);
+    place(publicView, 20, 123);
+    place(publicEmpty.node, 679 / 2, 761 / 2 + extra);
+    place(publicEmptyText.node, 679 / 2, 761 / 2 + extra - 90);
+    sizeOf(privatePanel).setContentSize(685, 757 + extra * 2);
+    place(contactBg, 685 / 2, 747 + extra * 2);
+    sizeOf(privateView).setContentSize(681, 617 + extra * 2);
+    publicMessages.fit();
+    privateMessages.fit();
+  }
+  fit();
+  view.on("design-resolution-changed", fit);
+  root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
+
+  let channel: PublicChannel | "private" = 1;
+  let privateTarget: SocialPlayer | null = null;
+  let sending = false;
+  let contactRows: Node | undefined, contactStamp = 0, contactsSignature = "";
+  const target = (): ChatTarget | null => channel === "private" ? privateTarget : channel;
+  const recent = () => Array.from(social.privateChats.values()).reverse()
+    .filter(chat => !chat.hidden && !social.blocked.has(playerKey(chat.player))).map(chat => chat.player);
+
+  function choose(player: SocialPlayer) {
+    privateTarget = player;
+    social.read(player);
     render();
-  };
-
-  const ask = (action: "remove" | "block", player: SocialPlayer, trigger: HTMLButtonElement) => {
-    pendingConfirm = { action, player, button: trigger };
-    const block = action === "block";
-    get(".social-confirm span").textContent = block
-      ? `拉黑 ${player.name}？双方将无法私聊，你将屏蔽对方的频道消息。已有好友关系会解除。`
-      : `删除好友 ${player.name}？双方的好友关系将解除。`;
-    confirmButton.textContent = block ? "拉黑" : "删除";
-    confirmation.hidden = false;
-    cancel.focus({ preventScroll: true });
-  };
-
-  function renderRoster() {
-    selectTabs("roster", rosterTab);
-    summary.hidden = rosterTab === "search";
-    refresh.disabled = pendingRoster || pendingAction;
-    searchForm.hidden = rosterTab !== "search";
-    searchButton.disabled = pendingSearch;
-    summary.querySelector("span")!.textContent = pendingRoster ? "正在刷新…"
-      : rosterTab === "list" ? `友情点 ${social.points} · 可赠 ${social.giftsLeft} · 已领 ${social.giftsDrawn}/${social.giftDrawLimit}` : "";
-    const players = rosterTab === "list" ? Array.from(social.friends.values()).sort((a, b) => Number(b.online) - Number(a.online))
-      : rosterTab === "requests" ? Array.from(social.requests.values())
-      : rosterTab === "blocked" ? Array.from(social.blocked.values()) : results ?? [];
-    // Preserve keyboard focus on a row action when a live update redraws its row.
-    const focused = roster.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
-    let restoreFocus: HTMLButtonElement | undefined;
-    roster.replaceChildren();
-    if (!players.length) {
-      const empty = {
-        list: "暂无好友，可搜索角色名添加。", requests: "暂无好友申请", blocked: "黑名单为空",
-        search: pendingSearch ? "正在搜索…" : results ? `没有找到与「${query}」匹配的玩家` : "输入角色名后搜索，支持部分匹配。",
-      };
-      roster.append(element("p", "empty", pendingRoster && rosterTab !== "search" ? "正在刷新…" : empty[rosterTab]));
-      return;
-    }
-    for (const player of players) {
-      const key = playerKey(player);
-      const friend = social.friends.get(key);
-      const row = element("article", "person-row");
-      const head = element("div", "person-head");
-      const identity = element("div");
-      const meta = player.level ? `Lv.${player.level}` : "";
-      identity.append(element("div", "person-name", player.name),
-        element("div", "person-meta", rosterTab === "list" ? `${meta} · ${friend?.online ? "在线" : "离线"}` : meta));
-      const actions = element("div", "social-actions");
-      const extra = element("div", "social-actions social-extra");
-      const actionButton = (label: string, fn: (b: HTMLButtonElement) => void, disabled = false, parent = actions) => {
-        const b = button(label, () => fn(b), pendingAction || disabled);
-        b.dataset.focus = `${key}:${label}`;
-        if (b.dataset.focus === focused) restoreFocus = b;
-        parent.append(b);
-      };
-      if (rosterTab === "list" && friend) {
-        actionButton("私聊", () => openPeer(player));
-        if (friend.hasGift) actionButton("领取", () => { void act("claim", player); });
-        actionButton(friend.sentGift ? "已赠" : "赠送", () => { void act("gift", player); }, friend.sentGift || social.giftsLeft <= 0);
-        actionButton("管理", () => { menuKey = menuKey === key ? "" : key; renderRoster(); });
-        if (menuKey === key) {
-          actionButton("删除", b => ask("remove", player, b), false, extra);
-          actionButton("拉黑", b => ask("block", player, b), false, extra);
-        }
-      } else if (rosterTab === "requests") {
-        actionButton("接受", () => { void act("accept", player); });
-        actionButton("拒绝", () => { void act("decline", player); });
-      } else if (rosterTab === "blocked") {
-        actionButton("解除拉黑", () => { void act("unblock", player); });
-      } else if (social.blocked.has(key)) {
-        actions.append(element("span", "person-meta", "已拉黑"));
-      } else if (friend) {
-        actionButton("私聊", () => openPeer(player));
-      } else {
-        actionButton("申请好友", () => { void act("apply", player); });
-        actionButton("拉黑", b => ask("block", player, b));
-      }
-      head.append(identity, actions);
-      row.append(head);
-      if (extra.childElementCount) row.append(extra);
-      roster.append(row);
-    }
-    restoreFocus?.focus({ preventScroll: true });
   }
 
-  function renderConversations() {
-    const focused = thread.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
-    const recent = Array.from(social.privateChats.values()).reverse();
-    const known = new Set(recent.map(chat => playerKey(chat.player)));
-    for (const friend of Array.from(social.friends.values())) {
-      if (!known.has(playerKey(friend))) recent.push({ player: friend, lines: [], unread: 0 });
-    }
-    thread.replaceChildren();
-    if (!recent.length) thread.append(element("p", "empty", "暂无私聊。可在好友列表或频道中选择玩家。"));
-    for (const chat of recent) {
-      const row = element("div", "person-row");
-      const entry = button("", () => openPeer(chat.player));
-      entry.className = "conversation";
-      entry.dataset.focus = playerKey(chat.player);
-      const title = element("span", "person-name", chat.player.name);
-      title.append(element("span", "badge"));
-      const last = chat.lines[chat.lines.length - 1];
-      entry.append(title, element("span", "person-meta", last ? `${last.mine ? "我：" : ""}${last.text}` : "开始私聊"));
-      setBadge(entry, chat.unread);
-      row.append(entry);
-      thread.append(row);
-      if (focused === entry.dataset.focus) entry.focus({ preventScroll: true });
-    }
-  }
-
-  function renderChat() {
-    selectTabs("chat", String(chatTab));
-    const selected = target();
-    const key = selected === null ? null : chatKey(selected);
-    if (key !== inputKey) {
-      inputKey = key;
-      input.value = key === null ? "" : drafts.get(key) ?? "";
-    }
-    const privatePlayer = selected !== null && typeof selected !== "number" ? selected : null;
-    const nextContextKey = privatePlayer ? playerKey(privatePlayer) : selected === 4 ? `guild:${social.guildId}:${social.guildName}` : "";
-    if (nextContextKey !== contextKey) {
-      contextKey = nextContextKey;
-      context.hidden = !contextKey;
-      context.replaceChildren();
-      if (privatePlayer) {
-        const block = button("拉黑", () => ask("block", privatePlayer, block));
-        block.className = "block-peer";
-        context.append(button("返回会话", () => { peer = null; changeView(); }), element("strong", "", privatePlayer.name), block);
-      } else if (selected === 4) {
-        context.append(element("strong", "", social.guildName || "公会频道"));
+  function renderContacts() {
+    const players = recent();
+    if (privateTarget && !players.some(player => playerKey(player) === playerKey(privateTarget!))) players.unshift(privateTarget);
+    const selected = privateTarget ? playerKey(privateTarget) : "";
+    const signature = JSON.stringify([selected, players]);
+    if (contactsSignature === signature) return;
+    contactsSignature = signature;
+    const next = at(contacts.content, "chat_contacts", 0, 0, 0, 0, 0, 1);
+    next.active = false;
+    const stamp = ++contactStamp;
+    const list = players.length ? players : [null];
+    void Promise.all(list.map(async (player, i) => {
+      const node = await art(next, player ? `chat_contact_${playerKey(player)}` : "chat_add_contact",
+        MAINUI, "mainui_1027", 70 + 149 * i, -61, 139, 122, [12, 15, 2, 2]);
+      const tap = (n: Node, f: () => void) => touch(n, () => { if (contacts.moved() < 12) f(); });
+      if (!player) {
+        const add = await art(node, "chat_add_friend", COMMON, "common_90026", 70, 60, 62, 64);
+        tap(add, actions.friends);
+        return;
       }
-    }
-    if (privatePlayer) context.querySelector<HTMLButtonElement>(".block-peer")!.disabled = pendingAction;
-    composer.hidden = selected === null;
-    input.placeholder = privatePlayer ? `发给 ${privatePlayer.name}` : selected === 4 ? "发到公会" : "发到世界";
-    updateComposer();
-    if (selected === null) {
-      if (threadView) thread.scrollTop = 0;
-      threadView = null;
-      if (chatTab === "private") renderConversations();
-      else thread.replaceChildren(element("p", "empty", "加入公会后可在此聊天。"));
-      return;
-    }
-    const lines = social.lines(selected);
-    const changedTarget = threadView?.key !== key;
-    if (!changedTarget && threadView?.lines === lines) return;
-    const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 28;
-    const scrollTop = thread.scrollTop;
-    threadView = { key: key!, lines };
-    thread.replaceChildren();
-    if (!lines.length) thread.append(element("p", "empty", typeof selected === "number" && loadingHistory.has(selected) ? "正在加载聊天记录…" : "还没有消息"));
-    for (const line of lines) {
-      const row = element("article", line.mine ? "chat-line mine" : "chat-line");
-      const name = line.mine ? element("span", "", "我") :
-        privatePlayer ? element("span", "", line.player.name) : button(line.player.name, () => openPeer(line.player));
-      if (name instanceof HTMLButtonElement) name.setAttribute("aria-label", `与 ${line.player.name} 私聊`);
-      const time = element("time", "", line.tick > 0 ? clock.format(line.tick * 1000) : "");
-      row.append(name, time, element("p", "", line.text));
-      thread.append(row);
-    }
-    thread.scrollTop = changedTarget || atEnd ? thread.scrollHeight : scrollTop;
+      if (playerKey(player) !== selected) await art(node, "contact_unselected", MAINUI, "mainui_chat_1002", 69.5, 61, 139, 122, [4, 5, 2, 2]);
+      const head = await playerHead(node, "contact_avatar", 71, 61, .9, [6, 66]);
+      head.show(player);
+      outline(textAt(node, "contact_name", player.name, 69.5, 27.8, 127, 24, 20, new Color(254, 238, 207), .5, 1),
+        new Color(31, 19, 9));
+      const close = await art(node, "contact_close", COMMON, "common_1028", 128, 100);
+      close.setScale(.7, .7, 1);
+      tap(node, () => choose(player));
+      tap(close, () => actions.dismiss(player, () => {
+        if (privateTarget && playerKey(privateTarget) === playerKey(player)) privateTarget = null;
+        social.dismissConversation(player);
+        render();
+      }));
+    })).then(() => {
+      if (stamp !== contactStamp || !root.isValid) { next.destroy(); return; }
+      if (contactRows) { contactRows.active = false; contactRows.destroy(); }
+      contactRows = next;
+      contacts.resize(list.length * 149);
+      const selectedIndex = players.findIndex(player => playerKey(player) === selected);
+      const right = selectedIndex * 149 + 140;
+      if (right > contacts.offset() + 628) contacts.scrollTo(right - 628);
+      if (selectedIndex >= 0 && selectedIndex * 149 < contacts.offset()) contacts.scrollTo(selectedIndex * 149);
+      next.active = true;
+    }).catch(err => {
+      next.destroy();
+      if (stamp === contactStamp && root.isValid) { contactsSignature = ""; actions.notice((err as Error).message); }
+    });
   }
 
   function render() {
-    updateBadges();
-    if (!dialog.open) return;
-    get(".social-friends").hidden = page !== "friends";
-    get(".social-chat").hidden = page !== "chat";
-    if (page === "friends") renderRoster();
-    else renderChat();
+    if (!root.activeInHierarchy) return;
+    if (channel === 4 && !social.guildId) { select(1); return; }
+    if (channel === "private" && (!privateTarget || social.blocked.has(playerKey(privateTarget)))) {
+      privateTarget = recent()[0] ?? null;
+      social.read(privateTarget);
+    }
+    const direct = channel === "private";
+    publicView.active = !direct;
+    privatePanel.active = direct;
+    for (const tab of tabs) {
+      const selected = tab.key === channel;
+      const unavailable = tab.key === "province" || tab.key === "cross" || tab.key === "system" || tab.key === 4 && !social.guildId;
+      tab.active.active = selected;
+      tab.normal.active = !selected;
+      tab.normal.getComponent(Sprite)!.grayscale = unavailable;
+      label(tab.title).color = selected ? Color.WHITE : TAB_YELLOW;
+      const unread = tab.key === "private" ? social.unreadPrivate : typeof tab.key === "number" ? social.unread(tab.key) : 0;
+      tab.badge.active = tab.count.active = unread > 0;
+      label(tab.count).string = String(Math.min(99, unread));
+    }
+    const who = target();
+    const lines = who === null ? [] : social.lines(who);
+    const empty = lines.length === 0;
+    if (direct) {
+      privateEmpty.node.active = privateEmptyText.node.active = empty;
+      privateMessages.render(who, lines, social.role);
+      renderContacts();
+    } else {
+      publicEmpty.node.active = publicEmptyText.node.active = empty;
+      publicMessages.render(who, lines, social.role);
+    }
   }
 
-  async function refreshRoster() {
-    if (pendingRoster) return;
-    const view = revision;
-    pendingRoster = true;
+  function select(key: ChatTab) {
+    if (key !== 1 && key !== 4 && key !== "private") { actions.notice("该频道暂未开放"); return; }
+    if (key === 4 && !social.guildId) { actions.notice("您暂时没有加入公会"); return; }
+    channel = key;
+    if (key === "private" && !privateTarget) privateTarget = recent()[0] ?? null;
+    social.read(target());
     render();
-    try {
-      await options.connect();
-      await social.refreshFriends();
-    } catch (error) {
-      if (revision === view) sayStatus(errorText(error, "好友列表刷新失败，请重试。"), true);
-    } finally {
-      pendingRoster = false;
-      render();
-    }
+    if (key !== "private") actions.history(key);
   }
 
-  async function loadHistory() {
-    const selected = target();
-    if ((selected !== 1 && selected !== 4) || loadingHistory.has(selected)) return;
-    const view = revision;
-    const requestedGuild = social.guildId;
-    loadingHistory.add(selected);
-    if (!social.lines(selected).length) threadView = null;
-    render();
-    try {
-      await options.connect();
-      await social.history(selected);
-    } catch (error) {
-      if (view === revision) sayStatus(errorText(error, "聊天记录加载失败，请再点一次频道。"), true);
-    } finally {
-      loadingHistory.delete(selected);
-      if (target() === selected && !social.lines(selected).length) threadView = null;
-      render();
-      if (dialog.open && page === "chat" && selected === 4 && target() === 4 && social.guildId !== requestedGuild) void loadHistory();
-    }
-  }
-
-  async function act(action: FriendAction, player: SocialPlayer) {
-    if (pendingAction) return;
-    const view = revision;
-    pendingAction = true;
-    sayStatus("");
-    render();
-    try {
-      await options.connect();
-      const message = await social.changeFriend(action, player);
-      if (action === "block" && peer && playerKey(peer) === playerKey(player)) {
-        drafts.delete(playerKey(player));
-        peer = null;
-        readCurrent();
-      }
-      if (view === revision) sayStatus(message);
-    } catch (error) {
-      if (view === revision) sayStatus(errorText(error, "未收到操作确认，请刷新好友列表后再试。"), true);
-    } finally {
-      pendingAction = false;
-      render();
-    }
-  }
-
-  function open(next: SocialPage) {
-    if (disposed) return;
-    page = next;
-    if (!dialog.open) {
-      dialog.showModal();
-      close.focus({ preventScroll: true });
-    }
-    changeView();
-    if (page === "friends") void refreshRoster();
-    else void loadHistory();
-  }
-
-  function openPeer(player: SocialPlayer) {
-    peer = player;
-    chatTab = "private";
-    open("chat");
-  }
-
-  function updateComposer() {
-    const count = Array.from(input.value.trim()).length;
-    get(".social-count").textContent = count >= MAX_CHAT_CHARS - 10 ? `${count}/${MAX_CHAT_CHARS}` : "";
-    send.disabled = sending || count === 0 || count > MAX_CHAT_CHARS;
-    send.textContent = sending ? "发送中…" : "发送";
-  }
-
-  const trackDraft = () => {
-    if (inputKey !== null) {
-      if (input.value) drafts.set(inputKey, input.value);
-      else drafts.delete(inputKey);
-    }
-    updateComposer();
-  };
-  input.addEventListener("input", trackDraft);
-  composer.addEventListener("submit", async event => {
-    event.preventDefault();
-    const selected = target();
-    if (selected === null || sending) return;
-    const value = input.value;
-    const key = chatKey(selected);
-    const view = revision;
-    sayStatus("");
+  const submit = async () => {
+    if (sending) return;
+    const to = target();
+    if (to === null) { actions.notice("请先选择私聊玩家"); return; }
+    const draft = input.string;
     sending = true;
-    updateComposer();
     try {
-      await options.connect();
-      await social.say(selected, value);
-      if (drafts.get(key) === value) drafts.delete(key);
-      if (inputKey === key && input.value === value) input.value = "";
-    } catch (error) {
-      if (view === revision) sayStatus(errorText(error, "未收到发送确认，已保留输入。"), true);
-    } finally {
-      sending = false;
-      updateComposer();
-    }
-  });
-
-  searchForm.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (pendingSearch) return;
-    const view = revision;
-    query = searchInput.value.trim();
-    results = null;
-    pendingSearch = true;
-    sayStatus("");
-    render();
-    try {
-      await options.connect();
-      results = await social.search(query);
-    } catch (error) {
-      if (view === revision) sayStatus(errorText(error, "搜索失败，请重试。"), true);
-    } finally {
-      pendingSearch = false;
-      render();
-    }
-  });
-
-  for (const kind of ["friends", "chat"] as const) {
-    for (const attribute of ["launch", "page"]) get(`[data-${attribute}="${kind}"]`).addEventListener("click", () => open(kind));
-  }
-  for (const tab of ["list", "requests", "search", "blocked"] as const) {
-    get(`[data-roster="${tab}"]`).addEventListener("click", () => {
-      rosterTab = tab;
-      menuKey = "";
-      roster.scrollTop = 0;
-      changeView();
-    });
-  }
-  for (const tab of [1, "private", 4] as const) {
-    get(`[data-chat="${tab}"]`).addEventListener("click", () => {
-      chatTab = tab;
-      if (tab === "private") peer = null;
-      changeView();
-      void loadHistory();
-    });
-  }
-  refresh.addEventListener("click", () => { void refreshRoster(); });
-  cancel.addEventListener("click", () => {
-    const trigger = pendingConfirm?.button;
-    pendingConfirm = null;
-    confirmation.hidden = true;
-    (trigger?.isConnected ? trigger : close).focus({ preventScroll: true });
-  });
-  confirmButton.addEventListener("click", () => {
-    const pending = pendingConfirm;
-    pendingConfirm = null;
-    confirmation.hidden = true;
-    if (pending) void act(pending.action, pending.player);
-  });
-  close.addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => {
-    if (!dialog.open) changeView();
-  });
-
-  const viewport = window.visualViewport;
-  const fit = () => {
-    root.style.setProperty("--viewport-height", `${viewport?.height ?? window.innerHeight}px`);
-    root.style.setProperty("--viewport-top", `${viewport?.offsetTop ?? 0}px`);
+      if (await actions.send(to, draft) && input.isValid && input.string === draft) input.string = "";
+    } finally { sending = false; }
   };
-  viewport?.addEventListener("resize", fit);
-  viewport?.addEventListener("scroll", fit);
-  window.addEventListener("resize", fit);
-  fit();
-  for (const name of ["pointerdown", "pointerup", "touchstart", "touchmove", "touchend", "keydown", "keyup", "click", "wheel"]) {
-    root.addEventListener(name, event => event.stopPropagation());
-  }
-
-  let guild = social.guildId;
-  const unlisten = social.follow((change, notice) => {
-    if (notice) {
-      announcement.textContent = notice;
-      if (!dialog.open && Date.now() - lastNoticeAt > 1600) {
-        lastNoticeAt = Date.now();
-        options.announce(notice);
-      }
-    }
-    if (change === "role" && guild !== social.guildId) {
-      guild = social.guildId;
-      readCurrent();
-      if (dialog.open && page === "chat" && chatTab === 4) void loadHistory();
-    }
-    if (dialog.open && (change !== "chat" || page === "chat")) render();
-    else updateBadges();
-  });
-  const showLaunch = () => { launch.hidden = !options.showLaunch(); };
-  const timer = setInterval(showLaunch, 250);
-  showLaunch();
-  updateBadges();
-
-  return { open, dispose() {
-    disposed = true;
-    unlisten();
-    clearInterval(timer);
-    viewport?.removeEventListener("resize", fit);
-    viewport?.removeEventListener("scroll", fit);
-    window.removeEventListener("resize", fit);
-    social.read(null);
-    if (dialog.open) dialog.close();
-    root.remove();
-  } };
+  touch(send, () => { void submit(); });
+  input.node.on("editing-return", () => { void submit(); });
+  return {
+    root, render,
+    refreshHistory() {
+      if (root.activeInHierarchy && channel !== "private") actions.history(channel);
+    },
+    open(to: ChatTarget = 1) {
+      root.active = true;
+      if (typeof to === "object") privateTarget = to;
+      select(typeof to === "object" ? "private" : to);
+    },
+    close() {
+      root.active = false;
+      social.read(null);
+    },
+  };
 }

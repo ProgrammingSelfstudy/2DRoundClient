@@ -11,13 +11,14 @@ const other = { rid: 12, srv_id: "symlf_1", name: "乙", lev: 5 };
 const peer: SocialPlayer = { rid: other.rid, srvId: other.srv_id, name: other.name, level: other.lev };
 const key = playerKey(peer);
 
-function fixture() {
+function fixture(storage?: Pick<Storage, "getItem" | "setItem">) {
   const sent: [number, Msg][] = [];
   const sock = {
     onFrame: (_cmd: number, _msg: Msg | null) => {},
+    watchState: () => () => {},
     send: (cmd: number, msg: Msg) => { if (cmd !== 1197) sent.push([cmd, decode(send[cmd], encode(send[cmd], msg))]); },
   };
-  const social = new SocialSession(new Session(sock as unknown as GameSocket));
+  const social = new SocialSession(new Session(sock as unknown as GameSocket), storage);
   const receive = (cmd: number, msg: Msg) => sock.onFrame(cmd, decode(recv[cmd], encode(recv[cmd], msg)));
   const last = () => sent[sent.length - 1];
   return { social, receive, last, sent };
@@ -47,6 +48,29 @@ test("offline and early online private messages survive login, with one unread c
   receive(10301, { ...me, rid: 20 });
   assert.deepEqual(social.lines(peer), []);
   assert.equal(social.unreadPrivate, 0);
+});
+
+test("private history is restored for the same role and cleared from storage when blocked", async () => {
+  const saved = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => { saved.set(key, value); },
+  };
+  const first = fixture(storage);
+  first.receive(10301, me);
+  first.receive(12721, { ...other, flag: 2, ...privateLine("重开可见") });
+  first.social.read(peer);
+  const next = fixture(storage);
+  next.receive(10301, { ...me, rid: 99 });
+  assert.deepEqual(next.social.lines(peer), []);
+  next.receive(10301, me);
+  assert.deepEqual(next.social.lines(peer).map(line => line.text), ["重开可见"]);
+  assert.equal(next.social.unreadPrivate, 0);
+  next.receive(13330, { black_list: [other] });
+  assert.deepEqual(next.social.lines(peer), []);
+  const last = fixture(storage);
+  last.receive(10301, me);
+  assert.deepEqual(last.social.lines(peer), []);
 });
 
 test("channel history and live pushes do not repeat messages or expose another guild", async () => {
@@ -88,7 +112,7 @@ test("friend search, application, acceptance, gifts and removal use the existing
   const search = social.search(" 乙 ");
   assert.deepEqual(last(), [13314, { name: "乙" }]);
   receive(13314, { role_list: [me, other] });
-  assert.deepEqual(await search, [peer]);
+  assert.deepEqual((await search).map(playerKey), [key]);
   const apply = social.changeFriend("apply", peer);
   assert.deepEqual(last(), [13303, { rid: other.rid, srv_id: other.srv_id }]);
   receive(13303, { code: 1, msg: "好友申请已发送" });
