@@ -1,158 +1,179 @@
-// The backpack page: the original `backpack/backpack_window` with one `goods_item` per slot, five columns by four rows (the quick-sell button sits under the fifth), paged with the
-// side arrows. The icon of an item is looked up in the release's item table (tables/items.json: name, icon number, type, quality).
-import { Color, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment } from "cc";
-import { atlasFrame, loadJson, spriteFrame } from "./cdn";
-import { LNode, buildLayout, opaqueBase } from "./ui";
+// BackPackWindow supplies the CSB shell. Its tabs and scroll view are positioned by the original Lua.
+import { Color, Mask, Node, Sprite } from "cc";
+import { atlasFrame, spriteFrame } from "./cdn";
+import { H, W } from "./design";
+import { buildGoodsCell, loadInventoryArt, loadInventoryLayout, place, sizeOf, touch } from "./inventorydialog";
+import { EQUIPMENT_BAG, ITEM_BAG, ordinaryEquipment, type BagStorage, type ItemDetail, type Slot } from "./inventorymodel";
+import { uiLabel, uiNode, uiScroll } from "./moduleui";
 import { spineNode } from "./spine";
-import { W, H } from "./design";
+import { blockInput, buildLayout } from "./ui";
+import { dragScroll } from "./widgets";
 
-interface Slot { base_id: number; quantity: number }
-type ItemTable = { [id: string]: [string, number, number, number, number] }; // name, icon, type, quality, sub type
-
-const COLS = 5, ROWS = 4, CELL = 119, GAP = 8;
+const ATLAS = "ui/backpack/backpack.json";
+const TABS = [
+  { name: "装备", sub: 1, storage: EQUIPMENT_BAG },
+  { name: "道具", sub: 2, storage: ITEM_BAG },
+  { name: "碎片", sub: 3, storage: ITEM_BAG },
+  { name: "特殊", sub: 4, storage: ITEM_BAG },
+  { name: "幽灵", sub: 6, storage: ITEM_BAG },
+  { name: "神装", sub: 5, storage: EQUIPMENT_BAG },
+];
+const COLS = 5, MIN_ROWS = 6, CELL = 119, COL_GAP = 4, ROW_GAP = 10, SHARD_ROW_GAP = 30;
+const GRID_WIDTH = 620, GRID_HEIGHT = 600;
+const TAB_WIDTH = 128, TAB_STEP = TAB_WIDTH + 5, TAB_VIEW = 640;
+const TAB_TRAVEL = TAB_STEP * (TABS.length - 1) + TAB_WIDTH - TAB_VIEW;
 
 export interface BackpackPage { root: Node; setItems(items: Slot[], equips?: Slot[]): void; show(on: boolean): void }
 
-// BackPackConst.item_tab_type of the five tabs (装备 道具 碎片 特殊 幽灵): equipment lives in its own bag, the rest are the item bag split by sub type
-const TAB_SUB = [1, 2, 3, 4, 6];
-
-export async function buildBackpackPage(canvas: Node): Promise<BackpackPage> {
-  const [win, cell, items] = await Promise.all([
-    loadJson<LNode>("layouts/backpack/backpack_window.json"),
-    loadJson<LNode>("layouts/backpack/goods_item.json"),
-    loadJson<ItemTable>("tables/items.json"),
+export async function buildBackpackPage(parent: Node, actions: {
+  openItem(source: Node, slot: Slot, storage: BagStorage): void;
+  quickSell(source: Node): void;
+  readShards(ids: number[]): Promise<ReadonlyMap<number, ItemDetail>>;
+}): Promise<BackpackPage> {
+  const [tree, assets, [normal, selected], backdrop, pattern] = await Promise.all([
+    loadInventoryLayout("backpack/backpack_window"), loadInventoryArt(),
+    Promise.all(["backpack_2.png", "backpack_3.png"].map(name => atlasFrame(ATLAS, name, [47, 40, 0, 0]))),
+    spriteFrame("bg/bigbg_2.webp"), spriteFrame("bg/pattern_3.webp"),
   ]);
-  const built = await buildLayout(win, canvas, {});
-  const root = built.root;
+  const { root, byName } = await buildLayout(tree, parent);
   root.setPosition(-W / 2, -H / 2, 0);
-  opaqueBase(root, W, H);
+  blockInput(root, W, H);
   root.active = false;
-
-  // the window's own pictures, which backpack_window.lua loads over the layout's placeholders: the library backdrop, and a strip of pattern_3
-  // across the paper at y = 55 stretched 1.5 times in height
-  const bg = built.byName.get("background")!;
-  const bgSprite = bg.getComponent(Sprite) ?? bg.addComponent(Sprite);
-  bgSprite.sizeMode = Sprite.SizeMode.CUSTOM;
-  try { bgSprite.spriteFrame = await spriteFrame("bg/bigbg_2.webp"); } catch (e) { console.warn("backpack background:", e); }
-  bg.getComponent(UITransform)!.setContentSize(W, H);
-  const paper = built.byName.get("Image_1_0")!;
-  const strip = new Node("pattern");
-  strip.layer = paper.layer;
-  strip.addComponent(UITransform).setContentSize(691, 14);
+  const node = (name: string) => byName.get(name)!;
+  const bg = node("background").addComponent(Sprite);
+  bg.sizeMode = Sprite.SizeMode.CUSTOM;
+  bg.spriteFrame = backdrop;
+  const paper = node("Image_1_0");
+  // The paper is right-anchored and spans the full width of the container.
+  place(paper, sizeOf(paper.parent!).width, 845);
+  const strip = uiNode(paper, "pattern_3", 0, 0, pattern.originalSize.width, pattern.originalSize.height);
+  place(strip, sizeOf(paper).width / 2, 55);
   strip.setScale(1, 1.5, 1);
   const stripSprite = strip.addComponent(Sprite);
-  stripSprite.sizeMode = Sprite.SizeMode.CUSTOM;
-  spriteFrame("bg/pattern_3.webp").then(sf => { stripSprite.spriteFrame = sf; }, () => {});
-  const pt = paper.getComponent(UITransform)!;
-  strip.setPosition((pt.width / 2) - pt.width * pt.anchorX, 55 - pt.height * pt.anchorY, 0); // (width / 2, 55) of the paper, in its own space
-  paper.addChild(strip);
+  stripSprite.spriteFrame = pattern;
+  void spineNode("spine/fx/E24120/action", "action", node("title_img")).then(s => place(s.node, -122, -180),
+    err => console.warn("backpack title:", err));
 
-  // the title picture is a Spine effect (640 = E24120) the Lua puts into title_img at (-122, -180) of its bottom-left corner; the node's anchor is its
-  // bottom-right corner, which is where a Creator child's position is measured from
-  const title = built.byName.get("title_img")!;
-  spineNode("spine/fx/E24120/action", "action", title).then(s => s.node.setPosition(-122 - 46, -180, 0), e => console.warn(`backpack title: ${(e as Error).message}`));
-
-  // the category tabs (装备 道具 碎片 特殊 幽灵), 128 x 64 from x = 40; the second, 道具, is the one the window opens on
-  const tabBox = built.byName.get("tab_container")!;
-  const tabViews: { sprite: Sprite; label: Label }[] = [];
+  const tabBox = node("tab_container");
+  const stripView = uiNode(tabBox, "category_view", 40 + TAB_VIEW / 2, 3 + 75 / 2, TAB_VIEW, 75);
+  stripView.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
+  const tabs = uiNode(stripView, "categories", -TAB_VIEW / 2, -75 / 2, 0, 0);
+  const tabScroll = dragScroll(stripView, tabs, "x");
+  tabScroll.range(-TAB_VIEW / 2 - TAB_TRAVEL, -TAB_VIEW / 2);
   let tab = 1;
-  ["装备", "道具", "碎片", "特殊", "幽灵"].forEach((title, i) => {
-    const on = i === tab;
-    const n = new Node(`tab_${i}`);
-    n.layer = tabBox.layer;
-    n.addComponent(UITransform).setContentSize(128, 64);
-    n.setPosition(40 + 64 + i * 130, 3 + 32, 0);
-    const sp = n.addComponent(Sprite);
-    sp.sizeMode = Sprite.SizeMode.CUSTOM;
-    atlasFrame("ui/backpack/backpack.json", on ? "backpack_3.png" : "backpack_2.png").then(sf => { sp.spriteFrame = sf; }, () => {});
-    const t = new Node("label");
-    t.layer = n.layer;
-    t.addComponent(UITransform).setContentSize(128, 40);
-    const l = t.addComponent(Label);
-    l.string = title;
-    l.fontSize = 26;
-    l.lineHeight = 30;
-    l.horizontalAlign = HorizontalTextAlignment.CENTER;
-    l.verticalAlign = VerticalTextAlignment.CENTER;
-    l.color = on ? new Color(255, 255, 255, 255) : new Color(248, 194, 60, 255);
-    l.enableOutline = true;
-    l.outlineColor = new Color(2, 0, 25, 255);
-    l.outlineWidth = 2;
-    n.addChild(t);
-    tabBox.addChild(n);
-    tabViews.push({ sprite: sp, label: l });
-    n.on(Node.EventType.TOUCH_END, () => selectTab(i));
+  const tabViews = TABS.map(({ name, sub }, i) => {
+    const n = uiNode(tabs, `tab_btn_${sub}`, TAB_WIDTH / 2 + i * TAB_STEP, 32, TAB_WIDTH, 64);
+    const sprite = n.addComponent(Sprite);
+    sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    sprite.type = Sprite.Type.SLICED;
+    const label = uiLabel(n, "label", name, 0, 0, TAB_WIDTH, 42, 26, Color.WHITE);
+    label.enableOutline = true;
+    label.outlineColor = new Color(2, 0, 25);
+    label.outlineWidth = 2;
+    touch(n, () => { if (tabScroll.moved() < 12) selectTab(i); });
+    return { sprite, label };
   });
 
-  // the cells sit in the framed area (Image_1, 662x682, centred in `container`); its top-left is where the grid starts
-  const frame = built.byName.get("Image_1")!;
-  const gridW = COLS * CELL + (COLS - 1) * GAP;
-  const fs = frame.getComponent(UITransform)!.contentSize;
-  const x0 = frame.position.x - gridW / 2 + CELL / 2;
-  const y0 = frame.position.y + fs.height / 2 - CELL / 2 - 14; // the grid hangs from the top of the frame
-  const holder = built.byName.get("container")!;
+  const holder = node("container");
+  const view = uiNode(holder, "item_scrollview", 0, 0, GRID_WIDTH, GRID_HEIGHT);
+  place(view, 54 + GRID_WIDTH / 2, 85 + GRID_HEIGHT / 2);
+  const scroll = uiScroll(view);
+  const top = scroll.content.position.y;
+  const quick = node("quick_sell_btn");
+  touch(quick, () => actions.quickSell(root));
 
-  const cells: { node: Node; icon: Node; num: Label }[] = [];
-  for (let i = 0; i < COLS * ROWS; i++) {
-    const c = await buildLayout(cell, holder);
-    c.root.setPosition(x0 + (i % COLS) * (CELL + GAP) - CELL / 2, y0 - Math.floor(i / COLS) * (CELL + GAP) - CELL / 2, 0);
-    const icon = c.byName.get("icon")!;
-    icon.addComponent(Sprite).sizeMode = Sprite.SizeMode.CUSTOM;
-    const num = c.byName.get("num")!.getComponent(Label) ?? c.byName.get("num")!.addComponent(Label);
-    num.overflow = Label.Overflow.NONE; // the layout's label is 14 px wide, a stack of three digits must not wrap
-    num.enableWrapText = false;
-    num.horizontalAlign = HorizontalTextAlignment.RIGHT;
-    cells.push({ node: c.root, icon, num });
+  let bag: Slot[] = [], equips: Slot[] = [], shown: Slot[] = [];
+  let shards: ReadonlyMap<number, ItemDetail> = new Map();
+  let shardReads = 0;
+  let maxOffset = 0;
+  const step = () => CELL + (tab === 2 ? SHARD_ROW_GAP : ROW_GAP);
+  const need = (s: Slot) => shards.get(s.base_id)?.cost.find(c => c.bid === s.base_id)?.num ?? 0;
+  const cells = await Promise.all(Array.from({ length: MIN_ROWS * COLS }, async (_, i) => {
+    const cell = await buildGoodsCell(scroll.content, assets);
+    let slot: Slot | undefined;
+    touch(cell.root, () => {
+      if (slot && scroll.moved() < 12) actions.openItem(root, slot, TABS[tab].storage);
+    });
+    return {
+      draw(row: number) {
+        const col = i % COLS;
+        slot = shown[row * COLS + col];
+        cell.root.name = slot ? `goods_${slot.base_id}` : "goods_item";
+        cell.move(CELL / 2 + col * (CELL + COL_GAP), -CELL / 2 - row * step());
+        cell.show(slot, { count: tab === 1, need: tab === 2 && slot ? need(slot) : 0 });
+      },
+    };
+  }));
+
+  function render() {
+    const first = Math.floor(Math.max(0, scroll.content.position.y - top) / step());
+    cells.forEach((cell, i) => cell.draw(first + Math.floor(i / COLS)));
   }
 
-  let bag: Slot[] = [], equips: Slot[] = [];
-  let all: Slot[] = [];
-  let page = 0;
-  // what the current tab shows: the equipment bag, or the item bag's stacks of that sub type
-  const refill = () => {
-    all = tab === 0 ? equips : bag.filter(s => (items[String(s.base_id)]?.[4] ?? 2) === TAB_SUB[tab]);
-    page = 0;
-  };
-  const selectTab = (i: number) => {
-    tab = i;
-    tabViews.forEach((v, j) => {
-      atlasFrame("ui/backpack/backpack.json", j === i ? "backpack_3.png" : "backpack_2.png").then(sf => { v.sprite.spriteFrame = sf; }, () => {});
-      v.label.color = j === i ? new Color(255, 255, 255, 255) : new Color(248, 194, 60, 255);
-    });
-    refill();
-    void render();
-  };
-  const pages = () => Math.max(1, Math.ceil(all.length / cells.length));
-  const render = async () => {
-    for (let i = 0; i < cells.length; i++) {
-      const slot = all[page * cells.length + i];
-      const c = cells[i];
-      c.icon.active = !!slot;
-      c.num.node.active = !!slot && slot.quantity > 1;
-      if (!slot) continue;
-      c.num.string = String(slot.quantity);
-      const info = items[String(slot.base_id)];
-      const sprite = c.icon.getComponent(Sprite)!;
-      try {
-        sprite.spriteFrame = await spriteFrame(`icons/item/${info ? info[1] : slot.base_id}.webp`);
-        c.icon.getComponent(UITransform)!.setContentSize(CELL * 0.82, CELL * 0.82);
-      } catch {
-        sprite.spriteFrame = null; // an item whose icon is not in the release yet
+  function refill(reset = false) {
+    const category = TABS[tab];
+    const list = category.storage === EQUIPMENT_BAG ? equips : bag;
+    const { items, art } = assets;
+    shown = list.filter(s => (items[s.base_id]?.[4] || 2) === category.sub);
+    if (category.sub === 1) shown = shown.filter(s => ordinaryEquipment(items, s.base_id));
+    shown.sort((a, b) => {
+      const aRow = items[a.base_id], bRow = items[b.base_id];
+      if (tab === 2) {
+        const ready = (s: Slot) => Number(need(s) > 0 && s.quantity >= need(s));
+        return ready(b) - ready(a) || (bRow?.[3] ?? 0) - (aRow?.[3] ?? 0) || a.base_id - b.base_id;
       }
-    }
-    for (const [name, show] of [["left_arrow", page > 0], ["right_arrow", page < pages() - 1]] as const) built.byName.get(name)!.active = show;
-  };
-  // both arrows are the same picture pointing right; the original mirrors the left one in Lua. The arrow's anchor is its left edge, so
-  // mirroring it swings it to the left of its position by its own width: move it back
-  const left = built.byName.get("left_arrow")!;
+      return (bRow?.[3] ?? 0) - (aRow?.[3] ?? 0) || (art.sort[bRow?.[2]] ?? 0) - (art.sort[aRow?.[2]] ?? 0) || b.base_id - a.base_id;
+    });
+    // The original shard list reserves its last gap for the composition bar below the cell.
+    const rows = Math.max(MIN_ROWS, Math.ceil(shown.length / COLS));
+    const height = rows * step() - (tab === 2 ? 0 : ROW_GAP);
+    maxOffset = Math.max(0, height - GRID_HEIGHT);
+    scroll.resize(height);
+    const y = reset ? top : Math.min(scroll.content.position.y, top + maxOffset);
+    scroll.content.setPosition(scroll.content.position.x, y, 0);
+    render();
+  }
+
+  function refreshShards() {
+    if (tab !== 2 || !root.active || !shown.length) return;
+    const pending = ++shardReads;
+    void actions.readShards(shown.map(s => s.base_id)).then(details => {
+      if (root.isValid && tab === 2 && pending === shardReads) { shards = details; refill(); }
+    }, () => {});
+  }
+
+  function selectTab(i: number) {
+    tab = i;
+    shardReads++;
+    tabViews.forEach(({ sprite, label }, index) => {
+      sprite.spriteFrame = index === i ? selected : normal;
+      label.color = index === i ? Color.WHITE : new Color(248, 194, 60);
+    });
+    tabs.setPosition(-TAB_VIEW / 2 - (i >= 3 ? TAB_TRAVEL : 0), -75 / 2, 0);
+    node("left_arrow").active = i > 0;
+    node("right_arrow").active = i < TABS.length - 1;
+    quick.active = i === 0;
+    refill(true);
+    refreshShards();
+  }
+
+  // The arrows change category, and swiping the item viewport moves the five-column grid.
+  const left = node("left_arrow");
   left.setScale(-Math.abs(left.scale.x), left.scale.y, 1);
-  left.setPosition(left.position.x + left.getComponent(UITransform)!.width, left.position.y, 0);
-  left.on(Node.EventType.TOUCH_END, () => { if (page > 0) { page--; void render(); } });
-  built.byName.get("right_arrow")!.on(Node.EventType.TOUCH_END, () => { if (page < pages() - 1) { page++; void render(); } });
+  left.setPosition(left.position.x + sizeOf(left).width, left.position.y, 0);
+  touch(left, () => { if (tab > 0) selectTab(tab - 1); });
+  touch(node("right_arrow"), () => { if (tab < TABS.length - 1) selectTab(tab + 1); });
+  view.on(Node.EventType.TOUCH_MOVE, render);
+  view.on(Node.EventType.MOUSE_WHEEL, (event: { getScrollY(): number }) => {
+    const y = Math.max(top, Math.min(top + maxOffset, scroll.content.position.y - event.getScrollY()));
+    scroll.content.setPosition(scroll.content.position.x, y, 0);
+    render();
+  });
+  selectTab(tab);
 
   return {
     root,
-    setItems(list, equipment = []) { bag = list; equips = equipment; refill(); void render(); },
-    show(on) { root.active = on; },
+    setItems(list, equipment = []) { bag = list; equips = equipment; refill(); refreshShards(); },
+    show(on) { root.active = on; if (on) refreshShards(); },
   };
 }

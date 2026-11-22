@@ -1,286 +1,202 @@
-import { Color, Graphics, Label, Node, Sprite, UIOpacity } from "cc";
-import { STONE_DIFFICULTY, STONE_KINDS } from "./dungeondata";
-import { EXPEDITION_FLOORS, EXPEDITION_MODES, EXPEDITION_POINTS, STONE_FREE, stoneAttempts, stoneGate } from "./dungeonrules";
-import type { DungeonReward, readExpeditionState, readStoneState } from "./dungeonrules";
-import { H, W } from "./design";
-import { INK, uiButton, uiItem, uiLabel, uiNode, WHITE } from "./moduleui";
+// EsecsiceWindow and StoneDungeonWindow, with the native repeated rows positioned by their Lua scroll settings.
+import { Color, Node, RichText, Sprite, SpriteAtlas, type EventTouch } from "cc";
+import { atlasFrame, spriteFrame } from "./cdn";
+import type { DungeonArt, TrainingEntry } from "./dungeondata";
+import { readStoneState, stoneAttempts, stoneGate, stonePreview, type StoneKind, type StoneStage } from "./dungeonrules";
+import {
+  ACTIVITY, dungeonEffect, dungeonImage, dungeonLayout, dungeonScroll, dungeonTap, dungeonText, dungeonWindow, fitDungeonBackground, rewardCell,
+} from "./dungeonwidgets";
+import { itemIcon, loadInventoryArt, place, sizeOf } from "./inventorydialog";
+import { uiNode } from "./moduleui";
+import type { Role } from "./store";
 import { blockInput } from "./ui";
+import { H, W } from "./design";
 
-export type DungeonSection = "dungeons" | "stone" | "expedition";
-export interface DungeonView {
-  section: DungeonSection;
-  busy: boolean;
-  error: string;
-  stone: ReturnType<typeof readStoneState> | undefined;
-  kind: number;
-  stage: number;
-  role: { lev: number; power: number; vipLev: number };
-  gold: number;
-  expedition: ReturnType<typeof readExpeditionState> | undefined;
-  floorRewards: DungeonReward[];
-  availableHeroes: number;
-  expeditionPower: number;
-}
+const ACTIVITY_BIG = "ui/activity/activity_big";
+const TRAINING_ROW = 305, TRAINING_GAP = 18, TRAINING_TOP = 20;
+const STAGE_ROW = 125;
+const TAB_STEP = 140;
 
-interface DungeonActions {
-  back(): void;
-  enter(section: DungeonSection): void;
-  retry(): void;
-  stoneKind(index: number): void;
-  stoneStage(index: number): void;
-  stoneRun(sweep: boolean): void;
-  expeditionMode(mode: number): void;
-  expeditionFight(): void;
-  expeditionBox(id: number): void;
-}
-
-export type ItemNames = Record<string, [string, ...number[]]>;
-const title = { dungeons: "历练", stone: "材料副本", expedition: "英雄远征" };
-const BROWN = new Color(102, 57, 35);
-const MUTED = new Color(126, 87, 60);
-const READY = new Color(47, 115, 54);
-const PAPER = new Color(251, 232, 196);
-const PANEL = new Color(236, 207, 161);
-const DISABLED = new Color(162, 140, 116);
-
-export function describeLoot(rewards: readonly DungeonReward[], items: ItemNames): string {
-  return rewards.map(([id, n]) => `${items[id]?.[0] ?? `道具 ${id}`} × ${n.toLocaleString("zh-CN")}`).join("  ·  ");
-}
-
-function panel(parent: Node, name: string, w: number, h: number, y: number) {
-  const root = uiNode(parent, name, -W / 2, -H / 2, W, H);
-  root.active = false;
+export async function buildTrainingPage(parent: Node, art: DungeonArt, open: (entry: TrainingEntry) => void) {
+  const { root, byName } = await dungeonWindow(parent, "esercise/esercise_window", false);
   blockInput(root, W, H);
-  const shade = root.getChildByName("block")!.addComponent(Graphics);
-  shade.fillColor = new Color(25, 15, 10, 213);
-  shade.rect(-W * 1.5, -H * 1.5, W * 3, H * 3);
-  shade.fill();
-  const body = uiNode(root, "panel", W / 2, H / 2 + y, w, h);
-  box(body, w, h, BROWN, 20);
-  const paper = uiNode(body, "paper", 0, -4, w - 12, h - 20);
-  box(paper, w - 12, h - 20, PAPER, 15);
-  return { root, body };
-}
-
-function box(node: Node, w: number, h: number, color: Color, radius: number) {
-  const g = node.addComponent(Graphics);
-  g.fillColor = color;
-  g.roundRect(-w / 2, -h / 2, w, h, radius);
-  g.fill();
-}
-
-function panelTitle(parent: Node, y: number, width: number, size: number) {
-  const bar = uiNode(parent, "title_bar", 0, y, width, 64);
-  box(bar, width, 64, BROWN, 9);
-  const heading = uiLabel(bar, "title", "", 0, 0, width - 30, 50, size, WHITE);
-  heading.isBold = true;
-  return heading;
-}
-
-async function control(parent: Node, name: string, text: string, x: number, y: number,
-  width: number, height: number, action: () => void) {
-  let enabled = true;
-  const node = await uiButton(parent, name, text, x, y, width, height, () => { if (enabled) action(); });
-  const sprite = node.getComponent(Sprite)!;
-  const label = node.getChildByName("label")!.getComponent(Label)!;
-  const opacity = node.addComponent(UIOpacity);
+  const background = byName.get("bg")!;
+  await dungeonImage(background, "bg/bigbg_63.webp");
+  fitDungeonBackground(root, background);
+  dungeonText(byName.get("Text_1")!, "海贼试炼", 180);
+  const scroll = dungeonScroll(byName.get("scoreView")!);
+  const items = await loadInventoryArt();
+  const cards = await Promise.all(art.entries.map(async (entry, i) => {
+    const card = await dungeonLayout(scroll.content, "esercise/esercise_item", ["redPoint"]);
+    const image = card.byName.get("itemBG")!;
+    const body = card.byName.get("main_container")!;
+    card.root.name = `training_entry_${entry.id}`;
+    // Lua's scroll widget is 690×235, centered on a 658×305 banner.
+    card.root.setPosition(29 + 658 / 2 - 345, -TRAINING_TOP - i * (TRAINING_ROW + TRAINING_GAP) - TRAINING_ROW / 2 - 117.5, 0);
+    await dungeonImage(image, `${ACTIVITY_BIG}/${entry.image}.webp`);
+    const caption = card.byName.get("textTimeStart")!;
+    place(card.byName.get("Image_1")!, 75, 126);
+    place(caption, 80, 126);
+    caption.active = true;
+    dungeonText(caption, entry.target === 3 ? "英雄远征 · " + entry.desc : entry.desc, 480);
+    const loot = Array.from(new Set(entry.items.map(id => id === 29904 ? 29905 : id)));
+    await Promise.all(loot.map((bid, index) => rewardCell(body, items, [bid, 0], 108 + 98 * index, 59, .7)));
+    dungeonTap(image, () => open(entry));
+    return { entry, mask: card.byName.get("limitMask")!, label: card.byName.get("textLimitLev")! };
+  }));
+  scroll.resize(TRAINING_TOP * 2 + cards.length * (TRAINING_ROW + TRAINING_GAP) - TRAINING_GAP);
   return {
-    node,
-    set(labelText: string, canTap = true, selected = false) {
-      enabled = canTap;
-      label.string = labelText;
-      sprite.color = selected ? new Color(162, 200, 188) : canTap ? Color.WHITE : DISABLED;
-      opacity.opacity = canTap || selected ? 255 : 230;
+    root,
+    render(level: number) {
+      cards.forEach(({ entry, mask, label }) => {
+        const available = entry.target === 2 || entry.target === 3;
+        mask.active = label.active = !available || level < entry.level;
+        dungeonText(label, available ? entry.lock : "暂未开放", 290);
+      });
     },
   };
 }
 
-export async function buildDungeonPage(parent: Node, items: ItemNames, actions: DungeonActions) {
-  const { root, body } = panel(parent, "daily_dungeons", 672, 974, 0);
-  try {
-    const heading = panelTitle(body, 450, 652, 36);
-    const status = uiLabel(body, "load_status", "", 0, 20, 560, 96, 26, INK);
-    const pages = {
-      dungeons: uiNode(body, "dungeon_entries", 0, 0, 640, 800),
-      stone: uiNode(body, "stone_dungeons", 0, 0, 640, 800),
-      expedition: uiNode(body, "hero_expedition", 0, 0, 640, 800),
-    };
-    const [back, retry, , stone, expedition] = await Promise.all([
-      control(body, "back", "返回", 0, -417, 176, 60, actions.back),
-      control(body, "retry", "重试", 0, -72, 176, 60, actions.retry),
-      buildDungeonEntries(pages.dungeons, actions.enter),
-      buildStonePage(pages.stone, items, actions),
-      buildExpeditionPage(pages.expedition, items, actions),
-    ]);
-    return {
-      root,
-      show(on: boolean) { root.active = on; },
-      render(view: DungeonView) {
-        heading.string = title[view.section];
-        const waiting = view.section === "stone" && !view.stone || view.section === "expedition" && !view.expedition;
-        status.node.active = waiting;
-        status.string = view.error || "正在读取副本进度…";
-        retry.node.active = waiting && !!view.error;
-        back.set("返回", !view.busy);
-        for (const [section, page] of Object.entries(pages)) page.active = section === view.section && !waiting;
-        if (view.section === "stone" && view.stone) stone(view, view.stone);
-        if (view.section === "expedition" && view.expedition) expedition(view, view.expedition);
-      },
-    };
-  } catch (error) {
-    root.destroy();
-    throw error;
-  }
+interface StoneActions {
+  back(): void;
+  kind(index: number): void;
+  run(kind: StoneKind, stage: StoneStage, sweep: boolean): void;
+  rules(button: Node, event: EventTouch): void;
 }
 
-async function buildDungeonEntries(parent: Node, enter: DungeonActions["enter"]) {
-  const entries = [
-    { section: "stone", y: 215, item: 10001, text: "培养材料 · 每类每日 2 次免费" },
-    { section: "expedition", y: -15, item: 25, text: "15 关守卫 · 战斗间继承血量" },
-  ] as const;
-  await Promise.all(entries.map(async entry => {
-    const tile = uiNode(parent, entry.section, 0, entry.y, 590, 194);
-    box(tile, 590, 194, PANEL, 15);
-    uiLabel(tile, "name", title[entry.section], -18, 47, 332, 48, 32).isBold = true;
-    uiLabel(tile, "rules", entry.text, -18, -4, 332, 44, 23, MUTED);
-    await Promise.all([
-      uiItem(tile, entry.item, 1, -219, 15, .76).catch(() => null),
-      control(tile, "enter", "进入", 204, -41, 132, 62, () => enter(entry.section)),
-    ]);
+export async function buildStonePage(parent: Node, art: DungeonArt, actions: StoneActions) {
+  const { root, byName } = await dungeonWindow(parent, "stonedungeon/stone_dungeon_window", true);
+  const node = (name: string) => byName.get(name)!;
+  fitDungeonBackground(root, node("bg"));
+  await dungeonImage(node("Image_3"), `${ACTIVITY_BIG}/activity_top.webp`);
+  dungeonTap(node("close_btn"), actions.back);
+  dungeonTap(node("btnRule"), event => actions.rules(node("btnRule"), event));
+  const count = node("textCount");
+  const sprite = node("banner").addComponent(Sprite);
+  sprite.sizeMode = Sprite.SizeMode.RAW;
+  const tabView = node("tab_container");
+  const tabs = dungeonScroll(tabView, "x");
+  const tabCards = await Promise.all(art.stone.map(async (kind, i) => {
+    const card = await dungeonLayout(tabs.content, "stonedungeon/stone_dungeon_tab");
+    const box = card.byName.get("main_container")!;
+    card.root.name = `stone_tab_${kind.id}`;
+    card.root.setPosition(i * TAB_STEP, -136, 0);
+    await dungeonImage(card.byName.get("normal")!, `ui/activity/activity_tab/activity_tab_${kind.id}.webp`);
+    const title = card.byName.get("title")!;
+    place(title, 60, 22);
+    dungeonText(title, kind.name, 120);
+    const selected = await dungeonEffect(box, "E20997", "action", 63, 50, true);
+    card.byName.get("select")!.active = false;
+    dungeonTap(card.root, () => actions.kind(i));
+    return { card, selected };
   }));
-}
+  tabs.resize(120 + (tabCards.length - 1) * TAB_STEP);
 
-async function buildStonePage(parent: Node, items: ItemNames, actions: DungeonActions) {
-  const attempts = uiLabel(parent, "attempts", "", 0, 282, 580, 48, 27);
-  const limit = uiLabel(parent, "limits", "", 0, 237, 590, 44, 21, MUTED);
-  const detail = uiNode(parent, "stage_detail", 0, -102, 590, 166);
-  box(detail, 590, 166, PANEL, 14);
-  const stageTitle = uiLabel(detail, "selected_stage", "", 0, 52, 548, 36, 29);
-  stageTitle.isBold = true;
-  const gate = uiLabel(detail, "stage_gate", "", 0, 8, 548, 42, 23);
-  const rewards = uiLabel(detail, "rewards", "", 0, -45, 548, 46, 22, BROWN);
-  uiLabel(parent, "formation_hint", "挑战使用主线阵容", 0, -328, 550, 40, 22, MUTED);
-  const [kinds, stages, fight, sweep] = await Promise.all([
-    Promise.all(STONE_KINDS.map((kind, i) =>
-      control(parent, `stone_kind_${kind.id}`, "", (i - 2) * 122, 353, 116, 61, () => actions.stoneKind(i)))),
-    Promise.all(STONE_DIFFICULTY.map((name, i) =>
-      control(parent, `stone_stage_${i + 1}`, name, (i % 3 - 1) * 198, 174 - Math.floor(i / 3) * 64, 184, 55,
-        () => actions.stoneStage(i)))),
-    control(parent, "challenge", "挑战", -143, -260, 250, 68, () => actions.stoneRun(false)),
-    control(parent, "sweep", "扫荡", 143, -260, 250, 68, () => actions.stoneRun(true)),
-  ]);
-  return (view: DungeonView, state: NonNullable<DungeonView["stone"]>) => {
-    const kind = STONE_KINDS[view.kind];
-    const row = kind.stages[view.stage];
-    const used = state.used.get(kind.id) ?? 0;
-    const count = stoneAttempts(kind.id, used, view.role.vipLev);
-    const unlocked = stoneGate(kind, row, view.role.lev, view.role.power, state.cleared);
-    const cleared = state.cleared.has(row[0]);
-    attempts.string = `免费 ${count.free}/${STONE_FREE}    今日剩余 ${count.remaining} 次`;
-    limit.string = count.free > 0 ? "挑战与扫荡共用次数 · 游戏时间 05:00 重置"
-      : count.remaining === 0 ? (count.nextVIP === undefined ? "今日次数已用完" : `下次购买需要 VIP ${count.nextVIP}`)
-      : `下次消耗 ${count.cost} 钻石 · 持有 ${view.gold.toLocaleString("zh-CN")}`;
-    kinds.forEach((c, i) => c.set(STONE_KINDS[i].name, !view.busy, i === view.kind));
-    stages.forEach((c, i) => c.set(`${STONE_DIFFICULTY[i]}${state.cleared.has(kind.stages[i][0]) ? " · 已通关" : ""}`,
-      !view.busy, i === view.stage));
-    stageTitle.string = `${kind.name} · ${STONE_DIFFICULTY[view.stage]}`;
-    gate.string = unlocked || (cleared ? "已通关，可扫荡" : "通关后解锁扫荡");
-    gate.color = unlocked ? BROWN : READY;
-    if (unlocked === "战力不足") gate.string = `需要战力 ${row[3].toLocaleString("zh-CN")}`;
-    rewards.string = describeLoot(row[4], items);
-    const canRun = !view.busy && !unlocked && count.remaining > 0 && view.gold >= count.cost;
-    fight.set(view.busy ? "处理中…" : "挑战", canRun);
-    sweep.set("扫荡", canRun && cleared);
-  };
-}
+  const score = node("scoreView");
+  const view = uiNode(score, "stone_stage_viewport", 0, 0, sizeOf(score).width, sizeOf(score).height - 10);
+  place(view, sizeOf(score).width / 2, sizeOf(score).height / 2);
+  const stages = dungeonScroll(view);
+  const items = await loadInventoryArt();
+  const diamond = await spriteFrame(itemIcon(items.items, 3));
+  const costIcons = new SpriteAtlas();
+  costIcons.spriteFrames = { diamond };
+  const loaded = new Map<number, Awaited<ReturnType<typeof buildStages>>>();
+  const banners = await Promise.all(art.stone.map(kind => spriteFrame(`${ACTIVITY_BIG}/txt_cn_activity_banner_${kind.id}.webp`)));
+  let selected = -1;
 
-async function buildExpeditionPage(parent: Node, items: ItemNames, actions: DungeonActions) {
-  const progress = uiLabel(parent, "progress", "", 0, 348, 580, 46, 28);
-  const summary = uiLabel(parent, "summary", "", 0, 292, 592, 74, 22, MUTED);
-  const choose = uiNode(parent, "difficulty_choice", 0, 0, 620, 510);
-  const route = uiNode(parent, "expedition_route", 0, 0, 620, 520);
-  const loot = uiLabel(route, "expedition_loot", "", 0, -120, 590, 74, 22, BROWN);
-  const total = uiLabel(route, "expedition_total", "", 0, -188, 590, 58, 22, MUTED);
-  const [modes, points, fight] = await Promise.all([
-    Promise.all(EXPEDITION_MODES.map((mode, i) => {
-      const y = 166 - i * 120;
-      const status = uiLabel(choose, `mode_requirements_${mode.id}`, "", 91, y, 354, 58, 23, MUTED);
-      return control(choose, `mode_${mode.id}`, mode.name, -196, y, 188, 66,
-        () => actions.expeditionMode(mode.id)).then(button => ({ button, status }));
-    })),
-    Promise.all(EXPEDITION_POINTS.map(point => control(route, `point_${point.id}`, "",
-      (point.id - point.group * 4 - 2.5) * 149, 215 - point.group * 62, 138, 54,
-      () => point.floor ? actions.expeditionFight() : actions.expeditionBox(point.id)))),
-    control(route, "form_team", "布阵挑战", 0, -290, 262, 69, actions.expeditionFight),
-  ]);
-  return (view: DungeonView, state: NonNullable<DungeonView["expedition"]>) => {
-    choose.active = !state.mode;
-    route.active = !!state.mode;
-    if (!state.mode) {
-      progress.string = "今日可开启 1 轮";
-      summary.string = "游戏时间 00:00 重置 · 选定难度后当天无法更换";
-      modes.forEach(({ button, status }, i) => {
-        const mode = EXPEDITION_MODES[i];
-        const missingClear = state.maxMode < mode.id - 1;
-        const missingPower = mode.id > 1 && view.expeditionPower < mode.power;
-        status.string = missingClear ? `通关${EXPEDITION_MODES[i - 1].name}后开启`
-          : missingPower ? `最强 5 名英雄战力需达 ${mode.power.toLocaleString("zh-CN")}` : "可选择";
-        button.set(mode.name, !view.busy && !missingClear && !missingPower);
+  async function buildStages(kind: StoneKind) {
+    const group = uiNode(stages.content, `stone_stages_${kind.id}`, 0, 0, 0, 0);
+    group.active = false;
+    try {
+      const cards = await Promise.all(kind.stages.map(async (stage, i) => {
+        const card = await dungeonLayout(group, "stonedungeon/stone_dungeon_item");
+        card.root.name = `stone_stage_${stage.id}`;
+        card.root.setPosition(7, -(i + 1) * STAGE_ROW, 0);
+        const ribbon = card.byName.get("diff_lev")!.getComponent(Sprite)!;
+        ribbon.spriteFrame = await atlasFrame(ACTIVITY, stage.ribbon + ".png");
+        const title = dungeonText(card.byName.get("Text_1")!, stage.name);
+        title.color = new Color(...stage.color);
+        const loot = dungeonScroll(card.byName.get("item_scrollview")!, "x");
+        const first = stonePreview(stage.first);
+        const regular = stonePreview(stage.rewards);
+        const cells = await Promise.all(first.concat(regular).map((reward, index) => rewardCell(loot.content, items, reward,
+          4 + 119 * .4 + 113 * index, -54, .8)));
+        first.forEach((_, index) => {
+          const cell = cells[index];
+          const mark = uiNode(cell, "first_clear", 38, 38, 0, 0).addComponent(Sprite);
+          mark.sizeMode = Sprite.SizeMode.RAW;
+          void atlasFrame("ui/common/common.json", "txt_cn_common_90018.png").then(frame => { if (mark.isValid) mark.spriteFrame = frame; });
+        });
+        loot.resize(4 + (cells.length - 1) * 113 + 119 * .8);
+        const action = (name: string, sweep: boolean) => {
+          const button = card.byName.get(name)!;
+          button.name = `stone_${sweep ? "sweep" : "challenge"}_${stage.id}`;
+          const text = uiNode(button, "action_text", 0, 0, 137, 39).addComponent(RichText);
+          text.handleTouchEvent = false;
+          text.fontSize = 24;
+          text.lineHeight = 32;
+          text.imageAtlas = costIcons;
+          dungeonTap(button, () => actions.run(kind, stage, sweep));
+          return { button, text };
+        };
+        return {
+          stage, first, regular, cells, loot, badge: card.byName.get("Sprite_1")!, number: card.byName.get("textNumber")!,
+          change: action("btnChange", false), sweep: action("btnClear", true),
+        };
+      }));
+      return { group, cards };
+    } catch (err) { group.destroy(); throw err; }
+  }
+
+  return {
+    root,
+    async select(index: number) {
+      const kind = art.stone[index];
+      const rows = loaded.get(index) ?? await buildStages(kind);
+      loaded.set(index, rows);
+      const previous = loaded.get(selected);
+      if (previous) previous.group.active = false;
+      selected = index;
+      rows.group.active = true;
+      sprite.spriteFrame = banners[index];
+      stages.resize(kind.stages.length * STAGE_ROW);
+      stages.scrollTo(0);
+    },
+    render(role: Role, state?: ReturnType<typeof readStoneState>, focus = false) {
+      tabCards.forEach(({ card, selected: effect }, i) => {
+        const kind = art.stone[i], locked = role.lev < kind.level;
+        effect.node.active = i === selected;
+        card.byName.get("condite")!.active = locked;
+        card.byName.get("redpoint")!.active = !!state && !locked && (state.used.get(kind.id) ?? 0) < art.free;
       });
-      return;
-    }
-    const mode = EXPEDITION_MODES.find(row => row.id === state.mode);
-    const done = state.cleared === EXPEDITION_FLOORS;
-    const canFight = !view.busy && !done && view.availableHeroes > 0;
-    progress.string = `${mode?.name ?? ""} · 已通关 ${state.cleared}/${EXPEDITION_FLOORS}`;
-    summary.string = `剩余 ${EXPEDITION_FLOORS - state.cleared} 关 · 可出战英雄 ${view.availableHeroes} · 00:00 重置`;
-    EXPEDITION_POINTS.forEach((point, i) => {
-      if (point.floor) {
-        const now = point.id === state.guard;
-        const name = `第 ${point.floor} 关`;
-        points[i].set(point.id < state.guard ? `${name} 已过` : name, now && canFight, now);
-      } else {
-        const taken = state.taken.has(point.id);
-        const ready = point.id < state.guard && !taken;
-        points[i].set(taken ? "已领宝箱" : ready ? "领取宝箱" : "宝箱", ready && !view.busy);
-      }
-    });
-    loot.string = view.floorRewards.length ? `本关奖励\n${describeLoot(view.floorRewards, items)}` : "";
-    total.string = state.rewards.length ? `今日已获  ${describeLoot(state.rewards, items)}` : "今日尚未获得奖励";
-    fight.set(done ? "今日已通关" : view.availableHeroes > 0 ? "布阵挑战" : "无可出战英雄", canFight);
+      const category = loaded.get(selected);
+      if (!category) return;
+      const kind = art.stone[selected];
+      const used = state?.used.get(kind.id) ?? 0;
+      const attempts = stoneAttempts(kind, used, role.vipLev, art.free);
+      dungeonText(count, !state ? "读取中…" : attempts.free ? `今日免费次数: ${attempts.free}`
+        : attempts.nextVip === undefined ? "今日已无次数" : `今日剩余次数: ${attempts.remaining}`, 195);
+      const cleared = state?.cleared ?? new Set<number>();
+      const recommendation = kind.stages.filter(stage => !stoneGate(kind, stage, role.lev, role.power, cleared)).pop();
+      category.cards.forEach(({ stage, first, regular, cells, loot, badge, number, change, sweep }) => {
+        const passed = cleared.has(stage.id);
+        const gate = stoneGate(kind, stage, role.lev, role.power, cleared);
+        change.button.active = !!state && (!passed || !!gate);
+        sweep.button.active = !!state && passed && !gate;
+        const operation = sweep.button.active ? sweep : change;
+        const label = gate ? (role.lev < Math.max(kind.level, stage.level) ? gate : "未开启") : passed ? "扫荡" : "挑战";
+        operation.button.getComponent(Sprite)!.grayscale = !!gate;
+        operation.text.string = (!gate && attempts.cost ? `<img src="diamond" width=23 height=23/>${attempts.cost} ` : "") + label;
+        number.active = !!state && role.power < stage.power;
+        dungeonText(number, `战力${stage.power}开启`, 216);
+        badge.active = !!state && stage === recommendation;
+        cells.forEach((cell, i) => {
+          cell.active = i >= first.length || !passed;
+          if (first.length && cell.active) cell.setPosition(4 + 113 * (i - (passed ? first.length : 0)), cell.position.y, 0);
+        });
+        if (first.length) loot.resize(4 + (regular.length + (passed ? 0 : first.length) - 1) * 113 + 119 * .8);
+      });
+      if (focus && recommendation) stages.scrollTo(kind.stages.indexOf(recommendation) * STAGE_ROW);
+    },
   };
-}
-
-export async function buildDungeonNotice(parent: Node) {
-  const { root, body } = panel(parent, "dungeon_notice", 600, 400, 0);
-  const heading = panelTitle(body, 164, 580, 32);
-  const details = uiLabel(body, "details", "", 0, 10, 520, 172, 26);
-  let resolve: ((yes: boolean) => void) | undefined;
-  function close(yes = false) {
-    root.active = false;
-    resolve?.(yes);
-    resolve = undefined;
-  }
-  root.once(Node.EventType.NODE_DESTROYED, () => resolve?.(false));
-  try {
-    const [confirm, cancel] = await Promise.all([
-      control(body, "confirm", "确定", 120, -126, 184, 60, () => close(true)),
-      control(body, "cancel", "取消", -120, -126, 184, 60, () => close()),
-    ]);
-    return {
-      root, close,
-      open(titleText: string, detail: string, confirmation = false) {
-        close();
-        heading.string = titleText;
-        details.string = detail;
-        cancel.node.active = confirmation;
-        confirm.node.setPosition(confirmation ? 120 : 0, -126, 0);
-        root.active = true;
-        return new Promise<boolean>(done => { resolve = done; });
-      },
-    };
-  } catch (error) {
-    root.destroy();
-    throw error;
-  }
 }

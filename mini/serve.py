@@ -11,11 +11,10 @@ import json
 import mimetypes
 import os
 import sys
-import urllib.request
+from login_proxy import is_account_post, login_response, request_path
 
-HOST, PORT = sys.argv[1], int(sys.argv[2])
-LOGIN = (sys.argv[3] if len(sys.argv) > 3 else "http://127.0.0.1:8081").rstrip("/")
-CDN = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else None
+LOGIN = "http://127.0.0.1:8081"
+CDN = None
 TUNE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../pipeline/skill_tune.json")  # the hand corrections of skill playing, saved by ?skilltune=
 TUNE_MAX = 1 << 20
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build/web-mobile")
@@ -24,6 +23,9 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build/web-mobil
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=ROOT, **k)
+
+    def log_request(self, code="-", size="-"):
+        self.log_message("%s %s %s %s", self.command, request_path(getattr(self, "path", "")), code, size)
 
     def cdn(self):
         rel = self.path[len("/cdn/"):].split("?")[0]
@@ -67,7 +69,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self):  # only the correction file can be written: the body must be a JSON object of the three known tables
+    def do_POST(self):
+        if is_account_post(self.path):
+            return login_response(self, LOGIN)
         if self.path.split("?")[0] != "/tune/skill_tune.json":
             return self.send_error(404)
         n = int(self.headers.get("Content-Length") or 0)
@@ -102,18 +106,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/cdn/"):
             return self.cdn()
         if self.path.startswith("/loginapi/"):
-            try:
-                with urllib.request.urlopen(LOGIN + self.path[len("/loginapi"):], timeout=8) as r:
-                    body = r.read()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            except Exception as e:  # the login service is down or slow
-                self.send_error(502, str(e))
-            return
+            return login_response(self, LOGIN)
         super().do_GET()
 
 
-http.server.ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+if __name__ == "__main__":
+    host, port = sys.argv[1], int(sys.argv[2])
+    LOGIN = sys.argv[3].rstrip("/") if len(sys.argv) > 3 else LOGIN
+    CDN = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else CDN
+    http.server.ThreadingHTTPServer((host, port), Handler).serve_forever()

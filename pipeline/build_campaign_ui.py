@@ -6,9 +6,11 @@ The feature resource manifests and table exporters live beside this script.
 """
 import hashlib
 import importlib
+import io
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -49,7 +51,7 @@ def campaign_inputs(lua):
     return layouts, resources, [(name, None) for name in models], tables
 
 
-def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"):
+def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui", layout_styles=False):
     import plistlib
     from PIL import Image
     sys.path.insert(0, str(original / "outputs/recovery-tools"))
@@ -59,13 +61,31 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
     raw = original / "outputs/apk-extracted/assets/HASH"
     old = json.loads((base / "manifest.web.json").read_text())
     known = {v["src"]: k for k, v in old["files"].items() if "src" in v}
-    decoded = {Path(r["source"]).stem: original / r["decoded"] for r in json.loads((original / "outputs/decrypted-assets/manifest.json").read_text()) if r.get("status") == "decoded"}
+    decoded = {Path(r["source"]).stem: r for r in json.loads((original / "outputs/decrypted-assets/manifest.json").read_text()) if r.get("status") == "decoded"}
     files, seen, missing = {}, set(), []
     lua = original / "outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
 
     def original_file(source):
         h = resource_hash(source)
         return raw / h[0] / (h + Path(source).suffix)
+
+    def decoded_image(source):
+        entry = decoded.get(resource_hash(source))
+        if not entry:
+            return None
+        path = original / entry["decoded"]
+        if path.is_file():
+            return path.read_bytes(), path.suffix[1:]
+        archive = original.parent / "decrypted-images.zip"
+        if not archive.is_file():
+            return None
+        with zipfile.ZipFile(archive) as images:
+            try:
+                data = images.read("decoded/" + path.name)
+            except KeyError:
+                return None
+        assert hashlib.sha256(data).hexdigest() == entry["decoded_sha256"], source
+        return data, path.suffix[1:]
 
     def put(logical, body, ext, source, **info):
         full_digest = hashlib.sha256(body).hexdigest()
@@ -90,6 +110,8 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
             return "icons/item/" + Path(source).stem + ".webp"
         if source.startswith("resource/headicon/"):
             return "icons/head/" + Path(source).stem + ".webp"
+        if source.startswith("resource/functionicon/"):
+            return "icons/function/" + Path(source).stem + ".webp"
         if source.startswith("resource/skillicon/"):
             return "icons/skill/" + Path(source).stem + ".webp"
         return "ui/" + source.removeprefix("resource/").rsplit(".", 1)[0] + ".webp"
@@ -111,23 +133,24 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
             pl = plistlib.loads(path.read_bytes())
             tex = str(Path(source).parent / pl["metadata"]["textureFileName"])
             texture = resource(tex)
-            image = decoded.get(resource_hash(tex))
-            assert image and image.exists(), tex
-            size = list(Image.open(image).size)
+            image = decoded_image(tex)
+            assert image, tex
+            size = list(Image.open(io.BytesIO(image[0])).size)
             put(logical, json.dumps(atlas_json(pl, texture, size), separators=(",", ":")).encode(), "json", source)
         else:
-            image = decoded.get(resource_hash(source))
-            if not image or not image.exists():
+            image = decoded_image(source)
+            if not image:
                 missing.append(source)
                 return ""
-            w, h = Image.open(image).size
-            put(logical, image.read_bytes(), image.suffix[1:], source, w=w, h=h)
+            data, ext = image
+            w, h = Image.open(io.BytesIO(data)).size
+            put(logical, data, ext, source, w=w, h=h)
         return logical
 
     def layout(suffix):
         suffix = suffix.removeprefix("SI4YKjtXKGfkpPZhfeZcJEE6b4gGZbox/")
         source = "SI4YKjtXKGfkpPZhfeZcJEE6b4gGZbox/" + suffix.removesuffix(".csb") + ".csb"
-        n = tree(str(original_file(source)))
+        n = tree(original_file(source), styles=layout_styles)
         def rewrite(row):
             for ref in row["res"]:
                 ref["atlas"] = resource(ref["plist"]) if ref["plist"] else ""
@@ -143,7 +166,7 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
         prefix = "spine/" + kind + "/" + name + "/"
         actions = (requested_action,) if requested_action else ("action", "stand2", "show", "action1", "action2")
         for act in actions:
-            if requested_action and prefix + act + ".atlas" in old["files"] and prefix + act + ".json" in old["files"]:
+            if prefix + act + ".atlas" in old["files"] and prefix + act + ".json" in old["files"]:
                 continue
             a = folder + act + ".atlas"
             if not original_file(a).exists():
@@ -160,10 +183,15 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
             atlas = original_file(a).read_bytes()
             pages = [s.strip() for s in atlas.decode().splitlines() if s.strip().lower().endswith(".png")]
             assert pages, a
-            for page in pages:
-                p = decoded.get(resource_hash(folder + page))
-                assert p and p.exists(), folder + page
-                put(prefix + page.removesuffix(".png") + ".webp", p.read_bytes(), p.suffix[1:], folder + page)
+            images = {page: decoded_image(folder + page) for page in pages}
+            not_found = [folder + page for page, image in images.items() if not image]
+            if not_found:
+                if requested_action:
+                    raise FileNotFoundError(", ".join(not_found))
+                missing.extend(not_found)
+                continue
+            for page, image in images.items():
+                put(prefix + page.removesuffix(".png") + ".webp", *image, folder + page)
             put(prefix + act + ".atlas", atlas, "atlas", a)
             put(prefix + act + ".json", json.dumps(data, separators=(",", ":")).encode(), "json", source)
 

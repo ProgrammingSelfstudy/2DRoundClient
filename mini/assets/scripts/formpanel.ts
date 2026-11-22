@@ -1,19 +1,29 @@
 // The hero formation dialog from hero/form_go_fight_panel. The hero page edits saved teams. The campaign saves its team before starting a fight.
-import { Color, Graphics, Label, Mask, Node, Sprite, UITransform, Vec3, instantiate, sp, type EventMouse, type EventTouch } from "cc";
+import { Color, Label, Mask, Node, Sprite, UITransform, Vec3, instantiate, sp, type EventMouse, type EventTouch } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { COMMON_ATLAS, FORM_ATLAS, FORMATIONS, buildFormationHallows, buildFormationHalo, buildFormationPicker, formDialog, formText, isTap } from "./formdialogs";
 import type { HallowsChoice, Halo, HaloRule } from "./formdialogs";
+import { GUILD_FORM, isH5GuildHero } from "./guildmodel";
 import { CELL, heroCellMaker, type Hero, type PartnerTable } from "./herocell";
 import { listed } from "./herofilter";
 import { INK, WHITE, uiImage, uiLabel, uiNode } from "./moduleui";
 import type { Msg } from "./shared/proto/codec";
 import { playSpine, setModel, spineData } from "./spine";
+import { solidSprite } from "./ui";
 import { dragScroll } from "./widgets";
 
 export interface Formation { kind: number; formation_type: number; hallows_id: number; slots: (Hero | null)[] }
+export interface FormOptions {
+  hideHallows?: boolean;
+  tip?: string;
+  include?(hero: Hero): boolean;
+  decorate?(cell: Node, hero: Hero): void;
+  priority?(hero: Hero): number;
+  blocked?(hero: Hero, slots: (Hero | null)[]): string;
+}
 export interface FormPanel {
   root: Node;
-  open(formation: Msg, heroes: Hero[], fight?: () => Promise<void>): void;
+  open(formation: Msg, heroes: Hero[], fight?: () => Promise<void>, options?: FormOptions): void;
   setHeroes(heroes: Hero[]): void;
   close(): void;
   onTab(f: (kind: number) => Promise<Msg>): void;
@@ -52,7 +62,8 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
   closeButton.setSiblingIndex(main.children.length - 1);
   formText(title, "英雄出战", 300, 26);
   const tips = node("pos_tips");
-  formText(tips, "从列表选择英雄，长按英雄可查看英雄详细信息", 640, 24);
+  const defaultTip = "从列表选择英雄，长按英雄可查看英雄详细信息";
+  const tipLabel = formText(tips, defaultTip, 640, 24);
   formText(node("no_vedio_label"), "暂无该类型英雄", 440, 24);
   const emptyArt = node("no_vedio_image");
   if (hasFile("bg/bigbg_3.webp")) {
@@ -65,6 +76,7 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
   let haloDialog: Awaited<ReturnType<typeof buildFormationHalo>> | undefined;
   let revision = 0, pending = false, changingTab = false, campFilter = 0;
   let everyone: Hero[] = [], team: Formation;
+  let options: FormOptions | undefined;
   let startFight: (() => Promise<void>) | undefined;
   const teams = new Map<number, Formation>();
   let saveFn: (f: Formation) => Promise<boolean> = async () => false;
@@ -297,7 +309,9 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
   });
 
   function byStar(a: Hero, b: Hero) {
-    return b.star - a.star || b.power - a.power || b.lev - a.lev || (table.base[b.bid]?.[4] ?? 0) - (table.base[a.bid]?.[4] ?? 0) || a.partner_id - b.partner_id;
+    const priority = options?.priority;
+    return (priority ? priority(b) - priority(a) : 0) || b.star - a.star || b.power - a.power || b.lev - a.lev
+      || (table.base[b.bid]?.[4] ?? 0) - (table.base[a.bid]?.[4] ?? 0) || a.partner_id - b.partner_id;
   }
   function updateChecks() {
     const selected = new Set(team.slots.map(h => h?.partner_id));
@@ -306,7 +320,7 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
   function drawList(reset: boolean) {
     content.children.slice().forEach(n => n.destroy());
     selectedCards.clear();
-    const candidates = everyone.filter(h => listed(table, h.bid) && (!campFilter || table.base[h.bid]?.[1] === campFilter)).sort(byStar);
+    const candidates = everyone.filter(h => include(h) && (!campFilter || table.base[h.bid]?.[1] === campFilter)).sort(byStar);
     emptyArt.active = node("no_vedio_label").active = candidates.length === 0;
     if (candidates.length === 0 && !emptyArt.getComponent(Sprite)?.spriteFrame) emptyArt.active = false;
     candidates.forEach((h, i) => {
@@ -315,13 +329,11 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
       cell.setScale(.9, .9, 1);
       cell.setPosition(x, y, 0);
       const mark = uiNode(cell, "selected", 0, 0, CELL, CELL);
-      const dim = mark.addComponent(Graphics);
-      dim.fillColor = new Color(0, 0, 0, 150);
-      dim.rect(-CELL / 2, -CELL / 2, CELL, CELL);
-      dim.fill();
+      solidSprite(mark, new Color(0, 0, 0, 150));
       const icon = uiNode(mark, "check", 0, 0, 43, 45).addComponent(Sprite);
       icon.spriteFrame = checkmark;
       selectedCards.set(h.partner_id, mark);
+      options?.decorate?.(cell, h);
       content.addChild(cell);
       heroPress(cell, () => h, toggle);
     });
@@ -375,10 +387,13 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
     }
     return slots.indexOf(null);
   }
+  const include = (hero: Hero) => options?.include?.(hero) ?? listed(table, hero.bid);
   function toggle(h: Hero) {
     const index = team.slots.findIndex(s => s?.partner_id === h.partner_id);
     if (index >= 0) team.slots[index] = null;
     else {
+      const blocked = options?.blocked?.(h, team.slots);
+      if (blocked) { notify(blocked); return; }
       if (team.slots.some(s => s?.bid === h.bid)) { notify("同一英雄不可重复上阵"); return; }
       const pos = preferredPosition(h, team.slots);
       if (pos < 0) { notify("上阵人数已满"); return; }
@@ -388,7 +403,7 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
   }
   keyUp.on(Node.EventType.TOUCH_END, () => {
     if (!interactive()) return;
-    const candidates = everyone.filter(h => listed(table, h.bid)).sort((a, b) => b.power - a.power || byStar(a, b));
+    const candidates = everyone.filter(include).sort((a, b) => b.power - a.power || byStar(a, b));
     if (!candidates.length) { notify("没有英雄"); return; }
     const slots: (Hero | null)[] = Array(SLOT_COUNT).fill(null);
     const bids = new Set<number>();
@@ -493,13 +508,17 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
 
   return {
     root, close,
-    open(formation, heroes, onFight) {
+    open(formation, heroes, onFight, presentation) {
       ++revision;
       pending = changingTab = false;
       teams.clear();
-      everyone = heroes;
+      const kind = Number(formation.type) || 0;
+      everyone = kind === GUILD_FORM ? heroes.filter(hero => isH5GuildHero(table, hero)) : heroes;
       startFight = onFight;
-      team = readTeam(formation, Number(formation.type) || 0);
+      options = presentation;
+      equip.active = !options?.hideHallows;
+      tipLabel.string = options?.tip ?? defaultTip;
+      team = readTeam(formation, kind);
       fight.active = !!onFight;
       save.active = keyUp.active = !onFight;
       selectCamp(0);
@@ -513,8 +532,8 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
     },
     setHeroes(heroes) {
       if (!root.activeInHierarchy) return;
-      everyone = heroes;
-      const roster = new Map(heroes.map(h => [h.partner_id, h]));
+      everyone = team.kind === GUILD_FORM ? heroes.filter(hero => isH5GuildHero(table, hero)) : heroes;
+      const roster = new Map(everyone.map(h => [h.partner_id, h]));
       teams.forEach(t => { t.slots = t.slots.map(h => h && roster.get(h.partner_id) || null); });
       drawList(false);
       redraw();
