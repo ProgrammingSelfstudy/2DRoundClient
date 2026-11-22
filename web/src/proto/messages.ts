@@ -177,6 +177,11 @@ export interface C10536 {
   id: number;
   srv_id: string;
 }
+export interface C10560 {
+  items: Array<{
+    bid: number;
+  }>;
+}
 export type C10800 = Record<string, never>;
 export interface C10801 {
   id: number;
@@ -4440,6 +4445,33 @@ export interface S10536 {
   }>;
   gemstones: Array<{
     lev: number;
+  }>;
+}
+export interface S10560 {
+  items: Array<{
+    bid: number;
+    name: string;
+    description: string;
+    type: number;
+    sellable: number;
+    usable: number;
+    use_name: string;
+    gift_rand: number;
+    rewards: Array<{
+      bid: number;
+      num: number;
+    }>;
+    compose_cmd: number;
+    compose_id: number;
+    compose_name: string;
+    cost: Array<{
+      bid: number;
+      num: number;
+    }>;
+    main_attr: Array<{
+      attr_id: number;
+      attr_val: number;
+    }>;
   }>;
 }
 export interface S10800 {
