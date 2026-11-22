@@ -5,6 +5,7 @@ import { App, attempt } from "./app";
 import { buildBackpackPage } from "./backpackpage";
 import { campaignFeature } from "./campaign";
 import { buildCityScene } from "./citybg";
+import { dailyDungeonFeature } from "./dailydungeons";
 import { devtools } from "./devtools";
 import { formationFeature } from "./formation";
 import { heroFeature } from "./heroes";
@@ -33,6 +34,7 @@ export async function enterCity(app: App): Promise<void> {
   const main = await buildMainPage(windows.layer("bar"));
   let tab = 1;
   const tower = starTowerFeature(app, formation, shown => main.icons.show(!shown && tab === 1));
+  const dungeons = dailyDungeonFeature(app);
   const summon = summonFeature(app, shown => main.icons.show(!shown && tab === 1),
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
   city.onBuilding(bd => {
@@ -61,9 +63,11 @@ export async function enterCity(app: App): Promise<void> {
   const pages: { [tab: number]: Win<{ root: Node; show(on: boolean): void }> } = { 2: heroes.page, 3: bag, 4: campaign.page };
   const selectTab = (t: number) => {
     if (tower.fighting()) return;
+    if (dungeons.fighting()) return;
     campaign.modules.cancel();
     summon.close();
     tower.close();
+    dungeons.close();
     main.select(t);
     if (t === 1) log.record("city");
     else if (t === 2) log.record("heroes");
@@ -74,6 +78,7 @@ export async function enterCity(app: App): Promise<void> {
     windows.hideLayer("full");
     windows.hideLayer("page");
     windows.hideLayer("popup");
+    if (t === 6) { attempt(app, () => dungeons.open("dungeons", () => selectTab(1))); return; }
     if (t === 7) { attempt(app, () => campaign.modules.open("hallows")); return; }
     const page = pages[t];
     if (!page) return;
@@ -86,6 +91,8 @@ export async function enterCity(app: App): Promise<void> {
   main.onTab(selectTab);
   navigate = target => {
     if (tower.fighting()) return;
+    if (dungeons.fighting()) return;
+    if (target === "stone" || target === "expedition") { campaign.modules.cancel(); attempt(app, () => dungeons.open(target)); return; }
     if (target === "summon" || target === "recruit") {
       campaign.modules.cancel();
       tower.close();
