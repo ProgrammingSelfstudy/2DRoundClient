@@ -48,7 +48,8 @@ export class Store {
       if (i >= 0) this.heroes[i] = { ...this.heroes[i], power: num(m.power) };
     }));
     session.on(11001, m => this.set("heroes", () => {
-      for (const p of (m.partners as Msg[]) || []) {
+      const incoming: Msg[] = (m.partners as Msg[] | undefined) ?? [];
+      for (const p of incoming) {
         const hero = readGrowthHero(p);
         if (!this.heroes.some(h => h.partner_id === hero.partner_id)) this.heroes.push(hero);
       }
