@@ -3,7 +3,8 @@
 // the table alone; an activity icon shows once the server lists it as open (setPushed).
 // Types 3 and 4 (the bottom row and the column above the handle) fold away behind the round "+" handle, as MainUiView.shrinkBtnContainer does.
 import { Color, Label, Node, Sprite, UIOpacity, UITransform, tween } from "cc";
-import { atlasFrame, loadJson, spriteFrame } from "./cdn";
+import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
+import { buildLayout, setRawSprite, type LNode } from "./ui";
 
 // id -> [icon picture, row type, order, name, level to open, open type], from tables/functions.json; open type 1 opens by level alone, 2 (an
 // activity) also needs the server to say so
@@ -24,6 +25,28 @@ export async function buildIconBar(parent: Node): Promise<IconBar> {
   let tapped = (_n: string) => {};
   let lev = 0;
   let pushed = new Set<string>();
+  const recovered = new Map<string, Node>();
+  await Promise.all(["2", "12", "508"].map(async id => {
+    const [res, type, , name] = table[id];
+    const isLeft = type === 1 || type === 2;
+    const path = `layouts/mainui/function_icon_${isLeft ? "left" : "right"}.json`;
+    if (!hasFile(path)) return; // base releases predate the recovered cells
+    const [tree, frame] = await Promise.all([loadJson<LNode>(path), spriteFrame(`icons/function/${res}.webp`)]);
+    const cell = new Node(name);
+    cell.layer = root.layer;
+    const [w, h] = tree.size!;
+    cell.addComponent(UITransform).setContentSize(w, h);
+    const built = await buildLayout(tree, cell);
+    built.root.setPosition(-w / 2, -h / 2, 0);
+    setRawSprite(built.byName.get("button")!, frame);
+    built.byName.get("tips")!.active = false;
+    const count = built.byName.get("num");
+    if (count) count.active = false;
+    const title = built.byName.get("name")?.getComponent(Label);
+    if (title) { title.string = name; title.overflow = Label.Overflow.NONE; }
+    cell.on(Node.EventType.TOUCH_END, () => tapped(name));
+    recovered.set(id, cell);
+  }));
 
   // the two folding groups and the handle; the groups hold icons at absolute positions and slide as a whole
   const group = (name: string) => {
@@ -100,30 +123,30 @@ export async function buildIconBar(parent: Node): Promise<IconBar> {
     for (const n of root.children.slice()) if (n !== row && n !== column && n !== handle) root.removeChild(n);
     const open = Object.entries(table)
       .filter(([id, r]) => !SKIP.has(id) && r[4] <= lev && (r[5] === 1 || pushed.has(id)))
-      .map(([, r]) => ({ res: r[0], type: r[1], index: r[2], name: r[3] }))
+      .map(([id, r]) => ({ id, res: r[0], type: r[1], index: r[2], name: r[3] }))
       .sort((a, b) => a.index - b.index);
     const of = (type: number) => open.filter(o => o.type === type);
     // type 1: container at (607, top bar bottom - 10 + ...) hanging from its top right; the first icon sits at the right and the rest go left
     of(1).forEach((o, i) => {
-      const c = cell(o.name, o.res, LEFT, true);
+      const c = recovered.get(o.id) ?? cell(o.name, o.res, LEFT, true);
       c.setPosition(607 - LEFT.w / 2 - (i % 6) * (LEFT.w + 15), 1280 - TOP_H + 10 - 90 + 45 - Math.floor(i / 6) * 100, 0);
       root.addChild(c);
     });
     // type 2: the same left-style cell (picture over a name), hung from (709, below the top bar), going down
     of(2).forEach((o, i) => {
-      const c = cell(o.name, o.res, LEFT, true);
+      const c = recovered.get(o.id) ?? cell(o.name, o.res, LEFT, true);
       c.setPosition(709 - LEFT.w / 2, 1280 - TOP_H - 28 - 90 + 90 - LEFT.h / 2 - i * (LEFT.h + 8), 0);
       root.addChild(c);
     });
     // type 3: a container (79 wide, hanging from x = 618) at the handle's height; the first icon is at its right end, the rest go left, 7 to a line
     of(3).forEach((o, i) => {
-      const c = cell(o.name, o.res, RIGHT, false);
+      const c = recovered.get(o.id) ?? cell(o.name, o.res, RIGHT, false);
       c.setPosition(618 - 79 + 79 - RIGHT.w / 2 - (i % 7) * (RIGHT.w + 20), 168 - Math.floor(i / 7) * 79, 0);
       row.addChild(c);
     });
     // type 4: the column above the handle, from y = 223 going up
     of(4).forEach((o, i) => {
-      const c = cell(o.name, o.res, RIGHT, false);
+      const c = recovered.get(o.id) ?? cell(o.name, o.res, RIGHT, false);
       c.setPosition(675, 223 + RIGHT.h / 2 + i * (RIGHT.h + 20), 0);
       column.addChild(c);
     });

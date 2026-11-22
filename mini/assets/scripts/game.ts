@@ -2,7 +2,7 @@
 // (heroes, campaign, ...) defines its own windows and talks to the server itself; this file only puts them together.
 import { Node, screen } from "cc";
 import { App, attempt } from "./app";
-import { buildBackpackPage } from "./backpackpage";
+import { inventoryFeature } from "./inventoryfeature";
 import { campaignFeature } from "./campaign";
 import { buildCityScene } from "./citybg";
 import { devtools } from "./devtools";
@@ -10,6 +10,7 @@ import { formationFeature } from "./formation";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
 import { mailWelfareFeature } from "./mailwelfare";
+import { shopFeature } from "./shop";
 import { starTowerFeature } from "./startower";
 import { summonFeature } from "./summon";
 import type { Win } from "./windows";
@@ -24,22 +25,24 @@ export async function enterCity(app: App): Promise<void> {
   const formation = formationFeature(app);
   let navigate = (_target: string) => {};
   const campaign = campaignFeature(app, formation, target => navigate(target));
-  const heroes = heroFeature(app, formation);
-  const bag = windows.define("page", async parent => {
-    const b = await buildBackpackPage(parent);
-    store.follow("bag", () => b.setItems(store.items, store.equips));
-    return b;
-  }, w => w.show(false));
+  const inventory = inventoryFeature(app, () => navigate("heroes"));
+  const heroes = heroFeature(app, formation, inventory.gear);
+  const bag = inventory.page;
 
   const main = await buildMainPage(windows.layer("bar"));
-  const welfare = mailWelfareFeature(app);
+  const welfare = mailWelfareFeature(app, heroes.inspectRewardHero);
   let tab = 1;
   const tower = starTowerFeature(app, formation, shown => main.icons.show(!shown && tab === 1));
   const summon = summonFeature(app, shown => main.icons.show(!shown && tab === 1),
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
+  const shop = shopFeature(app);
   city.onBuilding(bd => {
     if (bd.bid === 5) navigate("summon");
     else if (bd.bid === 4) navigate("tower");
+    else if (bd.bid === 1) {
+      campaign.modules.cancel();
+      attempt(app, shop.open);
+    }
     else app.toast(`${bd.name.replace("图标", "")}：暂未开放`);
   });
   const devLev = query.get("lev"); // ?lev= is a dev override to see the icons of a higher level
@@ -68,6 +71,7 @@ export async function enterCity(app: App): Promise<void> {
     welfare.close();
     summon.close();
     tower.close();
+    shop.close();
     main.select(t);
     if (t === 1) log.record("city");
     else if (t === 2) log.record("heroes");
@@ -93,12 +97,14 @@ export async function enterCity(app: App): Promise<void> {
     if (target === "summon" || target === "recruit") {
       campaign.modules.cancel();
       tower.close();
+      shop.close();
       attempt(app, summon.open);
       return;
     }
     if (target === "tower") {
       campaign.modules.cancel();
       summon.close();
+      shop.close();
       attempt(app, tower.open);
       return;
     }

@@ -7,7 +7,7 @@ import { Session } from "../src/session.ts";
 
 function fake() {
   const sent: number[] = [];
-  const sock = { onFrame: (_c: number, _m: Msg | null) => {}, onState: (_s: string) => {}, send: (cmd: number) => { sent.push(cmd); } };
+  const sock = { onFrame: (_c: number, _m: Msg | null) => {}, watchState: () => () => {}, send: (cmd: number) => { sent.push(cmd); } };
   return { sock, sent, session: new Session(sock as unknown as GameSocket) };
 }
 

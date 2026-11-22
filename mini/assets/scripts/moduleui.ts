@@ -74,19 +74,39 @@ export async function uiItem(parent: Node, id: number, count: number, x: number,
   return n;
 }
 
-export function uiScroll(view: Node) {
+export function uiScroll(view: Node, axis: "x" | "y" = "y") {
   const ut = view.getComponent(UITransform)!;
   // A Mask owns a render component in Creator. Original CSB viewports can already have a Sprite,
   // so put clipping on a separate child, preserving the CSB viewport's world rectangle.
   const clip = uiNode(view, "scroll_clip", (.5 - ut.anchorX) * ut.width, (.5 - ut.anchorY) * ut.height, ut.width, ut.height);
   clip.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
-  const x = -ut.width / 2, y = ut.height / 2;
+  let x = -ut.width / 2, y = ut.height / 2, maxOffset = 0;
   const content = uiNode(clip, "content", x, y, ut.width, 0);
-  const scroll = dragScroll(view, content, "y");
+  // The content's origin is already at the viewport's top left. Keep layout placement on that same origin.
+  content.getComponent(UITransform)!.setAnchorPoint(0, 1);
+  const scroll = dragScroll(view, content, axis);
+  const offset = () => axis === "y" ? content.position.y - y : x - content.position.x;
+  const scrollTo = (value: number) => {
+    const moved = Math.min(maxOffset, Math.max(0, value));
+    content.setPosition(axis === "x" ? x - moved : x, axis === "y" ? y + moved : y, 0);
+  };
   return {
     content,
     clear() { for (const c of content.children.slice()) c.destroy(); content.setPosition(x, y, 0); },
-    resize(height: number) { scroll.range(y, y + Math.max(0, height - ut.height)); },
+    resize(length: number) {
+      const previous = offset();
+      clip.setPosition((.5 - ut.anchorX) * ut.width, (.5 - ut.anchorY) * ut.height, 0);
+      clip.getComponent(UITransform)!.setContentSize(ut.width, ut.height);
+      content.getComponent(UITransform)!.setContentSize(ut.width, 0);
+      x = -ut.width / 2;
+      y = ut.height / 2;
+      maxOffset = Math.max(0, length - (axis === "y" ? ut.height : ut.width));
+      if (axis === "y") scroll.range(y, y + maxOffset);
+      else scroll.range(x - maxOffset, x);
+      scrollTo(previous);
+    },
+    offset,
+    scrollTo,
     moved: scroll.moved,
   };
 }

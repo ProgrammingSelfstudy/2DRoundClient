@@ -1,13 +1,15 @@
 import type { Msg } from "./shared/proto/codec";
 import type { Session } from "./shared/session";
 
-export type WelfareTab = "mail" | "notice" | "checkin" | "loginDay" | "redeem";
+export type WelfareEntry = "mail" | "checkin" | "loginDay";
 type MailAddress = { id: number; srv_id: string };
 
 export interface MailSummary extends MailAddress {
+  type: number;
   subject: string;
   sender: string;
   sentAt: number;
+  expiresAt: number;
   status: number;
   hasItems: boolean;
 }
@@ -17,22 +19,17 @@ export interface MailDetail { body: string; rewards: Reward[] }
 export interface Notice { id: number; title: string; summary: string; body: string; startAt: number; read: boolean }
 export interface Checkin { count: number; signedToday: boolean }
 export interface LoginDay { day: number; status: "locked" | "available" | "claimed" }
+export type RewardPair = [id: number, quantity: number];
+export interface WelfareArt {
+  login: { title: string; description: string; rewards: RewardPair[]; special: boolean }[];
+  checkin: RewardPair[][][];
+}
 
-// Previews mirror the server's data/checkin.json and data/loginday.json. The
-// server decides what is granted and when each reward is eligible.
-export const CHECKIN_REWARD: Reward = { id: 99955, quantity: 1 };
-export const LOGIN_DAY_REWARDS: ReadonlyArray<Reward> = [
-  { id: 1, quantity: 1_000_000, asset: true },
-  { id: 22, quantity: 1_000_000, asset: true },
-  { id: 10001, quantity: 10_000 },
-  { id: 3, quantity: 20_000, asset: true },
-  { id: 10403, quantity: 100 },
-  { id: 10408, quantity: 100 },
-  { id: 1, quantity: 2_000_000, asset: true },
-  { id: 22, quantity: 2_000_000, asset: true },
-];
+const DAY_MS = 86_400_000, CHINA_OFFSET_MS = 8 * 3_600_000;
+export const chinaDay = (ms: number) => Math.floor((ms + CHINA_OFFSET_MS) / DAY_MS);
+export const chinaMidnightAfter = (ms: number) => (chinaDay(ms) + 1) * DAY_MS - CHINA_OFFSET_MS;
 
-export function welfareTabForIcon(name: string): WelfareTab | undefined {
+export function welfareTabForIcon(name: string): WelfareEntry | undefined {
   switch (name) {
     case "邮件": return "mail";
     case "福利": return "checkin";
@@ -50,7 +47,8 @@ const rows = (value: unknown) => (value ?? []) as Msg[];
 const address = (m: Msg) => ({ id: Number(m.id), srv_id: String(m.srv_id) });
 const key = ({ id, srv_id }: MailAddress) => `${srv_id}:${id}`;
 const brief = (m: Msg): MailSummary => ({
-  ...address(m), subject: String(m.subject), sender: String(m.from_name), sentAt: Number(m.send_time),
+  ...address(m), type: Number(m.type), subject: String(m.subject), sender: String(m.from_name),
+  sentAt: Number(m.send_time), expiresAt: Number(m.time_out),
   status: Number(m.status), hasItems: Number(m.has_items) === 1,
 });
 const checkin = (m: Msg): Checkin => ({ count: Number(m.day), signedToday: Number(m.status) === 1 });
@@ -63,7 +61,7 @@ function requireMail(m: Msg, mail: MailAddress): void {
   if (key(address(m)) !== key(mail)) throw new WelfareReplyError("邮件状态已变化，请重新打开");
 }
 
-export function mailWelfareData(session: Pick<Session, "on" | "request">, changed: (tab: WelfareTab) => void) {
+export function mailWelfareData(session: Pick<Session, "on" | "request">, changed: (tab: "mail" | "notice") => void) {
   const mails = new Map<string, MailSummary>();
   const notices = new Map<number, Notice>();
   let pushedDuringList: Msg[] | undefined;
@@ -73,6 +71,13 @@ export function mailWelfareData(session: Pick<Session, "on" | "request">, change
   const setMail = (addr: MailAddress, status: number, hasItems?: boolean) => {
     const existing = mails.get(key(addr));
     if (existing) mails.set(key(addr), { ...existing, status, hasItems: hasItems ?? existing.hasItems });
+  };
+  const deleteMails = async (list: MailAddress[]) => {
+    if (!list.length) throw new WelfareReplyError("没有可删除的邮件");
+    const m = await session.request(10804, { ids: list.map(({ id, srv_id }) => ({ id, srv_id })) }, 10804);
+    const deleted = rows(m.ids).map(row => key(address(row)));
+    for (const id of deleted) mails.delete(id);
+    return { deleted, msg: String(m.msg) };
   };
   const stops = [
     session.on(10803, m => {
@@ -121,7 +126,7 @@ export function mailWelfareData(session: Pick<Session, "on" | "request">, change
       requireMail(m, mail);
       const rewards = rows(m.assets).map(a => ({ id: Number(a.label), quantity: Number(a.val), asset: true } as Reward))
         .concat(rows(m.items).map(i => ({ id: Number(i.base_id), quantity: Number(i.quantity) })));
-      setMail(mail, Number(m.status), rewards.length > 0);
+      mails.set(key(mail), { ...brief(m), hasItems: rewards.length > 0 });
       return { body: String(m.content), rewards };
     },
     async claimMail(mail: MailAddress) {
@@ -138,11 +143,14 @@ export function mailWelfareData(session: Pick<Session, "on" | "request">, change
       return claimed.length;
     },
     async deleteMail(mail: MailAddress) {
-      const m = await session.request(10804, { ids: [{ id: mail.id, srv_id: mail.srv_id }] }, 10804);
-      if (!rows(m.ids).some(row => key(address(row)) === key(mail))) {
-        throw new WelfareReplyError(String(m.msg || "无法删除邮件"));
-      }
-      mails.delete(key(mail));
+      const { deleted, msg } = await deleteMails([mail]);
+      if (!deleted.includes(key(mail))) throw new WelfareReplyError(msg || "无法删除邮件");
+    },
+    async deleteReadMail() {
+      const list = Array.from(mails.values()).filter(canDeleteMail);
+      const { deleted, msg } = await deleteMails(list);
+      if (!deleted.length) throw new WelfareReplyError(msg || "无法删除邮件");
+      return deleted.length;
     },
     async loadNotices() {
       notices.clear();
@@ -176,6 +184,7 @@ export function mailWelfareData(session: Pick<Session, "on" | "request">, change
       const m = await session.request(21101, { day }, 21101);
       requireSuccess(m, "领取失败");
       if (Number(m.day) !== day) throw new WelfareReplyError("奖励状态已变化，请重新打开");
+      return String(m.msg || "登录奖励已领取");
     },
     async redeem(rawCode: string) {
       const code = rawCode.trim();

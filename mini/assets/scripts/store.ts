@@ -2,13 +2,15 @@
 // a request and a push are the same frame), turns them into plain typed values and tells whoever watches a topic that it changed. A page
 // reads the store and watches its topic; it does not keep its own copy and nobody has to tell it to refresh.
 import type { Hero } from "./herocell";
+import { readGrowthHero, removedHeroIds } from "./herogrowthrules";
 import type { City } from "./shared/city";
 import type { Msg } from "./shared/proto/codec";
 import type { Session } from "./shared/session";
+import { EQUIPMENT_BAG, ITEM_BAG, patchBag, readBagSlot, type Slot } from "./inventorymodel";
+export type { Slot } from "./inventorymodel";
 
 export interface Role { name: string; lev: number; exp: number; expMax: number; power: number; vipLev: number; faceId: number }
 export interface Assets { coin: number; gold: number; heroExp: number }
-export interface Slot { base_id: number; quantity: number }
 
 // heroes also: 11002 (one hero changed)   role: 10301 (and the level, exp and power the server sends apart: 10302, 10306)   assets: 10302   heroes: 11025
 // bag: 10500 (items), 10501 (equipment)   drama: 13000, 13001   icons: 10922, 10924, 10923
@@ -37,12 +39,31 @@ export class Store {
     session.on(10306, m => this.set("role", () => { this.role = { ...this.role, power: num(m.power) }; }));
     session.on(11025, m => this.set("heroes", () => this.readHeroes(m)));
     session.on(11002, m => this.set("heroes", () => { // one hero changed (level, break): replace it in the list
-      const h = { partner_id: num(m.partner_id), bid: num(m.bid), lev: num(m.lev), star: num(m.star), power: num(m.power), break_lev: num(m.break_lev) };
+      const h = readGrowthHero(m);
       const i = this.heroes.findIndex(x => x.partner_id === h.partner_id);
       if (i >= 0) this.heroes[i] = h; else this.heroes.push(h);
     }));
+    session.on(11012, m => this.set("heroes", () => {
+      const i = this.heroes.findIndex(h => h.partner_id === num(m.partner_id));
+      if (i >= 0) this.heroes[i] = { ...this.heroes[i], power: num(m.power) };
+    }));
+    session.on(11001, m => this.set("heroes", () => {
+      const incoming: Msg[] = (m.partners as Msg[] | undefined) ?? [];
+      for (const p of incoming) {
+        const hero = readGrowthHero(p);
+        if (!this.heroes.some(h => h.partner_id === hero.partner_id)) this.heroes.push(hero);
+      }
+    }));
+    session.on(11006, m => this.set("heroes", () => {
+      const removed = removedHeroIds(m);
+      this.heroes = this.heroes.filter(h => !removed.has(h.partner_id));
+    }));
     session.on(10500, m => this.set("bag", () => { this.items = slots(m); }));
     session.on(10501, m => this.set("bag", () => { this.equips = slots(m); }));
+    for (const cmd of [10510, 10511, 10512]) session.on(cmd, m => this.set("bag", () => {
+      this.items = patchBag(this.items, ITEM_BAG, m, cmd === 10511);
+      this.equips = patchBag(this.equips, EQUIPMENT_BAG, m, cmd === 10511);
+    }));
     session.on(13000, m => this.set("drama", () => { this.drama = m; }));
     session.on(13001, m => this.set("drama", () => { this.drama = { ...(this.drama || {}), ...m }; })); // the new stage after a win: the fields 13000 has too
     session.on(10922, () => this.set("icons", () => this.readIcons()));
@@ -62,8 +83,7 @@ export class Store {
     if (assets) { this.readAssets(assets); this.role = { ...this.role, lev: num(assets.lev) || this.role.lev, exp: num(assets.exp) }; }
     if (power) this.role = { ...this.role, power: num(power.power) };
     if (heroes) this.readHeroes(heroes);
-    this.items = city.items.map(slot);
-    this.equips = city.equips.map(slot);
+    this.set("bag", () => { this.items = city.items.map(readBagSlot); this.equips = city.equips.map(readBagSlot); });
     this.drama = city.drama;
     this.icons = city.icons.slice();
   }
@@ -120,7 +140,7 @@ export class Store {
 
   private readHeroes(m: Msg) {
     const list = (m.partners as Msg[] | undefined) || [];
-    this.heroes = list.map(p => ({ partner_id: num(p.partner_id), bid: num(p.bid), lev: num(p.lev), star: num(p.star), power: num(p.power), break_lev: num(p.break_lev) }));
+    this.heroes = list.map(readGrowthHero);
     this.heroCap = num(m.num);
   }
 
@@ -135,5 +155,4 @@ export class Store {
   }
 }
 
-const slot = (m: Msg): Slot => ({ base_id: num(m.base_id), quantity: num(m.quantity) });
-const slots = (m: Msg): Slot[] => ((m.item_list as Msg[] | undefined) || []).map(slot);
+const slots = (m: Msg): Slot[] => ((m.item_list as Msg[] | undefined) || []).map(readBagSlot);
