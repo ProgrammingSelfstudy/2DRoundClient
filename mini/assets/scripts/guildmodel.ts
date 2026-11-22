@@ -1,0 +1,128 @@
+import type { Msg } from "./shared/proto/codec";
+
+export type Amount = [id: number, count: number];
+export interface GuildRules {
+  minimumLevel: number;
+  creationVip: number;
+  creationGold: number;
+  dayExpMax: number;
+  transferHours: number;
+  joinCooldownHours: number;
+  donations: { id: number; name: string; cost: Amount[]; rewards: Amount[] }[];
+  boxes: { id: number; threshold: number; rewards: Amount[] }[];
+}
+
+export interface SkillStep {
+  id: number;
+  name: string;
+  level: number;
+  attribute: string;
+  increment: number;
+  cost: Amount[];
+  active: boolean;
+}
+
+export interface GuildSkills {
+  guildId: number;
+  guildLevel: number;
+  career: number;
+  group: number;
+  groups: number;
+  level: number;
+  skills: SkillStep[];
+  resetGold: number;
+  resetRefund: Amount[];
+}
+
+export interface GuildBoss {
+  guildId: number;
+  bossId: number;
+  name: string;
+  chapter: number;
+  maxHp: number;
+  hpScaled: boolean;
+  minimumLevel: number;
+  buyGold: number;
+  buyVip: number;
+  buyIndex: number;
+  buffGold: number;
+  buffItem: number;
+  buffMax: number;
+  challengeRewards: Amount[];
+  killRewards: Amount[];
+  state: Msg;
+}
+
+export interface GuildIdentity { rid: number; guildId: number; post: number; name: string; quitTime: number }
+export interface Player { level: number; vip: number; power: number; coin: number; gold: number; contribution: number }
+export const careers = [[3, "战士"], [2, "法师"], [4, "坦克"], [5, "辅助"]] as const;
+export const int = (value: unknown) => Number(value ?? 0);
+export const str = (value: unknown) => String(value ?? "");
+export const rows = (value: Msg[string] | undefined): Msg[] => Array.isArray(value) ? value : [];
+export const numberText = (value: number): string => value.toLocaleString("zh-CN");
+export const postName = (post: number) => ({ 1: "会长", 2: "副会长", 3: "成员" })[post] ?? "";
+export const manager = (post: number) => post === 1 || post === 2;
+
+export function guildIdentity(frame?: Msg): GuildIdentity {
+  return {
+    rid: int(frame?.rid), guildId: int(frame?.gid), post: int(frame?.position),
+    name: str(frame?.gname), quitTime: int(frame?.guild_quit_time),
+  };
+}
+
+export function memberActions(myPost: number, theirPost: number, isSelf: boolean) {
+  return {
+    kick: !isSelf && manager(myPost) && theirPost > myPost,
+    promote: !isSelf && myPost === 1 && theirPost === 3,
+    demote: !isSelf && myPost === 1 && theirPost === 2,
+    transfer: !isSelf && myPost === 1 && theirPost > 1,
+  };
+}
+
+export function joinOffer(guild: Msg, player: Player, minimumLevel: number, cooldown: boolean) {
+  if (int(guild.is_apply)) return { label: "撤回申请", type: 2, blocked: "" };
+  const direct = int(guild.apply_type) === 0;
+  let blocked = "";
+  if (cooldown) blocked = "退会冷却中";
+  else if (int(guild.apply_type) === 2) blocked = "停止招募";
+  else if (int(guild.members_num) >= int(guild.members_max)) blocked = "人数已满";
+  else if (player.level < Math.max(minimumLevel, int(guild.apply_lev))) blocked = "等级不足";
+  else if (player.power < int(guild.apply_power)) blocked = "战力不足";
+  return { label: direct ? "直接加入" : "申请加入", type: 1, blocked };
+}
+
+export function guildForm(name: string, sign: string, review: boolean, level: string, power: string) {
+  const guildName = name.trim();
+  if (guildName && !/^[\p{L}\p{Nd}]{2,6}$/u.test(guildName)) throw new Error("名称需为 2–6 个字母、汉字或数字");
+  const declaration = sign.trim();
+  if (Array.from(declaration).length > 60 || /[\u0000-\u001f\u007f-\u009f]/.test(declaration)) {
+    throw new Error("宣言最多 60 字，请移除控制字符");
+  }
+  const thresholdLevel = Number(level.trim());
+  const thresholdPower = Number(power.trim());
+  if (!/^\d+$/.test(level.trim()) || thresholdLevel < 1 || thresholdLevel > 200) throw new Error("入会等级需为 1–200");
+  if (!/^\d+$/.test(power.trim()) || thresholdPower > 0xffffffff) throw new Error("请输入有效的最低战力");
+  return { name: guildName, sign: declaration, apply_type: review ? 1 : 0, apply_lev: thresholdLevel, apply_power: thresholdPower };
+}
+
+export function donationState(frame: Msg, threshold: number, boxId: number) {
+  const claimed = rows(frame.boxes).some(box => int(box.box_id) === boxId);
+  return {
+    donated: rows(frame.donate_list).some(item => int(item.num) > 0),
+    claimed,
+    canClaim: !claimed && int(frame.donate_exp) >= threshold,
+  };
+}
+
+export function bossActions(boss: GuildBoss, player: Player) {
+  const hp = int(rows(boss.state.info).find(row => int(row.boss_id) === boss.bossId)?.hp);
+  const last = int(rows(boss.state.combat_info).find(row => int(row.boss_id) === boss.bossId)?.dps);
+  const count = int(boss.state.count);
+  const eligible = hp > 0 && player.level >= boss.minimumLevel;
+  return {
+    hp, last, count,
+    canFight: eligible && count > 0,
+    canSweep: eligible && count > 0 && last > 0,
+    canBuy: eligible && count === 0 && boss.buyGold > 0 && player.vip >= boss.buyVip && player.gold >= boss.buyGold,
+  };
+}

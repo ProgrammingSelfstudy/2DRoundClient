@@ -1,6 +1,7 @@
 // WebSocket transport. The gateway puts the same byte stream as TCP inside binary messages, so frames are cut with FrameParser.
 import { decode, encode, type Msg } from "./proto/codec.ts";
 import { FrameParser, encodeFrame } from "./proto/frame.ts";
+import { H5_GUILD_VIEW, guildViewRequest, guildViewReply } from "./proto/h5guild.ts";
 import { recv, send } from "./proto/schema.ts";
 
 export interface Logged {
@@ -36,7 +37,7 @@ export class GameSocket {
     ws.onmessage = ev => {
       try {
         for (const f of this.parser.push(new Uint8Array(ev.data as ArrayBuffer))) {
-          const fields = recv[f.cmd];
+          const fields = f.cmd === H5_GUILD_VIEW ? guildViewReply : recv[f.cmd];
           let msg: Msg | null = null, error: string | undefined;
           if (!fields) error = "no schema for this command";
           else try { msg = decode(fields, f.payload); } catch (e) { error = (e as Error).message; }
@@ -51,7 +52,7 @@ export class GameSocket {
   }
 
   send(cmd: number, msg: Msg = {}) {
-    const fields = send[cmd];
+    const fields = cmd === H5_GUILD_VIEW ? guildViewRequest : send[cmd];
     if (!fields) throw new Error(`no send schema for ${cmd}`);
     const payload = encode(fields, msg);
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) throw new Error("not connected");

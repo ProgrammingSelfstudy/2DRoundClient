@@ -7,6 +7,7 @@ import { campaignFeature } from "./campaign";
 import { buildCityScene } from "./citybg";
 import { devtools } from "./devtools";
 import { formationFeature } from "./formation";
+import { guildFeature } from "./guild";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
 import { starTowerFeature } from "./startower";
@@ -24,6 +25,7 @@ export async function enterCity(app: App): Promise<void> {
   let navigate = (_target: string) => {};
   const campaign = campaignFeature(app, formation, target => navigate(target));
   const heroes = heroFeature(app, formation);
+  const guild = guildFeature(app, formation);
   const bag = windows.define("page", async parent => {
     const b = await buildBackpackPage(parent);
     store.follow("bag", () => b.setItems(store.items, store.equips));
@@ -60,7 +62,8 @@ export async function enterCity(app: App): Promise<void> {
   // tab 1 is the main city, 2 the heroes, 3 the backpack, 4 the stages; the other tabs have no page yet
   const pages: { [tab: number]: Win<{ root: Node; show(on: boolean): void }> } = { 2: heroes.page, 3: bag, 4: campaign.page };
   const selectTab = (t: number) => {
-    if (tower.fighting()) return;
+    if (tower.fighting() || guild.fighting()) return;
+    guild.close();
     campaign.modules.cancel();
     summon.close();
     tower.close();
@@ -74,6 +77,7 @@ export async function enterCity(app: App): Promise<void> {
     windows.hideLayer("full");
     windows.hideLayer("page");
     windows.hideLayer("popup");
+    if (t === 6) { attempt(app, guild.open); return; }
     if (t === 7) { attempt(app, () => campaign.modules.open("hallows")); return; }
     const page = pages[t];
     if (!page) return;
@@ -85,7 +89,8 @@ export async function enterCity(app: App): Promise<void> {
   };
   main.onTab(selectTab);
   navigate = target => {
-    if (tower.fighting()) return;
+    if (tower.fighting() || guild.fighting()) return;
+    if (target === "guild") { selectTab(6); return; }
     if (target === "summon" || target === "recruit") {
       campaign.modules.cancel();
       tower.close();
