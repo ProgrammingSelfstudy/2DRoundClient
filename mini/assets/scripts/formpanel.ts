@@ -13,7 +13,7 @@ import { dragScroll } from "./widgets";
 export interface Formation { kind: number; formation_type: number; hallows_id: number; slots: (Hero | null)[] }
 export interface FormPanel {
   root: Node;
-  open(formation: Msg, heroes: Hero[], fight?: () => Promise<void>): void;
+  open(formation: Msg, heroes: Hero[], fight?: () => Promise<void>, onlyTab?: string): void;
   setHeroes(heroes: Hero[]): void;
   close(): void;
   onTab(f: (kind: number) => Promise<Msg>): void;
@@ -66,6 +66,7 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
   let revision = 0, pending = false, changingTab = false, campFilter = 0;
   let everyone: Hero[] = [], team: Formation;
   let startFight: (() => Promise<void>) | undefined;
+  let onlyTab: string | undefined;
   const teams = new Map<number, Formation>();
   let saveFn: (f: Formation) => Promise<boolean> = async () => false;
   let tabFn: (kind: number) => Promise<Msg> = async () => ({});
@@ -437,7 +438,8 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
   ]);
   function drawTabs() {
     tabs.splice(0).forEach(t => t.cell.destroy());
-    const data = startFight ? [{ kind: team.kind, name: "队伍" }] : TABS;
+    const name = onlyTab ?? (startFight ? "队伍" : undefined);
+    const data = name ? [{ kind: team.kind, name }] : TABS;
     data.forEach(({ kind, name }, i) => {
       const cell = instantiate(tabCell);
       cell.name = `formation_tab_${kind}`;
@@ -493,12 +495,13 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
 
   return {
     root, close,
-    open(formation, heroes, onFight) {
+    open(formation, heroes, onFight, tabName) {
       ++revision;
       pending = changingTab = false;
       teams.clear();
       everyone = heroes;
       startFight = onFight;
+      onlyTab = tabName;
       team = readTeam(formation, Number(formation.type) || 0);
       fight.active = !!onFight;
       save.active = keyUp.active = !onFight;

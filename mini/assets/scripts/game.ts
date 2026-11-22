@@ -2,6 +2,7 @@
 // (heroes, campaign, ...) defines its own windows and talks to the server itself; this file only puts them together.
 import { Node, screen } from "cc";
 import { App, attempt } from "./app";
+import { arenaFeature } from "./arena";
 import { buildBackpackPage } from "./backpackpage";
 import { campaignFeature } from "./campaign";
 import { buildCityScene } from "./citybg";
@@ -21,6 +22,7 @@ export async function enterCity(app: App): Promise<void> {
   screen.on("window-resize", city.relayout);
 
   const formation = formationFeature(app);
+  const arena = arenaFeature(app, formation);
   let navigate = (_target: string) => {};
   const campaign = campaignFeature(app, formation, target => navigate(target));
   const heroes = heroFeature(app, formation);
@@ -38,6 +40,7 @@ export async function enterCity(app: App): Promise<void> {
   city.onBuilding(bd => {
     if (bd.bid === 5) navigate("summon");
     else if (bd.bid === 4) navigate("tower");
+    else if (bd.bid === 3) navigate("arena");
     else app.toast(`${bd.name.replace("图标", "")}：暂未开放`);
   });
   const devLev = query.get("lev"); // ?lev= is a dev override to see the icons of a higher level
@@ -52,6 +55,7 @@ export async function enterCity(app: App): Promise<void> {
   const iconModules: Record<string, CampaignEntry> = { "日常": "tasks", "日常任务": "tasks", "远航": "voyage", "在线礼包": "online", "神技": "hallows", "我要变强": "stronger", "通关奖励": "milestones" };
   main.icons.onIcon(name => {
     if (name === "召唤" || name === "高级召唤" || name === "招募") { navigate("summon"); return; }
+    if (name === "排行榜") { navigate("rank"); return; }
     const entry = iconModules[name];
     if (entry) attempt(app, () => campaign.modules.open(entry));
     else app.toast(`${name}：暂未开放`);
@@ -60,7 +64,8 @@ export async function enterCity(app: App): Promise<void> {
   // tab 1 is the main city, 2 the heroes, 3 the backpack, 4 the stages; the other tabs have no page yet
   const pages: { [tab: number]: Win<{ root: Node; show(on: boolean): void }> } = { 2: heroes.page, 3: bag, 4: campaign.page };
   const selectTab = (t: number) => {
-    if (tower.fighting()) return;
+    if (tower.fighting() || arena.fighting()) return;
+    arena.close();
     campaign.modules.cancel();
     summon.close();
     tower.close();
@@ -85,7 +90,12 @@ export async function enterCity(app: App): Promise<void> {
   };
   main.onTab(selectTab);
   navigate = target => {
-    if (tower.fighting()) return;
+    if (tower.fighting() || arena.fighting()) return;
+    if (target === "arena" || target === "rank") {
+      campaign.modules.cancel(); summon.close(); tower.close();
+      attempt(app, target === "arena" ? arena.open : arena.openRank);
+      return;
+    }
     if (target === "summon" || target === "recruit") {
       campaign.modules.cancel();
       tower.close();
@@ -110,7 +120,7 @@ export async function enterCity(app: App): Promise<void> {
 
   // A direct entry for reviewing a recovered module against live account data.
   const module = query.get("module");
-  if (query.get("page") === "campaign" || (module && !["tower", "summon", "recruit"].includes(module))) selectTab(4);
+  if (query.get("page") === "campaign" || (module && !["tower", "summon", "recruit", "arena", "rank"].includes(module))) selectTab(4);
   if (module) navigate(module);
   else if (query.get("page") === "summon") navigate("summon");
   else if (query.get("page") === "tower") navigate("tower");

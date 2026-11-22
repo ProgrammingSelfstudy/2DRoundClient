@@ -48,14 +48,16 @@ export async function runFight(session: Session, feed: Feed, scene: BattleScene,
   await scene.start(opening, mapId);
   scene.show(true);
   session.send(20001, {});
-  let next = await feed.take([20002]);
+  let next = await feed.take([20002, resultCmd]);
   for (let round = 0; round < 60; round++) { // the server's script never runs this long
+    if (next.cmd === resultCmd) return next.msg;
     const roundNumber = Number(next.msg.action_count) || round + 1;
     if (resultCmd === 20006) scene.caption(`录像回放 · 第${roundNumber}/${MAX_ROUNDS}回合`);
     else scene.round(roundNumber, MAX_ROUNDS);
-    if (Number(opening.combat_type) === 7) await scene.playRoundStart((next.msg.skill_plays as Msg[] | undefined) ?? []);
+    if ([2, 7].includes(Number(opening.combat_type))) await scene.playRoundStart((next.msg.skill_plays as Msg[] | undefined) ?? []);
     session.send(20019, {});
-    const plays = await feed.take([20004]);
+    const plays = await feed.take([20004, resultCmd]);
+    if (plays.cmd === resultCmd) return plays.msg;
     await scene.play((plays.msg.skill_plays as Msg[] | undefined) ?? []);
     session.send(20005, {});
     next = await feed.take([20002, resultCmd]);
