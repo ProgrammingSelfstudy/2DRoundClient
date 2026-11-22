@@ -8,10 +8,12 @@ import { LNode, buildLayout, opaqueBase } from "./ui";
 import { dragScroll } from "./widgets";
 import { W, H } from "./design";
 import { playSpine, setModel, spineData } from "./spine";
-import { type CatalogGrowth, catalogEntry } from "./herocell";
+import { type CatalogGrowth, type Hero, catalogEntry } from "./herocell";
+import { BREAK_RULES, STAR_RECIPES } from "./herogrowthdata";
+import type { AdvanceOffer, GrowthAction } from "./herogrowthrules";
 import type { SkillInfo } from "./skillcatalog";
 
-export interface HeroInfo { partner_id: number; bid: number; lev: number; star: number; power: number; break_lev?: number }
+export type HeroInfo = Hero;
 type Attrs = { [key: string]: unknown };
 interface PartnerTable { base: { [bid: string]: [string, number, number] }; head: { [key: string]: number } }
 interface Models { p: { [key: string]: string } }
@@ -36,7 +38,21 @@ const ATTRS: [string, string][] = [
 const PERCENT = new Set(["crit_rate", "crit_ratio", "hit_magic", "dodge_magic", "hit_rate", "dodge_rate", "dam", "res", "cure", "be_cure", "tenacity", "dam_p", "dam_s", "res_p", "res_s"]);
 const shown = (key: string, v: number) => (PERCENT.has(key) ? `${v / 10}%` : String(v));
 
-export interface HeroDetail { root: Node; open(h: HeroInfo, attrs: Attrs | null): void; openCatalog(bid: number, star: number): void; setAssets(a: { coin: number; heroExp: number }): void; setAttrs(partnerId: number, attrs: Attrs): void; close(): void; onClose(f: () => void): void; onLevelUp(f: (h: HeroInfo) => void): void; onPreview(f: (h: HeroInfo) => void): void; onSkill(f: SkillTap): void; onSwitch(f: (dir: number, from: HeroInfo) => void): void; onNotice(f: (text: string) => void): void }
+export interface HeroDetail {
+  root: Node;
+  open(h: HeroInfo, attrs: Attrs | null): void;
+  openCatalog(bid: number, star: number): void;
+  isShowing(h: HeroInfo): boolean;
+  setAssets(a: { coin: number; heroExp: number }): void;
+  setAttrs(partnerId: number, attrs: Attrs): void;
+  close(): void;
+  onClose(f: () => void): void;
+  onGrowth(f: (action: GrowthAction, h: HeroInfo, offer?: AdvanceOffer) => void): void;
+  onPreview(f: (h: HeroInfo) => void): void;
+  onSkill(f: SkillTap): void;
+  onSwitch(f: (dir: number, from: HeroInfo) => void): void;
+  onNotice(f: (text: string) => void): void;
+}
 
 export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   const [win, table, models, skills, trainTree, growth, items, equipTree, attrTree] = await Promise.all([
@@ -67,9 +83,9 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   spriteFrame("bg/hero/hero_info_bg_def.webp").then(sf => { if (bgSprite.isValid) bgSprite.spriteFrame = sf; }, e => console.warn("hero info background:", e));
   bg.getComponent(UITransform)!.setContentSize(W, H);
 
-  // the two round buttons at the lower left (the layout's tab_btn_1 and _2: 培养 and 升星; the Lua hides the other two until a feature shows them);
-  // 培养 is the page that is shown, 升星 is not built
+  // The layout's two round buttons are 培养 and 升星.
   let noticeFn = (_t: string) => {};
+  let growthFn: (action: GrowthAction, h: HeroInfo, offer?: AdvanceOffer) => void = () => {};
   const TABS = ["培养", "升星"];
   for (let i = 1; i <= 4; i++) {
     const btn = node("tab_btn").getChildByName(`tab_btn_${i}`)!;
@@ -81,10 +97,16 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     l.outlineColor = new Color(83, 61, 50, 255);
     btn.getChildByName("select_img")!.active = false;
     btn.getChildByName("red_point")!.active = false;
-    if (i === 2) btn.on(Node.EventType.TOUCH_END, () => noticeFn("暂未开放"));
+    if (i === 2) btn.on(Node.EventType.TOUCH_END, () => {
+      if (shownHero?.partner_id) growthFn("star", shownHero);
+    });
   }
-  // the buttons down the right side and the skin button: pictures of the layout; none of their features is built yet
-  for (const name of ["comment_btn", "lock_btn", "share_btn", "skin_btn"]) node(name).on(Node.EventType.TOUCH_END, () => noticeFn("暂未开放"));
+  for (const name of ["comment_btn", "share_btn", "skin_btn"]) node(name).on(Node.EventType.TOUCH_END, () => noticeFn("暂未开放"));
+  const lockBtn = node("lock_btn");
+  lockBtn.on(Node.EventType.TOUCH_END, () => { if (shownHero?.partner_id) growthFn("lock", shownHero); });
+  const lockIcon = lockBtn.getChildByName("Sprite_1_0")?.getComponent(Sprite);
+  const lockFrames = Promise.all([6, 5].map(id => atlasFrame("ui/hero/hero.json", `hero_info_${id}.png`)));
+  lockFrames.catch(() => {}); // the existing layout still provides the lock button
   let switchFn = (_dir: number, _from: HeroInfo) => {};
   node("left_btn").on(Node.EventType.TOUCH_END, () => { if (shownHero) switchFn(-1, shownHero); });
   node("right_btn").on(Node.EventType.TOUCH_END, () => { if (shownHero) switchFn(1, shownHero); });
@@ -363,9 +385,14 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   rg.circle(0, 0, 11);
   rg.fill();
   btn.addChild(redDot);
-  let levelUpFn = (_h: HeroInfo) => {};
   let shownHero: HeroInfo | null = null;
-  btn.on(Node.EventType.TOUCH_END, () => { if (shownHero && shownHero.partner_id) levelUpFn(shownHero); });
+  let advance: AdvanceOffer | undefined;
+  btn.on(Node.EventType.TOUCH_END, () => {
+    if (!shownHero?.partner_id) return;
+    if (!advance) growthFn("level", shownHero);
+    else if (shownHero.star < advance.minStar && STAR_RECIPES[shownHero.bid]?.[shownHero.star + 1]) growthFn("star", shownHero);
+    else growthFn("advance", shownHero, advance);
+  });
   tp("look_btn").on(Node.EventType.TOUCH_END, () => { attrPopup.active = true; attrPopup.setSiblingIndex(root.children.length); });
 
   // the skill preview button, ours (the original has none): under the skill icons
@@ -423,16 +450,22 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   const drawTrain = (h: HeroInfo) => {
     const base = growth.base[String(h.bid)];
     const brk = h.break_lev ?? 0;
-    const step = base ? growth.brach[`${base[0]}_${base[1]}_${brk}`] : undefined;
+    const stepKey = base ? `${base[0]}_${base[1]}_${brk}` : "";
+    const step = growth.brach[stepKey];
     const next = base ? growth.brach[`${base[0]}_${base[1]}_${brk + 1}`] : undefined;
     let cap = step?.[0] ?? 0;
     if (!next) cap = Math.max(cap, growth.star[`${h.bid}_${h.star}`] ?? 0);
     levelLabel2.string = `${h.lev}/${cap}`;
     stars.forEach((sp, i) => { sp.spriteFrame = i < brk ? litStar : emptyStar; });
-    const own = h.partner_id !== 0;
+    const own = h.partner_id !== 0 && !h.resonating && !h.temporary;
     let money: number[][] = [];
     let k = 0;
     const atCap = h.lev >= cap;
+    const rule = BREAK_RULES[stepKey];
+    const finalCap = base && !growth.brach[`${base[0]}_${base[1]}_${brk + 2}`] ? growth.star[`${h.bid}_${h.star}`] : 0;
+    advance = atCap && next && rule
+      ? { stage: brk + 1, from: cap, to: Math.max(next[0], finalCap ?? 0), minStar: rule[0], cost: rule[1] }
+      : undefined;
     if (own && !atCap) {
       const tries = h.lev < 60 ? 5 : 1;
       const sum: { [item: number]: number } = {};
@@ -458,9 +491,9 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
       l.string = showCost && money[i] ? String(money[i][1]) : "";
       l.color = showCost && money[i] && owned(money[i][0]) < money[i][1] ? new Color(199, 12, 12, 255) : new Color(71, 44, 30, 255);
     });
-    maxMark.active = own && atCap && !next;
-    btn.active = own && (!atCap || !!next);
-    btnLabel.string = atCap ? "进阶" : k > 1 ? `升${k}级` : "升 级";
+    maxMark.active = own && atCap && !advance;
+    btn.active = own && (!atCap || !!advance);
+    btnLabel.string = advance ? (h.star < advance.minStar ? `需${advance.minStar}星` : "进阶") : k > 1 ? `升${k}级` : "升 级";
     redDot.active = btn.active && !atCap && k > 0;
     // the career and the position text (the career icon is common_900(45 + type))
     const type = base?.[0] ?? 4;
@@ -537,13 +570,21 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     const base = table.base[String(h.bid)];
     nameLabel.string = base?.[0] ?? String(h.bid);
     powerLabel.string = String(h.power);
+    lockBtn.active = h.partner_id !== 0;
+    node("tab_btn").getChildByName("tab_btn_2")!.active = h.partner_id !== 0 && !h.resonating && !h.temporary;
+    if (lockIcon) lockFrames.then(frames => {
+      if (shownHero === h && lockIcon.isValid) lockIcon.spriteFrame = frames[Number(!!h.locked)];
+    }, () => {});
     for (const name of ["left_btn", "right_btn"]) node(name).active = h.partner_id !== 0; // a library card is not in a list of yours
     equipBuilt.root.active = h.partner_id !== 0; // and wears nothing
     atlasFrame(COMMON, `${CAMP[base?.[1] ?? 0] ?? "common_90071"}.png`).then(sf => { if (campIcon.isValid) campIcon.spriteFrame = sf; }, () => {});
     // stars: 5 along a row, 30 apart, centred on star_node
-    starNode.removeAllChildren();
+    for (const child of starNode.children.slice()) child.destroy();
+    if (h.star > 5) {
+      label(starNode, `${h.star} 星`, 0, 0, HorizontalTextAlignment.CENTER, 24, 100).color = GOLD_TITLE;
+    }
     const n = Math.min(5, Math.max(1, h.star));
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; h.star <= 5 && i < n; i++) {
       const s = new Node("star");
       s.layer = starNode.layer;
       s.addComponent(UITransform).setContentSize(28, 28);
@@ -577,6 +618,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
 
   return {
     root, open,
+    isShowing(h) { return root.isValid && root.activeInHierarchy && shownHero === h; },
     openCatalog(bid, star) {
       const { hero, attrs } = catalogEntry(growth, bid, star);
       open(hero, attrs);
@@ -585,7 +627,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     setAssets(a) { wealth = a; if (root.active && shownHero) drawTrain(shownHero); },
     close,
     onClose(f) { closeFn = f; },
-    onLevelUp(f) { levelUpFn = f; },
+    onGrowth(f) { growthFn = f; },
     onPreview(f) { previewFn = f; },
     onSkill(f) { skillTap = f; },
     onSwitch(f) { switchFn = f; },
