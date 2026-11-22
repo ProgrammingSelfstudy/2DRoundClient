@@ -2,10 +2,13 @@
 // role when there is none) and 10192 (enter). Every step reports to `step` so a page can show where it stands.
 import type { Msg } from "./proto/codec.ts";
 import type { Session } from "./session.ts";
+import { fetchWithTimeout } from "./http.ts";
 
 export type Step = (name: string, state: "doing" | "done" | "fail", detail?: string) => void;
 export interface Server { srv_id: string; name: string; ip: string; port: number; is_maintain: boolean; }
-export interface Entered { rid: number; name: string; srv_id: string; created: boolean; token: string; }
+export interface RoleIdentity { rid: number; srv_id: string; }
+export interface Entered extends RoleIdentity { name: string; created: boolean; token: string; }
+export class LoginRejectedError extends Error {}
 
 const PLATFORM = "symlf";
 // the login service puts the accounts that send client=h5 on a platform of their own, so rules for H5 players (their starter hero) never touch the original client's
@@ -21,25 +24,33 @@ const luaNum = (text: string, key: string) => {
 };
 const LOGIN_ERRORS: Record<string, string> = { "206": "账号不存在", "207": "密码错误", "208": "账号状态异常，请联系客服" };
 
+function postAccountForm(route: string, account: string, password: string, action: string): Promise<string> {
+  const body = new URLSearchParams({ username: account, password, client: CLIENT });
+  return fetchWithTimeout(`${HTTP_BASE}/index.php/userlogin/${route}`, {
+    method: "POST", body, cache: "no-store", redirect: "error",
+  }, async res => {
+    if (!res.ok) throw new Error(`${action}服务暂不可用（${res.status}）`);
+    return await res.text();
+  });
+}
+
 export async function httpLogin(account: string, password: string): Promise<string> {
-  const q = new URLSearchParams({ username: account, password, client: CLIENT });
-  const text = await (await fetch(`${HTTP_BASE}/index.php/userlogin/userLogins2?${q}`)).text();
+  const text = await postAccountForm("userLogins2", account, password, "登录");
   if (luaNum(text, "code") === 1) {
     const token = luaStr(text, "msg");
     if (token) return token;
   }
   const msg = luaStr(text, "msg") ?? "";
-  throw new Error(LOGIN_ERRORS[msg] ?? `登录服务返回：${text.slice(0, 100)}`);
+  throw new Error(LOGIN_ERRORS[msg] ?? "登录服务返回异常，请重试");
 }
 
 const REG_ERRORS: Record<string, string> = { "200": "账号已存在", "203": "账号只能用 6 到 12 位字母或数字", "204": "密码要 6 到 16 位" };
 
 // the platform registration of the original client: "205" means registered
 export async function httpRegister(account: string, password: string): Promise<void> {
-  const q = new URLSearchParams({ username: account, password, client: CLIENT });
-  const text = await (await fetch(`${HTTP_BASE}/index.php/userlogin/userRegs?${q}`)).text();
+  const text = await postAccountForm("userRegs", account, password, "注册");
   const code = luaStr(text, "msg") ?? "";
-  if (code !== "205") throw new Error(REG_ERRORS[code] ?? `注册服务返回：${text.slice(0, 100)}`);
+  if (code !== "205") throw new Error(REG_ERRORS[code] ?? "注册服务返回异常，请重试");
 }
 
 // "一键注册": the client makes up an account and a password itself and shows them to the player
@@ -57,7 +68,10 @@ export function randomCredentials(): { account: string; password: string } {
 
 export async function serverList(account: string): Promise<Server[]> {
   const q = new URLSearchParams({ account, platform: PLATFORM, channel: PLATFORM, srv: "" });
-  const text = await (await fetch(`${HTTP_BASE}/api/serverlist?${q}`)).text();
+  const text = await fetchWithTimeout(`${HTTP_BASE}/api/serverlist?${q}`, { cache: "no-store" }, async res => {
+    if (!res.ok) throw new Error(`服务器列表暂不可用（${res.status}）`);
+    return await res.text();
+  });
   const list = text.slice(text.indexOf("server_list="));
   const out: Server[] = [];
   for (const m of list.matchAll(/\{srv_id="[^}]*\}/g)) {
@@ -87,9 +101,11 @@ function loginArgs(account: string, token: string, srvId: string): Msg[] {
   return kv.map(([key, val]) => ({ key, val }));
 }
 
-// `savedToken` is a token from an earlier login (the server keeps one valid for its whole lifetime): with it the HTTP login is skipped, so a page
-// reload needs no password. A token the server no longer accepts fails at 1164 like a wrong password would.
-export async function enterGame(session: Session, wsUrl: string, account: string, password: string, step: Step, savedToken?: string): Promise<Entered> {
+// A saved token skips password login. A rejoin targets exactly the previous
+// server/role and never takes the new-role path.
+export async function enterGame(
+  session: Session, wsUrl: string, account: string, password: string, step: Step, savedToken?: string, target?: RoleIdentity,
+): Promise<Entered> {
   const run = async <T>(name: string, f: () => Promise<{ value: T; detail?: string }>): Promise<T> => {
     step(name, "doing");
     try {
@@ -103,21 +119,26 @@ export async function enterGame(session: Session, wsUrl: string, account: string
   };
 
   const token = savedToken ?? await run("账号登录（HTTP）", async () => ({ value: await httpLogin(account, password), detail: "拿到 token" }));
-  const servers = await run("取服务器列表（HTTP）", async () => {
+  const srvId = target?.srv_id ?? await run("取服务器列表（HTTP）", async () => {
     const list = await serverList(account);
-    return { value: list, detail: list.map(s => `${s.name}（${s.srv_id}）`).join("、") };
+    const srv = list.find(s => !s.is_maintain) ?? list[0];
+    return { value: srv.srv_id, detail: list.map(s => `${s.name}（${s.srv_id}）`).join("、") };
   });
-  const srv = servers.find(s => !s.is_maintain) ?? servers[0];
   await run("连接网关（WebSocket）", async () => ({ value: await session.open(wsUrl), detail: wsUrl }));
 
   const roles = await run("角色列表（1164）", async () => {
-    const r = await session.request(1164, { args: loginArgs(account, token, srv.srv_id) }, 1164);
-    if (r.code !== 1) throw new Error(String(r.msg || `失败，code=${r.code}`));
+    const r = await session.request(1164, { args: loginArgs(account, token, srvId) }, 1164);
+    const failure = () => String(r.msg || `失败，code=${r.code}`);
+    if (r.code === 2) throw new LoginRejectedError(failure());
+    if (r.code !== 1) throw new Error(failure());
     const list = r.roles as Msg[];
     return { value: list, detail: list.length ? list.map(x => `${x.name}（rid ${x.rid}，Lv${x.lev}）`).join("、") : "该账号在这个服还没有角色" };
   });
 
-  let role = roles[0] as Msg | undefined;
+  let role: Msg | undefined = target
+    ? roles.find(r => Number(r.rid) === target.rid && r.srv_id === target.srv_id)
+    : roles[0];
+  if (target && !role) throw new Error("网关没有返回原角色，请检查区服后重试");
   let created = false;
   if (!role) {
     role = await run("创建角色（10191）", async () => {
@@ -127,10 +148,12 @@ export async function enterGame(session: Session, wsUrl: string, account: string
       return { value: { rid: r.rid, name: r.name, srv_id: r.srv_id } as Msg, detail: `${r.name}（rid ${r.rid}）` };
     });
   }
-  await run("进入游戏（10192）", async () => {
-    const r = await session.request(10192, { rid: role!.rid, srv_id: srv.srv_id }, 10192);
+  const roleServer = String(role.srv_id || srvId);
+  const command = target ? 10193 : 10192;
+  await run(`进入游戏（${command}）`, async () => {
+    const r = await session.request(command, { rid: role!.rid, srv_id: roleServer }, command);
     if (r.code !== 1) throw new Error(String(r.msg || `失败，code=${r.code}`));
     return { value: r, detail: `服务器时间 ${new Date(Number(r.timestamp) * 1000).toLocaleString()}` };
   });
-  return { rid: Number(role.rid), name: String(role.name), srv_id: srv.srv_id, created, token };
+  return { rid: Number(role.rid), name: String(role.name), srv_id: roleServer, created, token };
 }

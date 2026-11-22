@@ -177,6 +177,11 @@ export interface C10536 {
   id: number;
   srv_id: string;
 }
+export interface C10560 {
+  items: Array<{
+    bid: number;
+  }>;
+}
 export type C10800 = Record<string, never>;
 export interface C10801 {
   id: number;
@@ -1029,6 +1034,10 @@ export interface C13540 {
 export type C13541 = Record<string, never>;
 export type C13545 = Record<string, never>;
 export type C13546 = Record<string, never>;
+export interface C13550 {
+  view: number;
+  career: number;
+}
 export type C13558 = Record<string, never>;
 export type C13565 = Record<string, never>;
 export interface C13568 {
@@ -3478,6 +3487,16 @@ export interface C31130 {
   id: number;
   num: number;
 }
+export type C60720 = Record<string, never>;
+export interface C60721 {
+  request_id: string;
+  offer_id: number;
+  item_id: number;
+  currency_id: number;
+  bundle: number;
+  price: number;
+  count: number;
+}
 export interface S1164 {
   code: number;
   msg: string;
@@ -4440,6 +4459,33 @@ export interface S10536 {
   }>;
   gemstones: Array<{
     lev: number;
+  }>;
+}
+export interface S10560 {
+  items: Array<{
+    bid: number;
+    name: string;
+    description: string;
+    type: number;
+    sellable: number;
+    usable: number;
+    use_name: string;
+    gift_rand: number;
+    rewards: Array<{
+      bid: number;
+      num: number;
+    }>;
+    compose_cmd: number;
+    compose_id: number;
+    compose_name: string;
+    cost: Array<{
+      bid: number;
+      num: number;
+    }>;
+    main_attr: Array<{
+      attr_id: number;
+      attr_val: number;
+    }>;
   }>;
 }
 export interface S10800 {
@@ -7527,6 +7573,11 @@ export interface S13546 {
     id: number;
     num: number;
   }>;
+}
+export interface S13550 {
+  code: number;
+  msg: string;
+  data: string;
 }
 export interface S13558 {
   code: number;
@@ -19939,4 +19990,33 @@ export interface S31127 {
 export interface S31130 {
   result: number;
   msg: string;
+}
+export interface S60720 {
+  code: number;
+  msg: string;
+  sections: Array<{
+    name: string;
+    currency_id: number;
+    currency_name: string;
+    balance: bigint;
+    offers: Array<{
+      offer_id: number;
+      item_id: number;
+      name: string;
+      bundle: number;
+      price: number;
+      period: number;
+      remaining: number;
+    }>;
+  }>;
+}
+export interface S60721 {
+  request_id: string;
+  code: number;
+  msg: string;
+  offer_id: number;
+  item_id: number;
+  amount: number;
+  currency_id: number;
+  cost: bigint;
 }

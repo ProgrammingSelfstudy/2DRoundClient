@@ -1,19 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decode, encode } from "../src/proto/codec.ts";
-import { H5_GUILD_VIEW, guildViewReply, guildViewRequest } from "../src/proto/h5guild.ts";
 import { recv, send } from "../src/proto/schema.ts";
-import { bossActions, donationState, guildForm, guildIdentity, joinOffer, memberActions, type GuildBoss, type Player } from "../../mini/assets/scripts/guildmodel.ts";
+import { H5_GUILD_VIEW, bossActions, donationState, guildForm, guildIdentity, joinOffer, memberActions, type GuildBoss, type Player } from "../../mini/assets/scripts/guildmodel.ts";
 
 const player: Player = { level: 20, power: 52000, vip: 2, coin: 24000, gold: 100, contribution: 90 };
 const guild = { gid: 19, gsrv_id: "symlf_1", members_num: 3, members_max: 15, apply_type: 1, apply_lev: 18, apply_power: 50000, is_apply: 0 };
 
 test("H5 guild view extends the binary protocol without occupying a native command", () => {
-  assert.equal(send[H5_GUILD_VIEW], undefined);
-  assert.equal(recv[H5_GUILD_VIEW], undefined);
-  assert.deepEqual(decode(guildViewRequest, encode(guildViewRequest, { view: 1, career: 3 })), { view: 1, career: 3 });
+  const request = { view: 1, career: 3 };
+  assert.deepEqual(decode(send[H5_GUILD_VIEW], encode(send[H5_GUILD_VIEW], request)), request);
   const reply = { code: 1, msg: "", data: JSON.stringify({ name: "远航公会", creationGold: 100 }) };
-  assert.deepEqual(decode(guildViewReply, encode(guildViewReply, reply)), reply);
+  assert.deepEqual(decode(recv[H5_GUILD_VIEW], encode(recv[H5_GUILD_VIEW], reply)), reply);
   assert.deepEqual(decode(send[13503], encode(send[13503], { gid: 19, gsrv_id: "symlf_1", type: 2 })),
     { gid: 19, gsrv_id: "symlf_1", type: 2 });
 });

@@ -30,10 +30,10 @@ function addSprite(parent: Node, name: string, frame?: SpriteFrame): Sprite {
   return sprite;
 }
 
-export async function buildPlayerHead(holder: Node): Promise<(faceId: number) => void> {
+export async function buildPlayerHead(holder: Node, withAvatarBorder = true): Promise<(faceId: number) => void> {
   const [matte, border] = await Promise.all([
     atlasFrame(COMMON_ATLAS, "common_1032.png"),
-    hasFile(DEFAULT_BORDER) ? spriteFrame(DEFAULT_BORDER).catch(() => null) : null,
+    withAvatarBorder && hasFile(DEFAULT_BORDER) ? spriteFrame(DEFAULT_BORDER).catch(() => null) : null,
   ]);
   const head = new Node("player_head");
   head.layer = holder.layer;

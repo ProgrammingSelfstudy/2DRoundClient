@@ -1,320 +1,401 @@
-import { BlockInputEvents, Color, HorizontalTextAlignment, Node } from "cc";
-import { H, W } from "./design";
-import { uiNode, uiScroll } from "./moduleui";
+import { Color, Node } from "cc";
+import { hasFile } from "./cdn";
+import { itemIcon, place, sizeOf } from "./inventorydialog";
+import { GREEN, plainText, WHITE } from "./moduleui";
+import { art, at, outline, playerHead, socialScroll, TAB_OUTLINE, TAB_YELLOW } from "./socialstyle";
+import { spineNode } from "./spine";
 import type { Msg } from "./shared/proto/codec";
-import {
-  bossActions, careers, donationState, guildForm, int, joinOffer, manager, memberActions, numberText, postName, rows, str,
-  type Amount, type GuildBoss, type GuildIdentity, type GuildRules, type GuildSkills, type Player,
-} from "./guildmodel";
-import { guildBox, guildButton, guildCream, guildDark, guildGold, guildInk, guildInput, guildMuted, guildText, type GuildChoice } from "./guildwidgets";
+import { donationState, guildForm, int, joinOffer, manager, memberActions, numberText, postName, rows, str,
+  type GuildAction, type GuildArt, type GuildIdentity, type GuildRules, type GuildSection, type Player } from "./guildmodel";
+import { amountAt, button, buttonOutline, captionAt, COMMON, fitGuildBackdrop, gauge, GUILD, guildInput, guildLayout, guildRows, guildShell,
+  guildWindow, image, listItems, looseArt, part, rewardText, text, viewport, type GuildDialogs } from "./guildwidgets";
+import type { Built } from "./ui";
+import { dragScroll } from "./widgets";
+import { H, W } from "./design";
 
-export type GuildSection = "browse" | "create" | "members" | "applications" | "settings" | "donate" | "skills" | "boss" | "rank";
-export interface GuildPageData {
-  list?: Msg;
-  info?: Msg;
-  people?: Msg[];
-  donation?: Msg;
-  skills?: GuildSkills;
-  boss?: GuildBoss;
-  ranking?: Msg;
-}
-export interface GuildAction {
-  cmd: number;
-  body?: Msg;
-  verify?: (boss: GuildBoss) => boolean;
-}
-interface Callbacks {
-  show(section: GuildSection): void;
-  refresh(): void;
-  search(name: string, page: number): void;
-  career(id: number): void;
+export interface GuildPageApi extends GuildDialogs {
+  open(section: GuildSection): void;
   act(action: GuildAction): void;
-  dialog(title: string, body: string, options?: GuildChoice[]): void;
-  fight(boss: GuildBoss): void;
-  itemCount(id: number): number;
+  notify(message: string): void;
 }
 
-const PALE = new Color(234, 218, 181);
-const LINE = new Color(190, 160, 109);
-const CENTER = HorizontalTextAlignment.CENTER;
-const AMOUNT_NAMES: Record<number, string> = { 1: "贝里", 3: "钻石", 10: "贡献", 16: "公会经验" };
-export const amountText = (amounts: Amount[]) => amounts.map(([id, value]) => `${numberText(value)} ${AMOUNT_NAMES[id] ?? `道具 ${id}`}`).join(" · ");
+export interface GuildContext {
+  identity: GuildIdentity;
+  player: Player;
+  rules: GuildRules;
+  art: GuildArt;
+}
 
-export function buildGuildPage(parent: Node, api: Callbacks) {
-  const root = uiNode(parent, "guild_page", 0, 0, W, H);
-  const backdrop = guildBox(root, "backdrop", 0, 0, W * 4, H * 4, guildDark);
-  backdrop.addComponent(BlockInputEvents);
-  guildBox(root, "heading", 0, 455, 670, 152, new Color(34, 67, 67), 14);
-  guildBox(root, "board", 0, -68, 670, 898, guildCream, 14, guildGold);
-  const title = guildText(root, "title", "公会", -81, 487, 446, 60, 43, guildCream);
-  const subtitle = guildText(root, "subtitle", "", -22, 429, 564, 40, 24, guildGold);
-  const controls = uiNode(root, "tabs", 0, 371, 634, 70);
-  const viewport = uiNode(root, "content", 0, -54, 622, 764);
-  const scroll = uiScroll(viewport);
-  const status = guildText(root, "status", "", 0, -472, 608, 63, 24, guildMuted, CENTER);
-  guildButton(root, "刷新", 244, 491, 130, 60, api.refresh);
-  root.active = false;
+const ENTRY = [["browse", "公会列表"], ["create", "创建公会"], ["search", "查找公会"]] as const;
+export type GuildEntry = (typeof ENTRY)[number][0];
+const BUTTON_INK = new Color(255, 248, 202);
 
-  const center = 311;
-  let top = 0;
-  const text = (title: string, size = 27, height = 54, color = guildInk) => {
-    guildText(scroll.content, title, title, center, top - height / 2, 606, height, size, color);
-    top -= height;
-  };
-  const space = (height: number) => { top -= height; };
-  function rule() {
-    guildBox(scroll.content, "rule", center, top - 2, 610, 2, LINE);
-    space(8);
+function selectConditions(scene: Built, rules: GuildRules, initial: Msg = {}) {
+  let method = int(initial.apply_type), level = int(initial.apply_lev) || 1, power = int(initial.apply_power);
+  function bind(prefix: string, title: string, value: string, choices: number[], initial: number,
+    changed: (value: number) => void, display: (value: number) => string) {
+    const values = Array.from(new Set([...choices, initial])).sort((a, b) => a - b);
+    let index = values.indexOf(initial);
+    const label = part(scene, value);
+    const draw = () => text(label, display(values[index]), 230, 32);
+    button(part(scene, prefix + "_left" + title), undefined, () => {
+      index = Math.max(0, index - 1); changed(values[index]); draw();
+    });
+    button(part(scene, prefix + "_right" + title), undefined, () => {
+      index = Math.min(values.length - 1, index + 1); changed(values[index]); draw();
+    });
+    draw();
   }
-  const tap = (fn: () => void) => () => { if (scroll.moved() < 18) fn(); };
-  function buttons(items: { label: string; choose?: () => void; style?: "primary" | "danger" | "active" }[]) {
-    const width = 610 / items.length;
-    items.forEach((item, index) => guildButton(scroll.content, item.label, 6 + width * (index + 0.5), top - 34, width - 9, 64, item.choose && tap(item.choose), item.style));
-    space(82);
-  }
-  function row(title: string, details: string, label?: string, choose?: () => void) {
-    const width = label ? 438 : 606;
-    guildText(scroll.content, "name", title, 7 + width / 2, top - 28, width, 48, 31);
-    guildText(scroll.content, "details", details, 7 + width / 2, top - 69, width, 49, 24, guildMuted);
-    if (label) guildButton(scroll.content, label, 533, top - 47, 172, 65, choose && tap(choose), "primary");
-    space(99);
-    rule();
-  }
-  function meter(value: number, maximum: number, caption: string) {
-    text(caption, 25, 48, guildMuted);
-    guildBox(scroll.content, "meter", center, top - 10, 606, 20, PALE, 8);
-    const fill = 606 * Math.min(1, Math.max(0, value / Math.max(1, maximum)));
-    if (fill > 0) guildBox(scroll.content, "progress", 8 + fill / 2, top - 10, fill, 20, new Color(43, 122, 100), 8);
-    space(41);
-  }
-  function field(label: string, value: string, placeholder: string, limit: number) {
-    text(label, 25, 45);
-    const input = guildInput(scroll.content, label, value, placeholder, center, top - 34, 607, limit);
-    space(77);
-    return input;
-  }
-  const act = (cmd: number, body?: Msg) => api.act({ cmd, body });
-  const ask = (title: string, body: string, label: string, choose: () => void, danger = false) =>
-    api.dialog(title, body, [{ label, choose, danger }]);
-  const checked = (work: () => void) => {
-    try { work(); } catch (e) { status.string = (e as Error).message; }
-  };
+  bind("set", "", "set_value", [0, 1, 2], method, value => { method = value; }, value => ["无需验证", "需要验证", "停止招募"][value]);
+  bind("condition", "", "condition_value", [1, 10, 20, 30, 40, 50, 60], level, value => { level = value; }, value => value + "级");
+  bind("condition", "_2", "condition_value_2", rules.powerChoices ?? [0], power, value => { power = value; }, numberText);
+  text(part(scene, "condition_title_2"), "战力要求：");
+  return () => ({ apply_type: method, apply_lev: level, apply_power: power });
+}
 
-  function browse(list: Msg, search: string, identity: GuildIdentity, player: Player, rules: GuildRules) {
-    const input = guildInput(scroll.content, "查找公会", search, "输入公会名称", 224, -41, 434, 24);
-    guildButton(scroll.content, "搜索", 534, -41, 172, 63, tap(() => api.search(input.string.trim(), 1)), "primary");
-    space(86);
-    const cooldown = identity.quitTime + rules.joinCooldownHours * 3600 > Date.now() / 1000;
-    if (cooldown) text(`退出公会后 ${rules.joinCooldownHours} 小时内无法加入新公会`, 25, 62, guildMuted);
-    const available = rows(list.guilds);
-    if (!available.length) text(search ? "没有找到符合条件的公会" : "当前还没有公会", 28, 95);
-    for (const guild of available) {
-      const offer = joinOffer(guild, player, rules.minimumLevel, cooldown);
-      const join = () => {
-        const send = () => act(13503, { gid: int(guild.gid), gsrv_id: str(guild.gsrv_id), type: offer.type });
-        if (offer.type === 1 && int(guild.apply_type) === 0) ask("加入公会", `加入「${str(guild.name)}」？`, "确认加入", send);
-        else send();
-      };
-      const minimum = Math.max(rules.minimumLevel, int(guild.apply_lev));
-      const threshold = int(guild.apply_power) ? ` · 战力 ${numberText(int(guild.apply_power))}` : "";
-      row(`${str(guild.name)}  Lv.${int(guild.lev)}`,
-        `${int(guild.members_num)}/${int(guild.members_max)} 人　会长 ${str(guild.leader_name)}\n入会 ${minimum} 级${threshold}`,
-        offer.blocked || offer.label, offer.blocked ? undefined : join);
-    }
-    const page = Math.max(1, int(list.page)), last = Math.max(1, int(list.page_total));
-    if (page > 1 || last > 1) {
-      buttons([
-        { label: "上一页", choose: page > 1 ? () => api.search(search, page - 1) : undefined },
-        { label: `${page} / ${last}` },
-        { label: "下一页", choose: page < last ? () => api.search(search, page + 1) : undefined },
-      ]);
-    }
-  }
+async function createGuild(scene: Built, ctx: GuildContext, api: GuildPageApi) {
+  const { player, rules } = ctx;
+  const panel = part(scene, "container"), submit = part(scene, "create_btn");
+  const [name, sign, items] = await Promise.all([
+    guildInput(panel, "guild_name_input", 185, 554, 403, 50, 12, "请输入公会名字"),
+    guildInput(panel, "guild_sign_input", 185, 471, 403, 130, 120, "请输入公会宣言内容", "", true),
+    listItems(),
+  ]);
+  const conditions = selectConditions(scene, rules);
+  if (hasFile(itemIcon(items, 3))) await looseArt(submit, "creation_gold", itemIcon(items, 3), 27, 32, 32, 32);
+  const cost = (rules.creationGold ? numberText(rules.creationGold) + " " : "") + "创建公会";
+  buttonOutline(captionAt(submit, "label", cost, 133, 32, 192, 40, 24, WHITE));
+  text(part(scene, "name_desc"), "长度限制：2–6 个字符");
+  const requirement = player.level < rules.minimumLevel ? "等级达到" + rules.minimumLevel + "级才可创建公会"
+    : player.vip < rules.creationVip ? "需达VIP" + rules.creationVip + "才可创建公会" : "";
+  text(part(scene, "desc_vip"), requirement);
+  button(submit, undefined, () => {
+    if (requirement) return api.notify(requirement);
+    if (player.gold < rules.creationGold) return api.notify("钻石不足");
+    try {
+      const policy = conditions();
+      const body = guildForm(name.string, sign.string, policy.apply_type, String(policy.apply_lev), String(policy.apply_power));
+      if (!body.name) return api.notify("请输入公会名字");
+      api.confirm("创建公会", "消耗 " + numberText(rules.creationGold) + " 钻石创建「" + body.name + "」？", { cmd: 13500, body });
+    } catch (error) { api.notify((error as Error).message); }
+  });
+}
 
-  function guildSettings(player: Player, rules: GuildRules, info?: Msg) {
-    const name = info ? undefined : field("公会名称", "", "2–6 个汉字、字母或数字", 12);
-    const sign = field("公会宣言", str(info?.sign), "最多 60 字", 120);
-    if (info) buttons([{ label: "保存宣言", choose: () => checked(() => {
-      act(13521, { sign: guildForm("", sign.string, false, "1", "0").sign });
-    }) }]);
-    let review = int(info?.apply_type) !== 0;
-    const method = guildButton(scroll.content, review ? "加入方式　审批加入" : "加入方式　直接加入", center, top - 34, 607, 64, tap(() => {
-      review = !review;
-      method.string = review ? "加入方式　审批加入" : "加入方式　直接加入";
+interface GuildListView {
+  list?: Msg;
+  keyword: string;
+  onlyOpen: boolean;
+  offset: number;
+  search(name: string): void;
+  filter(): void;
+  more(offset: number): void;
+}
+
+async function guildList(view: Node, ctx: GuildContext, api: GuildPageApi, state: GuildListView, searching: boolean) {
+  const guilds = rows(state.list?.guilds).filter(guild => searching || !state.onlyOpen || int(guild.members_num) < int(guild.members_max));
+  const cooldown = ctx.identity.quitTime > 0 && Date.now() / 1000 < ctx.identity.quitTime + ctx.rules.joinCooldownHours * 3600;
+  const stride = searching ? 131 : 140;
+  const scroll = await guildRows(view, "guild/guild_list_item", guilds, stride, [4, 0], async (scene, guild, _, tapped) => {
+    const name = str(guild.name);
+    scene.root.name = "guild_" + int(guild.gid);
+    text(part(scene, "guild_name"), name, 153);
+    text(part(scene, "guild_lev"), "(" + int(guild.lev) + "级)");
+    text(part(scene, "leader_value"), "会长：" + str(guild.leader_name), 282);
+    text(part(scene, "member_value"), int(guild.members_num) + "/" + int(guild.members_max));
+    text(part(scene, "limit_level"), "等级：" + int(guild.apply_lev) + "级", 140);
+    text(part(scene, "limit_power"), "战力：" + numberText(int(guild.apply_power)), 140);
+    const offer = joinOffer(guild, ctx.player, ctx.rules.minimumLevel, cooldown);
+    const request = part(scene, "request_btn");
+    text(part(scene, "condition_desc"), offer.blocked, 150);
+    const frame = offer.type === 2 ? "common_1098" : offer.blocked ? "common_1027" : "common_1018";
+    await image(request, frame, COMMON);
+    text(request.getChildByName("label")!, offer.type === 2 ? "撤回" : offer.label, 101, 32);
+    button(request, undefined, tapped(() => {
+      if (offer.blocked) return api.notify(offer.blocked);
+      api.act({ cmd: 13503, body: { gid: int(guild.gid), gsrv_id: str(guild.gsrv_id), type: offer.type } });
     }));
-    space(82);
-    const level = field("最低等级", str(info?.apply_lev ?? 1), "1–200", 3);
-    const power = field("最低战力", str(info?.apply_power ?? 0), "0 表示不限", 10);
-    const settings = () => guildForm(name?.string ?? "", info ? "" : sign.string, review, level.string, power.string);
-    if (info) {
-      buttons([{ label: "保存入会条件", style: "primary", choose: () => checked(() => {
-        const { apply_type, apply_lev, apply_power } = settings();
-        act(13522, { apply_type, apply_lev, apply_power });
-      }) }]);
-      return;
-    }
-    const requirement = player.level < rules.minimumLevel ? `需达到 ${rules.minimumLevel} 级`
-      : player.vip < rules.creationVip ? `需达到 VIP${rules.creationVip}` : player.gold < rules.creationGold ? "钻石不足" : "";
-    text(`创建条件　${rules.minimumLevel} 级 · VIP${rules.creationVip} · ${numberText(rules.creationGold)} 钻石`, 25, 48, guildMuted);
-    buttons([{ label: requirement || "创建公会", style: "primary", choose: requirement ? undefined : () => checked(() => {
-      const body = settings();
-      if (!body.name) throw new Error("请输入公会名称");
-      ask("创建公会", `消耗 ${numberText(rules.creationGold)} 钻石创建「${body.name}」？`, "确认创建", () => act(13500, body));
-    }) }]);
-  }
-
-  function memberControls(section: GuildSection, identity: GuildIdentity) {
-    if (!manager(identity.post)) return;
-    buttons(([
-      ["members", "成员"], ["applications", "申请"], ["settings", "设置"],
-    ] as const).map(([id, label]) => ({ label, choose: () => api.show(id), style: section === id ? "active" : undefined })));
-  }
-  function members(info: Msg, people: Msg[], identity: GuildIdentity, rules: GuildRules) {
-    text(`Lv.${int(info.lev)}   ${int(info.members_num)} / ${int(info.members_max)} 人   公会经验 ${numberText(int(info.exp))}`, 31, 61);
-    if (str(info.sign)) text(str(info.sign), 26, 88, guildMuted);
-    rule();
-    for (const person of people) {
-      const name = str(person.name), post = int(person.post);
-      const isSelf = int(person.rid) === identity.rid;
-      const actions = memberActions(identity.post, post, isSelf);
-      const target = { rid: int(person.rid), srv_id: str(person.srv_id) };
-      const options: GuildChoice[] = [];
-      if (actions.promote) options.push({ label: "任命副会长", choose: () => act(13520, { ...target, position: 2 }) });
-      if (actions.demote) options.push({ label: "免去副会长", choose: () => act(13520, { ...target, position: 3 }) });
-      if (actions.transfer) options.push({ label: "转让会长", choose: () => ask("转让会长",
-        `公会创建满 ${rules.transferHours} 小时后可转让。确认将会长移交给「${name}」？`, "确认转让", () => act(13520, { ...target, position: 1 }), true) });
-      if (actions.kick) options.push({ label: "移出公会", danger: true, choose: () => ask("移出成员", `移出「${name}」？`, "确认移出", () => act(13513, target), true) });
-      const details = `${postName(post)} · Lv.${int(person.lev)} · ${int(person.online) ? "在线" : "离线"}\n战力 ${numberText(int(person.power))}　累计捐献 ${numberText(int(person.donate))}`;
-      row(isSelf ? `${name}（我）` : name, details, options.length ? "管理" : undefined, () => api.dialog(name, details, options));
-    }
-  }
-  function applicants(people: Msg[]) {
-    if (!people.length) text("当前没有待审申请", 28, 95);
-    for (const applicant of people) {
-      const name = str(applicant.name);
-      const target = { rid: int(applicant.rid), srv_id: str(applicant.srv_id) };
-      const details = `Lv.${int(applicant.lev)} · 战力 ${numberText(int(applicant.power))}`;
-      row(name, details, "处理", () => api.dialog(name, details, [
-        { label: "同意加入", choose: () => act(13505, { ...target, type: 1 }) },
-        { label: "拒绝申请", choose: () => act(13505, { ...target, type: 2 }) },
-      ]));
-    }
-  }
-  function donate(data: Msg, rules: GuildRules, player: Player) {
-    const exp = int(data.donate_exp);
-    meter(exp, rules.dayExpMax, `今日公会捐献经验  ${numberText(exp)} / ${numberText(rules.dayExpMax)}`);
-    const { donated } = donationState(data, 0, 0);
-    for (const offer of rules.donations) {
-      const price = amountText(offer.cost);
-      const blocked = donated ? "今日已捐" : offer.cost.some(([id, count]) => (id === 1 ? player.coin : player.gold) < count) ? "余额不足" : "";
-      row(offer.name, `${price}\n获得 ${amountText(offer.rewards)}`, blocked || "捐献", blocked ? undefined :
-        () => ask(offer.name, `消耗 ${price}，获得 ${amountText(offer.rewards)}？`, "确认捐献", () => act(13524, { type: offer.id })));
-    }
-    text("捐献宝箱", 31, 65);
-    for (const box of rules.boxes) {
-      const state = donationState(data, box.threshold, box.id);
-      row(`公会经验达到 ${numberText(box.threshold)}`, amountText(box.rewards),
-        state.claimed ? "已领取" : state.canClaim ? "领取" : "未达成", state.canClaim ? () => act(13574, { box_id: box.id }) : undefined);
-    }
-  }
-  function skills(data: GuildSkills, player: Player) {
-    buttons(careers.map(([id, name]) => ({ label: name, choose: () => api.career(id), style: data.career === id ? "active" : undefined })));
-    text(`第 ${data.group} / ${data.groups} 重天　已激活 ${data.level} 项`, 32, 68);
-    const next = data.skills.find(item => !item.active);
-    for (const step of data.skills) {
-      const increase = step.attribute === "speed" ? `+${step.increment}` : `+${step.increment / 10}%`;
-      const cost = amountText(step.cost);
-      const sufficient = step.cost.every(([id, count]) => (id === 1 ? player.coin : player.contribution) >= count);
-      const activated = step.active ? "已激活" : step !== next ? "待解锁" : data.guildLevel < step.level ? `公会 ${step.level} 级` : sufficient ? "激活" : "材料不足";
-      const choose = activated === "激活" ? () => ask(step.name, `消耗 ${cost}，激活 ${step.name} ${increase}？`, "确认激活", () => act(23701, { skill_id: step.id })) : undefined;
-      row(`${step.name}  ${increase}`, step.active ? "本职业英雄生效" : cost, activated, choose);
-    }
-    if (data.level) buttons([{ label: "重置本职业技能", choose: () => ask("重置公会技能",
-      `消耗 ${data.resetGold} 钻石，返还 ${amountText(data.resetRefund)}。`, "确认重置", () => act(23705, { career: data.career }), true) }]);
-  }
-  function boss(data: GuildBoss, player: Player) {
-    const actions = bossActions(data, player);
-    text(`第 ${data.chapter} 章　${data.name}`, 39, 80);
-    const percent = (actions.hp / Math.max(1, data.maxHp) * 100).toFixed(1);
-    meter(actions.hp, data.maxHp, data.hpScaled ? `剩余生命  ${percent}%` : `剩余生命  ${numberText(actions.hp)} / ${numberText(data.maxHp)}`);
-    text(`剩余 ${actions.count} 次挑战　上次伤害 ${numberText(actions.last)}`, 27, 60);
-    const buffLevel = int(data.state.buff_lev);
-    text(`公会攻击增幅  Lv.${buffLevel} / ${data.buffMax}`, 26, 48, guildMuted);
-    row("挑战奖励", amountText(data.challengeRewards));
-    row("首杀奖励", amountText(data.killRewards));
-    if (!actions.hp) text("Boss 已被击败，次日开放下一章", 25, 51, guildMuted);
-    else if (player.level < data.minimumLevel) text(`达到 ${data.minimumLevel} 级可挑战`, 25, 51, guildMuted);
-    buttons([
-      { label: "挑战", style: "primary", choose: actions.canFight ? () => api.fight(data) : undefined },
-      { label: "扫荡", choose: actions.canSweep ? () => ask("扫荡公会 Boss", "消耗 1 次挑战机会，结算上次挑战的伤害。", "确认扫荡", () => act(21317, { boss_id: data.bossId })) : undefined },
-      { label: "伤害排行", choose: () => api.show("rank") },
-    ]);
-    if (actions.count === 0 && actions.hp > 0) {
-      const title = !data.buyGold ? "今日购买次数已用完" : player.vip < data.buyVip ? `需要 VIP${data.buyVip}` : `购买 1 次 · ${data.buyGold} 钻石`;
-      buttons([{ label: title, choose: actions.canBuy ? () => ask("购买挑战次数",
-        `消耗 ${data.buyGold} 钻石购买 1 次挑战机会？`, "确认购买", () => api.act({
-          cmd: 21312, body: { type: 1 }, verify: fresh => fresh.buyIndex === data.buyIndex && fresh.buyGold === data.buyGold && int(fresh.state.ref_time) === int(data.state.ref_time),
-        })) : undefined }]);
-    }
-    if (actions.hp > 0 && buffLevel < data.buffMax) {
-      const item = api.itemCount(data.buffItem) > 0;
-      const price = item ? "1 个增幅道具" : `${data.buffGold} 钻石`;
-      buttons([{ label: `激活增幅 · ${price}`, choose: item || player.gold >= data.buffGold ? () => ask("激活攻击增幅",
-        `消耗 ${price} 提升全会攻击力，持续到今日结束？`, "确认激活", () => api.act({
-          cmd: 21305, verify: fresh => int(fresh.state.buff_lev) === buffLevel && (api.itemCount(fresh.buffItem) > 0) === item,
-        })) : undefined }]);
-    }
-  }
-  function rank(data: GuildBoss, reply: Msg) {
-    buttons([{ label: "返回挑战", choose: () => api.show("boss") }]);
-    text(`${data.name}　今日伤害榜`, 34, 69);
-    text(int(reply.rank) ? `我的名次 ${int(reply.rank)}　伤害 ${numberText(int(reply.mydps))}` : "我的名次　未上榜", 25, 50, guildMuted);
-    const ranking = rows(reply.rank_list);
-    if (!ranking.length) text("暂无达到上榜条件的记录", 27, 93);
-    for (const record of ranking) row(`${int(record.rank)}. ${str(record.name)}`, `累计伤害 ${numberText(int(record.all_dps))}`);
-  }
-
-  return {
-    root,
-    message(text: string) { status.string = text; },
-    render(section: GuildSection, id: GuildIdentity, player: Player, rules: GuildRules | undefined,
-      data: GuildPageData, search: string, loading: boolean, message = "") {
-      title.string = id.guildId ? id.name || "我的公会" : "公会";
-      subtitle.string = id.guildId
-        ? `${postName(id.post)}   ·   贝里 ${numberText(player.coin)}   ·   贡献 ${numberText(player.contribution)}   ·   钻石 ${numberText(player.gold)}`
-        : `船长 Lv.${player.level}   ·   VIP${player.vip}   ·   钻石 ${numberText(player.gold)}`;
-      for (const tab of controls.children.slice()) tab.destroy();
-      const tabs: [GuildSection, string][] = id.guildId
-        ? [["members", "公会成员"], ["donate", "捐献"], ["skills", "公会技能"], ["boss", "公会 Boss"]]
-        : [["browse", "公会列表"], ["create", "创建公会"]];
-      const active = section === "settings" || section === "applications" ? "members" : section === "rank" ? "boss" : section;
-      const width = 633 / tabs.length;
-      tabs.forEach(([key, label], index) => guildButton(controls, label, width * (index + 0.5) - 316.5, 0,
-        width - 8, 64, () => api.show(key), key === active ? "active" : "secondary"));
-      scroll.clear();
-      top = -10;
-      status.string = message || (loading ? "正在读取公会数据…" : "");
-      if (loading || !rules) return;
-
-      if (section === "browse" && data.list) browse(data.list, search, id, player, rules);
-      if (section === "create") guildSettings(player, rules);
-      if (section === "members" || section === "applications" || section === "settings") memberControls(section, id);
-      if (section === "members" && data.info) {
-        members(data.info, data.people ?? [], id, rules);
-        const leader = id.post === 1;
-        const label = leader ? "解散公会" : "退出公会";
-        buttons([{ label, style: "danger", choose: () => ask(label, leader
-          ? `解散「${id.name}」将移除全部成员和公会进度。确认解散？`
-          : `退出后 ${rules.joinCooldownHours} 小时内无法加入新公会。确认退出？`,
-        leader ? "确认解散" : "确认退出", () => act(leader ? 13516 : 13514), true) }]);
-      }
-      if (section === "applications" && data.people) applicants(data.people);
-      if (section === "settings" && data.info) guildSettings(player, rules, data.info);
-      if (section === "donate" && data.donation) donate(data.donation, rules, player);
-      if (section === "skills" && data.skills) skills(data.skills, player);
-      if (section === "boss" && data.boss) boss(data.boss, player);
-      if (section === "rank" && data.boss && data.ranking) rank(data.boss, data.ranking);
-      scroll.resize(-top + 15);
-    },
+  });
+  scroll.scrollTo(state.offset);
+  if (int(state.list?.page) >= int(state.list?.page_total)) return;
+  const length = guilds.length ? (guilds.length - 1) * stride + 134 : 0;
+  const loadMore = () => {
+    if (scroll.offset() + sizeOf(view).height >= length - 2) state.more(scroll.offset());
   };
+  view.on(Node.EventType.TOUCH_END, loadMore, undefined, true);
+  view.on(Node.EventType.MOUSE_WHEEL, loadMore);
+}
+
+export async function buildGuildEntry(parent: Node, section: GuildEntry, ctx: GuildContext, api: GuildPageApi, state: GuildListView) {
+  const shell = await guildWindow(parent, "common/common_window_tab", () => {}, ["close_btn"], true);
+  const bg = part(shell, "background");
+  await image(bg, "bg/bigbg_2.webp");
+  fitGuildBackdrop(shell.root, bg);
+  text(part(shell, "win_title"), ENTRY.find(([key]) => key === section)![1], 280, 40);
+  ENTRY.forEach(([key, title], index) => {
+    const tab = part(shell, "tab_btn_" + (index + 1));
+    const label = text(tab.getChildByName("title")!, title, 157, 35);
+    label.color = key === section ? Color.WHITE : TAB_YELLOW;
+    outline(label, TAB_OUTLINE);
+    tab.getChildByName("select_bg")!.active = key === section;
+    button(tab, undefined, () => api.open(key));
+  });
+  part(shell, "tab_btn_4").active = false;
+  const body = part(shell, "container");
+  if (section === "create") {
+    await createGuild(await guildLayout(body, "guild/guild_create_panel"), ctx, api);
+    return;
+  }
+  if (section === "browse") {
+    const scene = await guildLayout(body, "guild/guild_list_panel");
+    const check = part(scene, "checkbox");
+    check.setScale(.8, .8, 1);
+    await image(check, "common_1044", COMMON);
+    if (state.onlyOpen) await art(check, "checked", COMMON, "common_1043", 23.5, 23.5);
+    button(check, undefined, state.filter);
+    await guildList(viewport(part(scene, "background"), 5), ctx, api, state, false);
+    const hasGuild = rows(state.list?.guilds).some(guild => !state.onlyOpen || int(guild.members_num) < int(guild.members_max));
+    part(scene, "empty_tips").active = !hasGuild;
+    text(part(scene, "desc"), "暂无任何公会信息");
+    return;
+  }
+  const scene = await guildLayout(body, "guild/guild_search_panel");
+  const search = part(scene, "search_container"), list = part(scene, "list_container"), empty = part(scene, "notice_container");
+  search.active = !state.keyword;
+  list.active = !!state.keyword && rows(state.list?.guilds).length > 0;
+  empty.active = !!state.keyword && !list.active;
+  const input = await guildInput(search, "guild_search_input", 147.5, 113, 327, 50, 24, "请输入需要查找的内容");
+  button(part(scene, "search_btn"), undefined, () => {
+    const keyword = input.string.trim();
+    if (keyword) state.search(keyword);
+    else api.notify("请输入完整的公会名");
+  });
+  button(part(scene, "return_btn"), undefined, () => state.search(""));
+  button(part(scene, "notice_btn"), undefined, () => state.search(""));
+  if (list.active) await guildList(list, ctx, api, state, true);
+}
+
+export async function buildGuildHome(parent: Node, ctx: GuildContext, api: GuildPageApi, info: Msg) {
+  const scene = await guildWindow(parent, "guild/guild_new_main_window", () => {}, ["rank_btn"], true);
+  const backdrop = part(scene, "bg");
+  await image(backdrop, "bg/guild/guild_bg_1.webp", "", true);
+  const drag = dragScroll(scene.root, backdrop, "x");
+  const top = part(scene, "top_bg"), bottom = part(scene, "bottom_bg");
+  fitGuildBackdrop(scene.root, backdrop, (scale, extraY) => {
+    const reach = Math.max(0, (sizeOf(backdrop).width * scale - W) / 2);
+    drag.range(W / 2 - reach, W / 2 + reach);
+    backdrop.setPosition(Math.max(W / 2 - reach, Math.min(W / 2 + reach, backdrop.position.x)), H / 2, 0);
+    place(top, W / 2, H + extraY);
+    place(bottom, W / 2, -extraY);
+  });
+  const panel = part(scene, "info_panel"), arrow = part(scene, "arrow_img"), mask = part(scene, "mask_panel");
+  place(panel, 0, 100);
+  mask.active = panel.active = true;
+  arrow.setScale(1, -1, 1);
+  button(part(scene, "guild_panel"), undefined, () => {
+    panel.active = !panel.active;
+    arrow.setScale(1, panel.active ? -1 : 1, 1);
+  });
+  text(part(scene, "guild_name_value"), str(info.name), 195);
+  text(part(scene, "guild_leader_title"), "会长：");
+  text(part(scene, "guild_leader_value"), str(info.leader_name), 152);
+  text(part(scene, "guild_lev_value"), "Lv." + int(info.lev), 66);
+  text(part(scene, "guild_sign_value"), str(info.sign), 250, 126);
+  const next = ctx.art.levels[int(info.lev) - 1]?.exp;
+  text(part(scene, "progress_num"), next ? int(info.exp) + "/" + next : "满级", 185);
+  gauge(part(scene, "progress"), next ? int(info.exp) : 1, next || 1);
+  button(part(scene, "check_member_btn"), "公会管理", () => api.open("members"));
+  button(part(scene, "notice_btn"), "公会日志", () => api.open("notice"));
+  const edit = part(scene, "sign_btn"), rename = part(scene, "change_name_btn");
+  edit.active = manager(ctx.identity.post);
+  rename.active = ctx.identity.post === 1;
+  button(edit, undefined, () => api.dialog((stage, close) => editGuildText(stage, close, ctx, info, api, false)));
+  button(rename, undefined, () => api.dialog((stage, close) => editGuildText(stage, close, ctx, info, api, true)));
+  for (const [id, target] of [[2, "skills"], [4, "boss"], [8, "donate"]] as const) {
+    const icon = ctx.art.scene[id];
+    const [x, y] = icon.pos[0], [dx, dy] = icon.offset_pos;
+    const hit = at(backdrop, "guild_icon_" + id, x + dx, y + dy, 183, 180);
+    await art(hit, "entrance", GUILD, "guild_icon_" + icon.icon, 91.5 - dx, 90 - dy);
+    await art(hit, "name_plate", GUILD, "guild_1028", 91.5 - dx, 73 - dy, 74, 22, [18, 8, 18, 5]);
+    buttonOutline(captionAt(hit, "label", icon.name, 91.5 - dx, 73 - dy, 94, 24, 18, BUTTON_INK));
+    button(hit, undefined, () => { if (drag.moved() < 12) api.open(target); });
+  }
+}
+
+async function editGuildText(parent: Node, close: () => void, ctx: GuildContext, info: Msg, api: GuildPageApi, rename: boolean) {
+  const scene = await guildWindow(parent, rename ? "guild/guild_change_name_window" : "guild/guild_change_sign_window", close);
+  const panel = part(scene, "container");
+  const input = rename
+    ? await guildInput(panel, "guild_name_input", 220.5, 232, 307, 50, 12, "公会名字最多六个字", str(info.name))
+    : await guildInput(panel, "guild_sign_input", 174, 271, 390, 130, 120, "请输入公会宣言内容", str(info.sign), true);
+  if (rename) {
+    await image(part(scene, "item_img"), itemIcon(await listItems(), 3), "", true);
+    text(part(scene, "cost_value"), numberText(ctx.art.renameGold));
+  }
+  button(part(scene, "confirm_btn"), undefined, () => {
+    try {
+      const form = guildForm(rename ? input.string : "", rename ? "" : input.string, false, "1", "0");
+      if (rename && !form.name) return api.notify("请输入公会名字");
+      close();
+      api.act(rename ? { cmd: 13568, body: { name: form.name } } : { cmd: 13521, body: { sign: form.sign } });
+    } catch (error) { api.notify((error as Error).message); }
+  });
+}
+
+async function recruit(parent: Node, close: () => void, ctx: GuildContext, api: GuildPageApi, info: Msg) {
+  const scene = await guildWindow(parent, "guild/guild_apply_set_window", close, ["recruit_btn"]);
+  const settings = selectConditions(scene, ctx.rules, info);
+  button(part(scene, "confirm_btn"), undefined, () => { close(); api.act({ cmd: 13522, body: settings() }); });
+}
+
+async function memberMenu(parent: Node, close: () => void, ctx: GuildContext, api: GuildPageApi, person: Msg) {
+  const scene = await guildWindow(parent, "guild/guild_operation_post_window", close);
+  const actions = memberActions(ctx.identity.post, int(person.post), int(person.rid) === ctx.identity.rid);
+  const name = str(person.name);
+  const target = { rid: int(person.rid), srv_id: str(person.srv_id) };
+  text(part(scene, "notice"), "你要对【" + name + "】执行的操作是", 554);
+  part(scene, "setleader_btn").active = actions.transfer;
+  part(scene, "setmember_btn").active = actions.promote || actions.demote;
+  part(scene, "kickout_btn").active = actions.kick;
+  button(part(scene, "setleader_btn"), "转让会长", () => {
+    close();
+    api.confirm("转让会长", "公会创建满 " + ctx.rules.transferHours + " 小时后可转让。确认移交给「" + name + "」？",
+      { cmd: 13520, body: { ...target, position: 1 } });
+  });
+  button(part(scene, "setmember_btn"), actions.demote ? "卸任副会长" : "任命副会长", () => {
+    close(); api.act({ cmd: 13520, body: { ...target, position: actions.demote ? 3 : 2 } });
+  });
+  button(part(scene, "kickout_btn"), "移出公会", () => {
+    close(); api.confirm("移出公会", "确认移出「" + name + "」？", { cmd: 13513, body: target });
+  });
+}
+
+export async function buildGuildMembers(parent: Node, ctx: GuildContext, api: GuildPageApi, info: Msg, people: Msg[], hasApplications: boolean) {
+  const scene = await guildShell(parent, "成员列表", "guild_member_window", () => api.open("home"));
+  const canManage = manager(ctx.identity.post);
+  for (const name of ["recruit_btn", "checkapply_btn", "extend_container"]) part(scene, name).active = canManage;
+  text(scene.root.getChildByName("desc")!, "人数：" + int(info.members_num) + "/" + int(info.members_max));
+  button(part(scene, "recruit_btn"), "公会招募", () => api.dialog((stage, close) => recruit(stage, close, ctx, api, info)));
+  const applications = part(scene, "checkapply_btn");
+  if (canManage && hasApplications) await art(applications, "tips", COMMON, "common_1014", 144, 59, 23, 23);
+  button(applications, undefined, () => api.open("applications"));
+  const leader = ctx.identity.post === 1;
+  button(part(scene, "exit_btn"), leader ? "解散公会" : "退出公会", () =>
+    api.confirm(leader ? "解散公会" : "退出公会", leader ? "确定解散公会？" : "确定退出公会？", { cmd: leader ? 13516 : 13514 }));
+  button(part(scene, "explain_btn"), undefined, () => api.confirm("成员列表", "会长和副会长可以处理申请及管理成员。"));
+  await guildRows(part(scene, "background"), "guild/guild_member_item", people, 132, [4, 0], async (row, person, _, tapped) => {
+    row.root.name = "member_" + int(person.rid);
+    text(part(row, "role_name"), str(person.name), 320);
+    text(part(row, "role_position"), postName(int(person.post)));
+    text(part(row, "role_donate"), "贡献：" + numberText(int(person.donate)), 151);
+    text(part(row, "role_day_donate"), "今日贡献：" + numberText(int(person.day_donate)), 188);
+    text(part(row, "role_action"), "活跃等级：" + int(person.active_lev));
+    text(part(row, "role_online"), int(person.online) ? "在线" : "离线");
+    const head = await playerHead(part(row, "container"), "member_head", 73, 65, .9, [0, 67]);
+    head.show({ rid: int(person.rid), srvId: str(person.srv_id), name: str(person.name), faceId: int(person.face), level: int(person.lev) });
+    const actions = memberActions(ctx.identity.post, int(person.post), int(person.rid) === ctx.identity.rid);
+    const manage = part(row, "set_post_btn");
+    manage.active = Object.values(actions).some(Boolean);
+    button(manage, undefined, tapped(() => api.dialog((stage, close) => memberMenu(stage, close, ctx, api, person))));
+  });
+}
+
+export async function buildGuildApplications(parent: Node, api: GuildPageApi, people: Msg[]) {
+  const scene = await guildShell(parent, "申请列表", "guild_apply_window", () => api.open("members"));
+  part(scene, "Text_1").active = false;
+  part(scene, "empty_tips").active = !people.length;
+  text(part(scene, "desc"), "暂无入会申请");
+  await guildRows(part(scene, "item_gods"), "guild/guild_apply_item", people, 132, [4, 0], async (row, person, _, tapped) => {
+    row.root.name = "application_" + int(person.rid);
+    text(part(row, "role_name"), str(person.name), 340);
+    text(part(row, "role_online"), int(person.is_online) ? "在线" : "离线");
+    const head = await playerHead(part(row, "container"), "applicant_head", 70, 63, .9, [0, 67]);
+    head.show({ rid: int(person.rid), srvId: str(person.srv_id), name: str(person.name), faceId: int(person.face), level: int(person.lev) });
+    const answer = (type: number) => api.act({ cmd: 13505, body: { type, rid: int(person.rid), srv_id: str(person.srv_id) } });
+    button(part(row, "confirm_btn"), undefined, tapped(() => answer(1)));
+    button(part(row, "cancel_btn"), "拒绝", tapped(() => answer(2)));
+  });
+}
+
+export async function buildGuildNotice(parent: Node, api: GuildPageApi, log: Msg[]) {
+  const scene = await guildShell(parent, "公会日志", "guild_notice_window", () => api.open("home"));
+  scene.root.setPosition(0, 10, 0);
+  part(scene, "btn_guild_1").active = false;
+  part(scene, "btn_check_detail").active = false;
+  const scroll = socialScroll(viewport(scene.root.getChildByName("background")!, 5));
+  const marker = part(scene, "img_day_bg"), day = part(scene, "txt_cur_day");
+  const checkboxes = [part(scene, "btn_guild_2"), part(scene, "btn_guild_3")];
+  const checks = await Promise.all(checkboxes.map(async check => {
+    await image(check, "common_1044", COMMON);
+    return art(check, "checked", COMMON, "common_1043", 23.5, 23.5);
+  }));
+  let kind = 0;
+  function render() {
+    const records = log.filter(entry => !kind || int(entry.type) === kind);
+    scroll.clear();
+    let y = 6, lastDay = "";
+    marker.active = day.active = records.length > 0;
+    text(day, records.length ? new Date(int(records[0].time) * 1000).toLocaleDateString("zh-CN") : "");
+    records.forEach(entry => {
+      const date = new Date(int(entry.time) * 1000).toLocaleDateString("zh-CN");
+      if (lastDay && lastDay !== date) {
+        y += 31;
+        captionAt(scroll.content, "log_day", date, 18, -y, 500, 30, 23, undefined, 0);
+      }
+      lastDay = date;
+      y += 40;
+      captionAt(scroll.content, "log_line", str(entry.role_name) + str(entry.msg), 18, -y, 565, 38, 22, undefined, 0);
+    });
+    scroll.resize(y + 20);
+    part(scene, "empty_tips").active = !records.length;
+    checks.forEach((check, index) => { check.active = kind === index + 2; });
+  }
+  checkboxes.forEach((check, index) => button(check, undefined, () => { kind = kind === index + 2 ? 0 : index + 2; render(); }));
+  render();
+}
+
+export async function buildGuildDonate(parent: Node, ctx: GuildContext, api: GuildPageApi, info: Msg, donation: Msg) {
+  const scene = await guildShell(parent, "捐献", "guild_donate_window", () => api.open("home"));
+  const { rules, player } = ctx, items = await listItems(), exp = int(donation.donate_exp);
+  const level = int(info.lev), next = ctx.art.levels[level];
+  text(part(scene, "lev_title"), "公会等级：" + level + "级");
+  text(part(scene, "next_lev_title"), next ? "下一等级：" + plainText(next.desc) : "当前已达最大值！");
+  text(part(scene, "notice"), "每天只能捐献1次，每天0点重置");
+  text(part(scene, "exp_value"), exp + "/" + rules.dayExpMax);
+  gauge(part(scene, "progress_bar"), exp, rules.dayExpMax);
+  button(part(scene, "explain_btn"), undefined, () => api.confirm("公会捐献", "选择一种方式捐献。公会今日捐献达到目标后可领取奖励。"));
+  const sample = part(scene, "awards");
+  sample.active = false;
+  for (const box of rules.boxes) {
+    const state = donationState(donation, box.threshold, box.id);
+    const node = at(scene.root, "donation_box_" + box.id, 134 + 474 * box.threshold / rules.dayExpMax, 56, 64, 46);
+    captionAt(node, "value", String(box.threshold), 31, -12, 64, 23, 20);
+    const base = "spine/fx/" + ctx.art.donateBoxes[box.id - 1] + "/action";
+    if (hasFile(base + ".json")) {
+      const effect = await spineNode(base, state.claimed ? "action3" : state.canClaim ? "action2" : "action1", node);
+      effect.node.setPosition(0, -15, 0);
+    }
+    button(node, undefined, () => state.canClaim ? api.act({ cmd: 13574, body: { box_id: box.id } })
+      : api.confirm(state.claimed ? "已领取" : "捐献奖励", rewardText(items, box.rewards)));
+  }
+  await guildRows(part(scene, "donate_container"), "guild/guild_donate_item", rules.donations, 187, [4, 4], async (row, offer, _, tapped) => {
+    row.root.name = "donation_" + offer.id;
+    const [currency, cost] = offer.cost[0];
+    await image(part(row, "img"), "txt_cn_guild_100" + offer.id, GUILD, true);
+    await image(part(row, "item_img"), itemIcon(items, currency));
+    text(part(row, "title_desc"), ctx.art.donations[offer.id - 1] ?? offer.name, 360);
+    text(part(row, "donate_value"), numberText(cost), 93);
+    await Promise.all(offer.rewards.map((amount, index) =>
+      amountAt(row.root, "award_" + index, items, amount, 284, 96 - index * 50, 42)));
+    const chosen = rows(donation.donate_list).some(record => int(record.type) === offer.id && int(record.num) > 0);
+    const donated = donationState(donation, 0, 0).donated;
+    part(row, "pass_donate").active = chosen;
+    const donate = part(row, "donate_btn");
+    donate.active = !chosen;
+    const balance = currency === 1 ? player.coin : player.gold;
+    button(donate, donated ? "今日已捐" : "捐献", tapped(() => {
+      if (donated) return api.notify("今天已经捐献过了");
+      if (balance < cost) return api.notify("余额不足");
+      api.act({ cmd: 13524, body: { type: offer.id } });
+    }));
+  });
 }

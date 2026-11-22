@@ -3,6 +3,7 @@ import { Color, Graphics, Label, Mask, Node, Sprite, UITransform, Vec3, instanti
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { COMMON_ATLAS, FORM_ATLAS, FORMATIONS, buildFormationHallows, buildFormationHalo, buildFormationPicker, formDialog, formText, isTap } from "./formdialogs";
 import type { HallowsChoice, Halo, HaloRule } from "./formdialogs";
+import { GUILD_FORM, isH5GuildHero } from "./guildmodel";
 import { CELL, heroCellMaker, type Hero, type PartnerTable } from "./herocell";
 import { listed } from "./herofilter";
 import { INK, WHITE, uiImage, uiLabel, uiNode } from "./moduleui";
@@ -497,9 +498,10 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
       ++revision;
       pending = changingTab = false;
       teams.clear();
-      everyone = heroes;
+      const kind = Number(formation.type) || 0;
+      everyone = kind === GUILD_FORM ? heroes.filter(hero => isH5GuildHero(table, hero)) : heroes;
       startFight = onFight;
-      team = readTeam(formation, Number(formation.type) || 0);
+      team = readTeam(formation, kind);
       fight.active = !!onFight;
       save.active = keyUp.active = !onFight;
       selectCamp(0);
@@ -513,8 +515,8 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
     },
     setHeroes(heroes) {
       if (!root.activeInHierarchy) return;
-      everyone = heroes;
-      const roster = new Map(heroes.map(h => [h.partner_id, h]));
+      everyone = team.kind === GUILD_FORM ? heroes.filter(hero => isH5GuildHero(table, hero)) : heroes;
+      const roster = new Map(everyone.map(h => [h.partner_id, h]));
       teams.forEach(t => { t.slots = t.slots.map(h => h && roster.get(h.partner_id) || null); });
       drawList(false);
       redraw();

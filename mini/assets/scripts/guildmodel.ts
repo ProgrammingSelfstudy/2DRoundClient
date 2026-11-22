@@ -1,4 +1,13 @@
 import type { Msg } from "./shared/proto/codec";
+import type { Hero, PartnerTable } from "./herocell";
+
+export const H5_GUILD_VIEW = 13550;
+export const GUILD_FORM = 4;
+export const GUILD_BOSS_COMBAT = 9;
+
+export function isH5GuildHero(table: PartnerTable, hero: Hero) {
+  return hero.star >= 5 && (table.base[hero.bid]?.[2] ?? 0) >= 5 && !table.removed?.includes(hero.bid);
+}
 
 export type Amount = [id: number, count: number];
 export interface GuildRules {
@@ -8,8 +17,25 @@ export interface GuildRules {
   dayExpMax: number;
   transferHours: number;
   joinCooldownHours: number;
+  powerChoices: number[];
   donations: { id: number; name: string; cost: Amount[]; rewards: Amount[] }[];
   boxes: { id: number; threshold: number; rewards: Amount[] }[];
+}
+
+export interface GuildArt {
+  scene: Record<number, { icon: string; name: string; pos: number[][]; offset_pos: number[] }>;
+  levels: { exp: number; num: number; desc: string }[];
+  renameGold: number;
+  donations: string[];
+  donateBoxes: string[];
+  buffs: string[];
+  bosses: Record<number, { background: string; face: number; model?: [string, number] }>;
+  chapters: { title: string; boss: number }[];
+  buyLimit: number;
+  battleMap: number;
+  resultEffect: string;
+  rankRewards: Record<number, { rank1: number; rank2: number; award: Amount[] }[]>;
+  units: Record<number, [string, number]>;
 }
 
 export interface SkillStep {
@@ -55,6 +81,12 @@ export interface GuildBoss {
 
 export interface GuildIdentity { rid: number; guildId: number; post: number; name: string; quitTime: number }
 export interface Player { level: number; vip: number; power: number; coin: number; gold: number; contribution: number }
+export type GuildSection = "browse" | "create" | "search" | "home" | "members" | "applications" | "notice" | "donate" | "skills" | "boss" | "rank";
+export interface GuildAction {
+  cmd: number;
+  body?: Msg;
+  verify?: (fresh: GuildBoss) => boolean;
+}
 export const careers = [[3, "战士"], [2, "法师"], [4, "坦克"], [5, "辅助"]] as const;
 export const int = (value: unknown) => Number(value ?? 0);
 export const str = (value: unknown) => String(value ?? "");
@@ -91,7 +123,7 @@ export function joinOffer(guild: Msg, player: Player, minimumLevel: number, cool
   return { label: direct ? "直接加入" : "申请加入", type: 1, blocked };
 }
 
-export function guildForm(name: string, sign: string, review: boolean, level: string, power: string) {
+export function guildForm(name: string, sign: string, review: boolean | number, level: string, power: string) {
   const guildName = name.trim();
   if (guildName && !/^[\p{L}\p{Nd}]{2,6}$/u.test(guildName)) throw new Error("名称需为 2–6 个字母、汉字或数字");
   const declaration = sign.trim();
@@ -102,7 +134,7 @@ export function guildForm(name: string, sign: string, review: boolean, level: st
   const thresholdPower = Number(power.trim());
   if (!/^\d+$/.test(level.trim()) || thresholdLevel < 1 || thresholdLevel > 200) throw new Error("入会等级需为 1–200");
   if (!/^\d+$/.test(power.trim()) || thresholdPower > 0xffffffff) throw new Error("请输入有效的最低战力");
-  return { name: guildName, sign: declaration, apply_type: review ? 1 : 0, apply_lev: thresholdLevel, apply_power: thresholdPower };
+  return { name: guildName, sign: declaration, apply_type: Number(review), apply_lev: thresholdLevel, apply_power: thresholdPower };
 }
 
 export function donationState(frame: Msg, threshold: number, boxId: number) {

@@ -1,20 +1,19 @@
 import type { App } from "./app";
 import { Feed, runFight } from "./battleflow";
 import { buildBattleScene } from "./battlescene";
-import { hasFile } from "./cdn";
-import { chapterMap } from "./design";
-import { int, rows, str } from "./guildmodel";
-
-export const GUILD_FORM = 4;
-const GUILD_COMBAT = 9;
+import { GUILD_BOSS_COMBAT, GUILD_FORM, int, rows, str, type GuildArt } from "./guildmodel";
 
 export function guildBattle(app: App) {
   const { session, windows } = app;
-  const sceneWindow = windows.define("battle", parent => buildBattleScene(parent), scene => {
-    scene.stop();
-    scene.show(false);
-  });
-  return async (bossId: number) => {
+  let sceneWindow: ReturnType<typeof makeScene>;
+  function makeScene(art: GuildArt) {
+    return windows.define("battle", parent => buildBattleScene(parent, "battle", art.units), scene => {
+      scene.stop();
+      scene.show(false);
+    });
+  }
+  return async (bossId: number, art: GuildArt) => {
+    sceneWindow ??= makeScene(art);
     const [scene, form] = await Promise.all([
       sceneWindow.front(), session.request(11211, { type: GUILD_FORM }, 11211),
     ]);
@@ -28,12 +27,11 @@ export function guildBattle(app: App) {
       accepted = true;
       const map = (await feed.take([20000])).msg;
       const opening = (await feed.take([20027])).msg;
-      if (int(opening.combat_type) !== GUILD_COMBAT) throw new Error("公会 Boss 战斗数据有误");
-      const id = int(map.combat_map);
-      const backdrop = `bg/battle/${id}`;
-      const mapId = hasFile(`${backdrop}/b_bg.webp`) || (hasFile(`${backdrop}/m_bg.webp`) && hasFile(`${backdrop}/map_bg.webp`))
-        ? id : chapterMap(0);
-      return await runFight(session, feed, scene, opening, mapId, 21309);
+      if (int(map.combat_type) !== GUILD_BOSS_COMBAT || int(opening.combat_type) !== GUILD_BOSS_COMBAT) {
+        throw new Error("公会 Boss 战斗数据有误");
+      }
+      // BattleController.curBattleResId resolves non-campaign fights through BattleBgData.data_info.
+      return await runFight(session, feed, scene, opening, art.battleMap, 21309);
     } catch (err) {
       if (!accepted) throw err;
       // The server committed the attempt before playback. End the stream when the client could
