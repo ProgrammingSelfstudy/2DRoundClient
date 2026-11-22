@@ -2,6 +2,7 @@
 // a request and a push are the same frame), turns them into plain typed values and tells whoever watches a topic that it changed. A page
 // reads the store and watches its topic; it does not keep its own copy and nobody has to tell it to refresh.
 import type { Hero } from "./herocell";
+import { readGrowthHero, removedHeroIds } from "./herogrowthrules";
 import type { City } from "./shared/city";
 import type { Msg } from "./shared/proto/codec";
 import type { Session } from "./shared/session";
@@ -37,9 +38,13 @@ export class Store {
     session.on(10306, m => this.set("role", () => { this.role = { ...this.role, power: num(m.power) }; }));
     session.on(11025, m => this.set("heroes", () => this.readHeroes(m)));
     session.on(11002, m => this.set("heroes", () => { // one hero changed (level, break): replace it in the list
-      const h = { partner_id: num(m.partner_id), bid: num(m.bid), lev: num(m.lev), star: num(m.star), power: num(m.power), break_lev: num(m.break_lev) };
+      const h = readGrowthHero(m);
       const i = this.heroes.findIndex(x => x.partner_id === h.partner_id);
       if (i >= 0) this.heroes[i] = h; else this.heroes.push(h);
+    }));
+    session.on(11006, m => this.set("heroes", () => {
+      const removed = removedHeroIds(m);
+      this.heroes = this.heroes.filter(h => !removed.has(h.partner_id));
     }));
     session.on(10500, m => this.set("bag", () => { this.items = slots(m); }));
     session.on(10501, m => this.set("bag", () => { this.equips = slots(m); }));
@@ -120,7 +125,7 @@ export class Store {
 
   private readHeroes(m: Msg) {
     const list = (m.partners as Msg[] | undefined) || [];
-    this.heroes = list.map(p => ({ partner_id: num(p.partner_id), bid: num(p.bid), lev: num(p.lev), star: num(p.star), power: num(p.power), break_lev: num(p.break_lev) }));
+    this.heroes = list.map(readGrowthHero);
     this.heroCap = num(m.num);
   }
 
