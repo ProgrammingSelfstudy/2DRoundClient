@@ -1,4 +1,4 @@
-import { Color, HorizontalTextAlignment, Label, Node, RichText, Sprite, SpriteAtlas, SpriteFrame } from "cc";
+import { Color, HorizontalTextAlignment, Label, Node, RichText, Sprite, SpriteAtlas, SpriteFrame, UITransform } from "cc";
 import { atlasFrame, hasFile, spriteFrame } from "./cdn";
 import { CELL, heroCellMaker, type Hero, type PartnerTable } from "./herocell";
 import { STAR_RECIPES } from "./herogrowthdata";
@@ -200,6 +200,8 @@ export async function buildHeroStarPanel(
     });
 
     const cardScale = 0.8, spacing = CELL * cardScale + 10;
+    const nameWidth = 128, nameHeight = 30, nameOffset = CELL / 2 + 20;
+    const hitHeight = CELL / 2 + nameOffset + nameHeight / 2;
     const groups = slots.map((slot, index) => {
       const specific = slot.kind === "specific";
       const name = specific ? partners.base[slot.id]?.[0] ?? String(slot.id) : `${slot.star}星英雄`;
@@ -210,7 +212,10 @@ export async function buildHeroStarPanel(
       portrait.setScale(cardScale, cardScale, 1);
       materialNode.addChild(portrait);
       portrait.getChildByName("lev")!.active = false;
-      uiLabel(portrait, "name", name, 0, -CELL / 2 - 20, 128, 30, 22, CARD_NAME);
+      uiLabel(portrait, "name", name, 0, -nameOffset, nameWidth, nameHeight, 22, CARD_NAME);
+      const hit = portrait.getComponent(UITransform)!;
+      hit.setContentSize(nameWidth, hitHeight);
+      hit.setAnchorPoint(0.5, 1 - CELL / (2 * hitHeight));
       const count = uiLabel(portrait, "count", "", 7.5, 35, 80, 32, 24, IVORY);
       count.horizontalAlign = HorizontalTextAlignment.RIGHT;
       count.enableOutline = true;
