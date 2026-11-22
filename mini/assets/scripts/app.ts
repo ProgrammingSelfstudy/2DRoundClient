@@ -11,6 +11,7 @@ export interface App {
   log: OperationLog;
   query: URLSearchParams; // the page's own ?key=value, for the dev conveniences
   toast(text: string): void;
+  ensureConnected(): Promise<void>;
 }
 
 // run what a tap started; what goes wrong (the server did not answer, a file did not load) is told to the player instead of being lost

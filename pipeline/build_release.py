@@ -30,19 +30,25 @@ from csb_tree import tree  # noqa: E402
 from skel_to_json import convert, convert_json  # noqa: E402
 
 LAYOUTS = {"boot": ["login/user_panel.csb"], "mainui": ["mainui/mainui_view.csb"],
+           "tips": ["tips/skill_tips.csb"],
            "backpack": ["backpack/backpack_window.csb", "backpack/goods_item.csb"],
-           "hero": ["hero/hero_bag_window.csb", "hero/hero_main_info_window.csb", "hero/hero_main_tab_train_panel.csb", "hero/hero_main_tab_equip_panel.csb", "hero/hero_tips_attr_panel.csb"], "herolibrary": ["hero/hero_library_main_window.csb", "hero/hero_library_main_item.csb", "hero/hero_library_info_window.csb"], "form": ["hero/form_go_fight_panel.csb"], "battle": ["battle/battle_mvp_view.csb", "battle/battle_fail_view.csb"], "battledrama": ["battle/battle_button_list.csb", "battledrama/battle_drama_quick_battle_windows.csb", "battledrama/battle_drama_hook_reward_windows.csb"]}  # group -> csb paths (under the recovered csb directory) shipped as layouts
+           "hero": ["hero/hero_bag_window.csb", "hero/hero_main_info_window.csb", "hero/hero_main_tab_train_panel.csb", "hero/hero_main_tab_equip_panel.csb", "hero/hero_tips_attr_panel.csb"], "herolibrary": ["hero/hero_library_main_window.csb", "hero/hero_library_main_item.csb", "hero/hero_library_info_window.csb"], "form": ["hero/form_go_fight_panel.csb"], "battle": ["battle/battle_mvp_view.csb", "battle/battle_fail_view.csb"], "battledrama": ["battle/battle_button_list.csb", "battle/battle_resources_collect.csb", "battledrama/battle_drama_quick_battle_windows.csb", "battledrama/battle_drama_hook_reward_windows.csb"]}  # group -> csb paths (under the recovered csb directory) shipped as layouts
 
 
 HERO_ATLAS = "resource/hero/hero.plist"
 EMPTY_FORMATION_CARD = "hero_info_21.png"
+MAINUI_AVATAR_RESOURCES = (
+    "resource/headcircle/txt_cn_headcircle_0.png",
+    "resource/num/battle_num.plist",
+    "resource/num/battle_num.png",
+)
 
 def group_of(path):
     if path.startswith("resource/login/"):
         return "boot"
     if path.startswith("resource/common/"):
         return "core-base"
-    if path.startswith("resource/mainui/"):
+    if path.startswith("resource/mainui/") or path in MAINUI_AVATAR_RESOURCES:
         return "mainui"
     if path.startswith("resource/backpack/"):
         return "backpack"
@@ -109,7 +115,7 @@ def logical_image(path, group):
     if group == "core-base":
         return "ui/common/" + name
     if group == "mainui":
-        return "ui/mainui/" + name
+        return f"ui/{path.split('/')[1]}/{name}"
     if group == "backpack":
         return "ui/backpack/" + name
     if group == "centerscene":
@@ -177,6 +183,24 @@ def main(assets, version, groups, out_dir=None):
     rep = f"{assets}/reports"
     audit = {r["name"].rsplit(".", 1)[0]: r for r in json.load(open(f"{rep}/audit.json"))["images"]}
     found = json.load(open(f"{rep}/resmap.json"))["found"]
+    if "mainui" in groups:
+        sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
+        from resource_hash import resource_hash
+        # PlayerHead and CommonNum select these assets at runtime, outside the mainui CSB.
+        found.update((resource_hash(path), path) for path in MAINUI_AVATAR_RESOURCES)
+    if "skillicon" in groups:
+        from hero_skill_info_table import table as hero_skill_info
+        sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
+        from resource_hash import resource_hash
+        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
+        skill_info = hero_skill_info(lua)
+        # PathTool.getSkillRes builds these names from the skill table. The first hero slot is the hidden normal attack.
+        visible_icons = {skill_info["k"][str(sid)][2] for slots in skill_info["h"].values() for sid in slots[1:]}
+        for icon in visible_icons:
+            path = f"resource/skillicon/{icon}.png"
+            digest = resource_hash(path)
+            if digest in audit:
+                found[digest] = path
     for g in groups:  # a battle background's layers have no entry in resmap (their names are built by the Lua), so look them up by hash
         if g.startswith("battlebg-"):
             sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
@@ -352,10 +376,8 @@ def main(assets, version, groups, out_dir=None):
         lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
         put("tables/hero_growth.json", json.dumps(hero_growth(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "hero", "partner_data.lua")
 
-    if "skillicon" in groups:  # each listed hero star's skills and what the skill page says of them
-        from hero_skill_info_table import table as skill_info
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
-        put("tables/hero_skill_info.json", json.dumps(skill_info(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "skillicon", "skill_data*.lua")
+    if "skillicon" in groups:
+        put("tables/hero_skill_info.json", json.dumps(skill_info, ensure_ascii=False, separators=(",", ":")).encode(), "json", "skillicon", "skill_data*.lua")
 
     if "icons-function" in groups:  # the level-opened function icons: id -> icon picture, row, order, name, level
         from functions_table import table as functions

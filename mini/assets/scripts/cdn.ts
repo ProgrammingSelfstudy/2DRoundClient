@@ -62,6 +62,7 @@ export function texture(logical: string): Promise<Texture2D> {
       });
     });
     pages.set(logical, p);
+    void p.catch(() => { if (pages.get(logical) === p) pages.delete(logical); });
   }
   return p;
 }
@@ -111,6 +112,7 @@ export function spriteFrame(logical: string): Promise<SpriteFrame> {
       return sf;
     });
     frames.set(logical, p);
+    void p.catch(() => { if (frames.get(logical) === p) frames.delete(logical); });
   }
   return p;
 }
@@ -129,7 +131,10 @@ const atlases = new Map<string, Promise<Atlas>>();
 // top-left of the frame, as Cocos Studio writes it); with it the frame stretches without distorting its corners.
 export async function atlasFrame(atlas: string, name: string, cap?: number[]): Promise<SpriteFrame> {
   let a = atlases.get(atlas);
-  if (!a) atlases.set(atlas, (a = loadJson<Atlas>(atlas)));
+  if (!a) {
+    atlases.set(atlas, (a = loadJson<Atlas>(atlas)));
+    void a.catch(() => { if (atlases.get(atlas) === a) atlases.delete(atlas); });
+  }
   const at = await a;
   const f = at.frames[name];
   if (!f) throw new Error(`${atlas} 里没有 ${name}`);

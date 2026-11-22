@@ -1,0 +1,14 @@
+{
+  "layouts": [
+    "voyage/voyage_main_window.csb",
+    "voyage/voyage_order_info.csb",
+    "voyage/voyage_order_item.csb"
+  ],
+  "resources": [
+    "resource/voyage/voyage.plist",
+    "resource/voyage/voyage.png",
+    "resource/bigbg/txt_cn_bigbg_22.png",
+    "resource/bigbg/bigbg_3.png"
+  ],
+  "models": []
+}

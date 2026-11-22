@@ -1,0 +1,18 @@
+{
+  "layouts": [
+    "SI4YKjtXKGfkpPZhfeZcJEE6b4gGZbox/onlinegift/onlinegift_windows.csb",
+    "SI4YKjtXKGfkpPZhfeZcJEE6b4gGZbox/hallows/hallows_task_window.csb"
+  ],
+  "resources": [
+    "resource/bigbg/action/txt_cn_online_gift.png",
+    "resource/bigbg/bigbg_68.jpg",
+    "resource/hallows/hallows.plist",
+    "resource/hallows/hallows.png",
+    "resource/skillicon/80100.png",
+    "resource/skillicon/80200.png",
+    "resource/skillicon/80300.png",
+    "resource/skillicon/80500.png",
+    "resource/skillicon/80700.png"
+  ],
+  "models": ["H21050", "H21070", "H21020", "H21010", "H21030", "E21050", "E21070", "E21020", "E21010", "E21030"]
+}

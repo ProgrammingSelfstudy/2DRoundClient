@@ -1,290 +1,527 @@
-// The formation window of the campaign: the original `hero/form_go_fight_panel` (FormGoFightPanel) in its main-line mode. Six positions stand on a
-// 3x3 grid, each on the cell its formation type gives; the heroes of the bag are listed below and tapping one puts it in the first free position (a
-// second tap, or a tap on the hero in its position, takes it out). "保存布阵" sends 11212, "开战" saves and then lets the caller start the fight.
-// Modes as in FormGoFightPanel.setShowTypeUI: opened from the stage's boss button (fight mode) it has one tab 队伍 and the fight button; opened from the
-// hero page (save mode) it has the tabs of data_partner_form (主线剧情, 竞技场防守, 冠军赛防守, 天梯赛防守) and 一键上阵 and 保存布阵.
-// The heroes stand on the pedestals as Spine models (createHeroSpine). Not built: the formation change (阵法) window, the halo, the elfin and the
-// artifact slots (they answer "not open"), dragging a hero between positions, the other tabs of the table.
-import { Color, Label, Mask, Node, Sprite, UIOpacity, UITransform, instantiate } from "cc";
-import { atlasFrame, hasFile, loadJson } from "./cdn";
-import { spineNode } from "./spine";
-import { CELL, Hero, PartnerTable, heroCellMaker } from "./herocell";
+// The hero formation dialog from hero/form_go_fight_panel. The hero page edits saved teams. The campaign saves its team before starting a fight.
+import { Color, Graphics, Label, Mask, Node, Sprite, UITransform, Vec3, instantiate, sp, type EventMouse, type EventTouch } from "cc";
+import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
+import { COMMON_ATLAS, FORM_ATLAS, FORMATIONS, buildFormationHallows, buildFormationHalo, buildFormationPicker, formDialog, formText, isTap } from "./formdialogs";
+import type { HallowsChoice, Halo, HaloRule } from "./formdialogs";
+import { CELL, heroCellMaker, type Hero, type PartnerTable } from "./herocell";
 import { listed } from "./herofilter";
-import { LNode, buildLayout, opaqueBase } from "./ui";
+import { INK, WHITE, uiImage, uiLabel, uiNode } from "./moduleui";
+import type { Msg } from "./shared/proto/codec";
+import { playSpine, setModel, spineData } from "./spine";
 import { dragScroll } from "./widgets";
-import { W, H } from "./design";
 
-export type Msg = { [key: string]: unknown };
-export interface Formation { kind: number; formation_type: number; slots: (Hero | null)[] } // kind: the 11211/11212 type of the tab; slots[0..5] are positions 1..6
-// data_partner_form: the tabs of the save mode (the first four rows of the table)
-const TABS = [{ kind: 0, name: "主线剧情" }, { kind: 1, name: "竞技场防守" }, { kind: 6, name: "冠军赛防守" }, { kind: 9, name: "天梯赛防守" }];
-interface Models { p: { [bidStar: string]: string } }
-
-// data_form_data of the client: for each formation type, the cell (1-9) each position 1-6 stands on; the server (formation.go) holds the same table
-const CELLS: { [type: number]: number[] } = {
-  1: [9, 7, 6, 4, 5, 2], 2: [1, 3, 4, 6, 8, 5], 3: [1, 2, 3, 5, 8, 9], 4: [2, 4, 5, 6, 8, 7], 5: [2, 5, 7, 8, 9, 4], 6: [1, 3, 5, 7, 8, 9],
-};
-const CELL_W = 134; // FormGoFightPanel.nine_position: cell c (1-9) is at x by column (1-3 right, 4-6 middle, 7-9 left) and y by row (1 low, 2 middle, 3 high)
-const nine = (c: number) => ({ x: [CELL_W, 0, -CELL_W][Math.floor((c - 1) / 3)], y: [-CELL_W + 50, 60, CELL_W + 60][(c - 1) % 3] });
-const MAX = 6, COLS = 5;
-
+export interface Formation { kind: number; formation_type: number; hallows_id: number; slots: (Hero | null)[] }
 export interface FormPanel {
   root: Node;
-  open(formation: Msg, heroes: Hero[], canFight?: boolean): void; // canFight false: the hero page's mode, save only (HeroConst.FormShowType.eFormSave)
+  open(formation: Msg, heroes: Hero[], fight?: () => Promise<void>): void;
+  setHeroes(heroes: Hero[]): void;
   close(): void;
-  onTab(f: (kind: number) => Promise<Msg>): void; // reads the formation of another tab (11211)
-  onSave(f: (f: Formation) => Promise<boolean>): void;
-  onFight(f: (f: Formation) => void): void;
+  onTab(f: (kind: number) => Promise<Msg>): void;
+  onSave(f: (formation: Formation) => Promise<boolean>): void;
+  onInspect(f: (hero: Hero, isOpen: () => boolean) => void): void;
+  onHallows(f: (refresh: boolean) => Promise<HallowsChoice[]>): void;
 }
 
-export async function buildFormPanel(canvas: Node, notify: (text: string) => void): Promise<FormPanel> {
-  const [win, table, models] = await Promise.all([loadJson<LNode>("layouts/hero/form_go_fight_panel.json"), loadJson<PartnerTable>("tables/partners.json"), loadJson<Models>("tables/battle_models.json")]);
-  const built = await buildLayout(win, canvas, {
-    // the team tabs (arena-like modes), the empty-list notice and "skip battle" belong to modes not built
-    hide: ["team_tab_btn", "no_vedio_image", "no_vedio_label", "txt_cn_common_notice_1", "checkbox"],
-  });
-  const root = built.root;
-  root.setPosition(-W / 2, -H / 2, 0);
-  // The layout's imgbox_1039 already draws the deck and both wooden frames.
-  opaqueBase(root, W, H);
-  root.active = false;
-  const node = (name: string) => built.byName.get(name)!;
+// The supported single-team tabs from data_partner_form.
+const TABS = [{ kind: 0, name: "主线剧情" }, { kind: 1, name: "竞技场防守" }, { kind: 6, name: "冠军赛防守" }, { kind: 9, name: "天梯赛防守" }];
+const COLS = 5, PITCH = 128, SLOT_COUNT = 6;
+const SLOT_HIT = 124;
+const nine = (cell: number) => ({ x: [134, 0, -134][Math.floor((cell - 1) / 3)], y: [-84, 60, 194][(cell - 1) % 3] });
+const MODEL_SCALE: Record<string, number> = {
+  H30121: 1.4, H30119: .8, H50022: .6, H30122: 1.2, H_taotu: .7, h_yutian: .6,
+  h_dahe: 1.3, pf_dakouzhenshen: 1.3, h_suolonghezhiguo: 1.3, h_apu: 1.25, h_guangyueshi: 1.25,
+};
+interface Models { p: Record<string, string> }
+interface FormData { positions: Record<string, number>; halos: Halo[]; icons: Record<string, [number, number[]]>; groups?: HaloRule[][] }
 
-  node("win_title").getComponent(Label)!.string = "英雄出战";
-  node("close_btn").on(Node.EventType.TOUCH_END, () => close());
-
-  // the original shows one of save/fight per mode (setShowTypeUI); the layout puts both near the middle, 一键上阵 beside the save button
-  const save = node("save_btn"), fight = node("fight_btn"), keyUp = node("key_up_btn");
-  save.getChildByName("label")!.getComponent(Label)!.string = "保存布阵";
-  fight.getChildByName("label")!.getComponent(Label)!.string = "开 战";
-  keyUp.getChildByName("label")!.getComponent(Label)!.string = "一键上阵";
-  const saveX = save.position.x;
-
-  // the side buttons: formation change, halo, artifact (点击装配) and elfin (点击调整) — drawn, they answer "not open"
-  node("form_change_btn").getChildByName("label")!.getComponent(Label)!.string = "更换";
-  node("equip_btn").getChildByName("label")!.getComponent(Label)!.string = "点击装配";
-  node("elfin_btn").getChildByName("label")!.getComponent(Label)!.string = "点击调整";
-  for (const n of ["form_change_btn", "halo_btn", "equip_btn", "elfin_btn"]) {
-    node(n).on(Node.EventType.TOUCH_END, () => notify(n === "form_change_btn" ? "阵法更换暂未开放" : "暂未开放"));
-  }
-
-  // power: CommonNum in the original, a label here at its place in power_click (24, 29)
-  const formPanel = node("form_panel");
-  const powerNode = new Node("power");
-  powerNode.layer = formPanel.layer;
-  powerNode.addComponent(UITransform).setContentSize(160, 40);
-  powerNode.getComponent(UITransform)!.setAnchorPoint(0, 0.5);
-  powerNode.setPosition(24 - 100, 29 - 20, 0);
-  const power = powerNode.addComponent(Label);
-  power.fontSize = 28;
-  power.lineHeight = 32;
-  power.horizontalAlign = Label.HorizontalAlign.LEFT;
-  power.overflow = Label.Overflow.NONE;
-  power.enableOutline = true;
-  power.outlineColor = new Color(40, 20, 10, 255);
-  power.outlineWidth = 2;
-  node("power_click").addChild(powerNode);
-  node("pos_tips").getComponent(Label)!.string = "从列表选择英雄，长按英雄可查看英雄详细信息";
-
+export async function buildFormPanel(canvas: Node, notify: (text: string) => void, roleLevel = () => 1): Promise<FormPanel> {
+  const configPath = "tables/formation_ui.json";
+  const [dialog, table, models, config, checkmark, blankEquip] = await Promise.all([
+    formDialog(canvas, "layouts/hero/form_go_fight_panel.json", 170, ["team_tab_btn", "checkbox", "elfin_btn"]),
+    loadJson<PartnerTable>("tables/partners.json"), loadJson<Models>("tables/battle_models.json"),
+    hasFile(configPath) ? loadJson<FormData>(configPath) : undefined,
+    atlasFrame(COMMON_ATLAS, "common_1043.png"), atlasFrame(COMMON_ATLAS, "common_1005.png"),
+  ]);
+  const { root, byName, shade } = dialog;
+  root.name = "formation_panel";
+  const node = (name: string) => byName.get(name)!;
   const stage = node("fight_hero_node");
-  const bars = [1, 2, 3, 4, 5, 6].map(i => stage.getChildByName(`hero_info_21_${i}`)!); // the pedestal under each position
-  const slotLayer = new Node("slots");
-  slotLayer.layer = stage.layer;
-  stage.addChild(slotLayer);
-  slotLayer.setSiblingIndex(0);
-
-  // tapping a hero takes it out of its position, or puts it in the first free one
-  const toggle = (h: Hero) => {
-    const i = slots.findIndex(s => s?.partner_id === h.partner_id);
-    if (i >= 0) { slots[i] = null; redraw(); } else place(h);
-  };
-  const makeCell = heroCellMaker(table, stage.layer); // the cell of a hero without a model; the tap is the standing node's
-
-  let formationType = 1, kind = 0, everyone: Hero[] = [], campFilter = 0;
-  let slots: (Hero | null)[] = Array(MAX).fill(null);
-  let saveFn: (f: Formation) => Promise<boolean> = async () => true, fightFn: (f: Formation) => void = () => {};
+  const main = node("main_container");
+  const title = node("win_title"), closeButton = node("close_btn");
+  title.setSiblingIndex(main.children.length - 1);
+  closeButton.setSiblingIndex(main.children.length - 1);
+  formText(title, "英雄出战", 300, 26);
+  const tips = node("pos_tips");
+  formText(tips, "从列表选择英雄，长按英雄可查看英雄详细信息", 640, 24);
+  formText(node("no_vedio_label"), "暂无该类型英雄", 440, 24);
+  const emptyArt = node("no_vedio_image");
+  if (hasFile("bg/bigbg_3.webp")) {
+    const sprite = emptyArt.getComponent(Sprite) ?? emptyArt.addComponent(Sprite);
+    sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    sprite.spriteFrame = await spriteFrame("bg/bigbg_3.webp");
+  }
+  let picker: Awaited<ReturnType<typeof buildFormationPicker>> | undefined;
+  let hallows: Awaited<ReturnType<typeof buildFormationHallows>> | undefined;
+  let haloDialog: Awaited<ReturnType<typeof buildFormationHalo>> | undefined;
+  let revision = 0, pending = false, changingTab = false, campFilter = 0;
+  let everyone: Hero[] = [], team: Formation;
+  let startFight: (() => Promise<void>) | undefined;
+  const teams = new Map<number, Formation>();
+  let saveFn: (f: Formation) => Promise<boolean> = async () => false;
   let tabFn: (kind: number) => Promise<Msg> = async () => ({});
-
-  const current = (): Formation => ({ kind, formation_type: formationType, slots: slots.slice() });
-
-  // the hero list below: a clipped viewport and a content node dragged inside it, as on the hero page
-  const view = node("lay_scrollview");
-  const vt = view.getComponent(UITransform)!;
-  view.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
-  const content = new Node("content");
-  content.layer = view.layer;
-  content.addComponent(UITransform).setContentSize(vt.width, 0);
-  view.addChild(content);
-  const scroll = dragScroll(view, content, "y");
-  const listMaker = heroCellMaker(table, view.layer, toggle);
-
-  const place = (h: Hero) => {
-    const i = slots.findIndex(s => s === null);
-    if (i < 0) return notify("上阵英雄已满");
-    slots[i] = h;
-    redraw();
+  let inspect: (hero: Hero, isOpen: () => boolean) => void = () => {};
+  let hallowsFn: (refresh: boolean) => Promise<HallowsChoice[]> = async () => [];
+  const interactive = () => root.activeInHierarchy && !pending && !changingTab;
+  const stillOpen = (version: number) => () => root.activeInHierarchy && revision === version;
+  const close = () => {
+    ++revision;
+    root.active = false;
+    picker?.close();
+    hallows?.close();
+    haloDialog?.close();
   };
+  shade.on(Node.EventType.TOUCH_END, close);
+  closeButton.on(Node.EventType.TOUCH_END, close);
 
-  // the formation icon of the change button: form_icon_<formation type> of the form atlas
-  const formIcon = node("form_change_btn").getChildByName("form_icon")!.getComponent(Sprite)!;
+  const save = node("save_btn"), fight = node("fight_btn"), keyUp = node("key_up_btn");
+  for (const [button, label] of [[save, "保存布阵"], [fight, "开 战"], [keyUp, "一键上阵"]] as const) {
+    formText(button.getChildByName("label")!, label, 150, 26, WHITE, 1);
+  }
+  const power = uiLabel(node("power_click"), "power", "", -76, 6, 180, 34, 25, new Color(255, 192, 99));
+  power.node.getComponent(UITransform)!.setAnchorPoint(0, .5);
+  power.horizontalAlign = Label.HorizontalAlign.LEFT;
+  power.isBold = true;
+  power.enableOutline = true;
+  power.outlineColor = new Color(131, 66, 33);
+  power.outlineWidth = 1.5;
 
-  // the hero stands on its pedestal as its battle_stand model (createHeroSpine puts it 10 right of and 40 below the cell's centre)
-  const standOf = (h: Hero, x: number, y: number): Node => {
-    const hit = new Node(`hero_${h.bid}`);
-    hit.layer = stage.layer;
-    hit.addComponent(UITransform).setContentSize(CELL, CELL * 1.3);
-    hit.setPosition(x, y, 0);
-    hit.on(Node.EventType.TOUCH_END, () => toggle(h));
-    const model = models.p[`${h.bid}_${h.star}`];
-    if (model && hasFile(`spine/hero/${model}/stand2.json`)) {
-      spineNode(`spine/hero/${model}/stand2`, "stand2", hit).then(sk => { if (hit.isValid) sk.node.setPosition(10, -40, 0); }, e => console.warn(`formation ${model}:`, (e as Error).message));
-    } else {
-      const c = makeCell(h); // a hero the release carries no model of stands as its head cell
-      c.setPosition(0, 40, 0);
-      hit.addChild(c);
-    }
-    return hit;
-  };
-
-  const redraw = () => {
-    slotLayer.removeAllChildren();
-    const cells = CELLS[formationType] ?? CELLS[1];
-    atlasFrame("ui/form/form.json", `form_icon_${formationType}.png`).then(sf => { if (formIcon.isValid) formIcon.spriteFrame = sf; }, () => {});
-    slots.forEach((hero, i) => {
-      const pedestal = bars[i];
-      pedestal.active = hero !== null;
-      if (!hero) return;
-      const p = nine(cells[i]);
-      pedestal.setPosition(p.x, p.y - 70, 0); // the pedestal stands 70 below its cell, as initFormationData sets it
-      slotLayer.addChild(standOf(hero, p.x, p.y));
-    });
-    power.string = String(slots.reduce((a, h) => a + (h?.power ?? 0), 0));
-    drawList();
-  };
-
-  const drawList = () => {
-    content.removeAllChildren();
-    const heroes = everyone
-      .filter(h => listed(table, h.bid))
-      .filter(h => campFilter === 0 || (table.base[String(h.bid)]?.[1] ?? 0) === campFilter)
-      .sort((a, b) => b.star - a.star || b.power - a.power || a.partner_id - b.partner_id);
-    const rows = Math.ceil(heroes.length / COLS);
-    const contentH = Math.max(vt.height, rows * CELL);
-    content.getComponent(UITransform)!.setContentSize(vt.width, contentH);
-    content.getComponent(UITransform)!.setAnchorPoint(0.5, 1);
-    const x0 = -((COLS - 1) * CELL) / 2;
-    heroes.forEach((h, i) => {
-      const c = listMaker(h);
-      c.setPosition(x0 + (i % COLS) * CELL, -CELL / 2 - Math.floor(i / COLS) * CELL, 0);
-      // a hero already in a position is dimmed in the list
-      if (slots.some(s => s?.partner_id === h.partner_id)) c.addComponent(UIOpacity).opacity = 110;
-      content.addChild(c);
-    });
-    const top = vt.height / 2;
-    scroll.range(top, top + Math.max(0, contentH - vt.height));
-    content.setPosition(0, top, 0);
-  };
-
-  // the camp filter: the ring moves onto the tapped camp and the list shows that camp only
-  const camp = node("camp_node");
-  const ring = camp.getChildByName("img_select")!;
-  [0, 1, 2, 3, 4, 5, 7].forEach(c => {
-    const b = camp.getChildByName(`camp_btn${c}`)!;
-    b.on(Node.EventType.TOUCH_END, () => {
-      campFilter = c;
-      ring.setPosition(b.position.x - 0.5, b.position.y + 1, 0);
-      drawList();
-    });
-  });
-
-  // the tabs: a clone of the layout's cell per tab, the selected one shows select_img (updateCellByIndexTabBtn)
-  const tabBox = node("tab_btn");
-  const tabCell = tabBox.getChildByName("tab_btn_1")!;
-  let tabs: { cell: Node; kind: number }[] = [];
-  const mark = () => tabs.forEach(t => {
-    t.cell.getChildByName("select_img")!.active = t.kind === kind;
-    t.cell.getChildByName("normal_img")!.active = t.kind !== kind;
-  });
-  let loadSeq = 0;
-  const drawTabs = (list: { kind: number; name: string }[]) => {
-    for (const t of tabs) t.cell.destroy();
-    tabs = list.map((t, i) => {
-      const cell = instantiate(tabCell);
-      cell.active = true;
-      cell.setPosition(tabCell.position.x + i * 135 - 0, tabCell.position.y, 0);
-      cell.getChildByName("label")!.getComponent(Label)!.string = t.name;
-      cell.getChildByName("red_point")!.active = false;
-      cell.on(Node.EventType.TOUCH_END, async () => {
-        if (t.kind === kind) return;
-        const seq = ++loadSeq;
-        let reply: Msg;
-        try { reply = await tabFn(t.kind); } catch (e) { return notify((e as Error).message); }
-        if (seq !== loadSeq) return; // a later tap won
-        load(reply, t.kind);
+  const change = node("form_change_btn");
+  const formIcon = change.getChildByName("form_icon")!.getComponent(Sprite)!;
+  formText(change.getChildByName("label")!, "更换", 84, 21, WHITE, 1);
+  const formIcons = await Promise.all(FORMATIONS.map((_, i) => atlasFrame(FORM_ATLAS, `form_icon_${i + 1}.png`)));
+  change.on(Node.EventType.TOUCH_END, async () => {
+    if (!interactive()) return;
+    pending = true;
+    const isOpen = stillOpen(revision);
+    try {
+      picker ??= await buildFormationPicker(canvas, notify);
+      if (isOpen()) picker.open(team.formation_type, roleLevel(), type => {
+        team.formation_type = type;
         redraw();
       });
-      tabBox.addChild(cell);
-      return { cell, kind: t.kind };
-    });
-    mark();
-  };
+    } catch (e) { if (isOpen()) notify((e as Error).message); }
+    finally { if (isOpen()) pending = false; }
+  });
 
-  // 11211: pos_info [{pos, id}] with the partner ids of the positions
-  const load = (formation: Msg, k: number) => {
-    kind = k;
-    formationType = Number(formation.formation_type) || 1;
-    slots = Array(MAX).fill(null);
-    const placed = (formation.pos_info as Msg[] | undefined) || [];
-    for (const p of placed) {
-      const pos = Number(p.pos), h = everyone.find(x => x.partner_id === Number(p.id));
-      if (h && pos >= 1 && pos <= MAX) slots[pos - 1] = h;
+  const halo = node("halo_btn");
+  const haloSprite = halo.getComponent(Sprite)!;
+  const defaultHalo = hasFile("ui/campicon/campicon_1000.webp") ? await spriteFrame("ui/campicon/campicon_1000.webp") : haloSprite.spriteFrame;
+  const haloLabel = formText(halo.getChildByName("label")!, "阵型", 88, 21, WHITE, 1);
+  const haloCounts = await Promise.all([[0, 27], [0, -27], [21, -21]].map(async ([x, y], i) => {
+    const badge = await uiImage(halo, `halo_count_${i + 1}`, COMMON_ATLAS, i ? "common_90089.png" : "common_90088.png", x, y);
+    const count = uiLabel(halo, `count_${i + 1}`, "", x - 1, y, 24, 23, 20, WHITE);
+    if (i === 2) badge.angle = 45;
+    return { badge, count };
+  }));
+  let haloRows: Halo[] = [];
+  let haloIcon = 0;
+  function updateHalo() {
+    const counts = new Map<number, number>();
+    for (const h of team.slots) {
+      const camp = h && table.base[h.bid]?.[1];
+      if (camp) counts.set(camp, (counts.get(camp) ?? 0) + 1);
     }
-    mark();
-  };
+    const matches = config?.halos.filter(row => row.pos_info.every(([camp, count]) => counts.get(camp) === count)) ?? [];
+    haloRows = matches.filter(row => !matches.some(match => match.id === row.condition));
+    const key = haloRows.map(row => row.id).sort((a, b) => a - b).slice(0, 3).map(id => String(id).padStart(2, "0")).join("");
+    const [icon, countLabels] = config?.icons[String(Number(key))] ?? [1000, []];
+    haloCounts.forEach(({ badge, count }, i) => {
+      badge.active = count.node.active = (countLabels[i] ?? 0) > 0;
+      count.string = String(countLabels[i] ?? "");
+    });
+    haloLabel.node.active = icon === 1000;
+    if (icon === haloIcon) return;
+    haloIcon = icon;
+    haloSprite.spriteFrame = defaultHalo;
+    const file = `ui/campicon/campicon_${icon}.webp`;
+    if (icon !== 1000 && hasFile(file)) void spriteFrame(file).then(frame => {
+      if (haloSprite.isValid && haloIcon === icon) haloSprite.spriteFrame = frame;
+    }, () => {});
+  }
+  halo.on(Node.EventType.TOUCH_END, async () => {
+    if (!interactive()) return;
+    pending = true;
+    const isOpen = stillOpen(revision);
+    try {
+      haloDialog ??= await buildFormationHalo(canvas, config?.groups ?? []);
+      if (isOpen()) haloDialog.open(haloRows);
+    } catch (e) { if (isOpen()) notify((e as Error).message); }
+    finally { if (isOpen()) pending = false; }
+  });
 
-  // 一键上阵: the strongest heroes not yet in a position fill the empty ones
+  const equip = node("equip_btn");
+  equip.getComponent(UITransform)!.setContentSize(96, 96);
+  const item = equip.getComponent(Sprite) ?? equip.addComponent(Sprite);
+  item.sizeMode = Sprite.SizeMode.CUSTOM;
+  item.spriteFrame = blankEquip;
+  const plus = await uiImage(equip, "add", COMMON_ATLAS, "common_90026.png", 0, 0, 50, 51);
+  const itemIcon = uiNode(equip, "hallows_icon", 0, 0, 88, 88).addComponent(Sprite);
+  itemIcon.sizeMode = Sprite.SizeMode.CUSTOM;
+  const equipLabel = formText(equip.getChildByName("label")!, "点击装配", 112, 21, INK);
+  const equipPos = equipLabel.node.position;
+  equipLabel.node.setPosition(equipPos.x, -56, 0);
+  let hallowsChoices: HallowsChoice[] = [];
+  function updateHallows() {
+    const id = team.hallows_id, choice = hallowsChoices.find(h => h.id === id);
+    equipLabel.string = id ? "点击更换" : "点击装配";
+    plus.active = !id;
+    itemIcon.spriteFrame = null;
+    const file = `icons/item/${choice?.icon}.webp`;
+    if (choice?.icon && hasFile(file)) void spriteFrame(file).then(frame => {
+      if (itemIcon.isValid && team.hallows_id === id) itemIcon.spriteFrame = frame;
+    }, () => {});
+  }
+  equip.on(Node.EventType.TOUCH_END, async () => {
+    if (!interactive()) return;
+    const isOpen = stillOpen(revision);
+    pending = true;
+    try {
+      hallowsChoices = await hallowsFn(true);
+      if (!isOpen()) return;
+      hallows ??= await buildFormationHallows(canvas);
+      await hallows.open(hallowsChoices, team.hallows_id, id => { team.hallows_id = id; updateHallows(); }, isOpen);
+    } catch (e) { if (isOpen()) notify((e as Error).message); }
+    finally { if (isOpen()) pending = false; }
+  });
+
+  // `TOUCH_CANCEL` is also how Creator delivers a finger lifted outside its original hitbox.
+  // A drag that ends over another slot moves or swaps the hero, and only a short stationary press is a tap.
+  function heroPress(n: Node, read: () => Hero | null, onTap: (h: Hero) => void, drag?: { move(event: EventTouch): void; end(event: EventTouch): void }) {
+    let touch: number | null = null, pressed: Hero | null = null, moved = false, held = false, version = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    n.on(Node.EventType.TOUCH_START, (event: EventTouch) => {
+      if (version !== revision) { clearTimeout(timer); touch = null; }
+      if (touch !== null || !interactive()) return;
+      pressed = read();
+      if (!pressed) return;
+      touch = event.getID();
+      version = revision;
+      moved = held = false;
+      timer = setTimeout(() => {
+        if (version !== revision || !n.activeInHierarchy || !interactive() || !pressed) return;
+        held = true;
+        inspect(pressed, stillOpen(version));
+      }, 600);
+    });
+    n.on(Node.EventType.TOUCH_MOVE, (event: EventTouch) => {
+      if (touch !== event.getID() || version !== revision || held || !interactive()) return;
+      if (!moved && isTap(event, 17)) return;
+      moved = true;
+      clearTimeout(timer);
+      drag?.move(event);
+    });
+    const finish = (event: EventTouch, cancelled: boolean) => {
+      if (touch !== event.getID()) return;
+      clearTimeout(timer);
+      touch = null;
+      if (version === revision && interactive() && !held && pressed) {
+        if (moved && drag) drag.end(event);
+        else if (!moved && !cancelled && isTap(event, 17)) onTap(pressed);
+      }
+      pressed = null;
+    };
+    n.on(Node.EventType.TOUCH_END, (event: EventTouch) => finish(event, false));
+    n.on(Node.EventType.TOUCH_CANCEL, (event: EventTouch) => finish(event, true));
+    n.once(Node.EventType.NODE_DESTROYED, () => clearTimeout(timer));
+  }
+
+  const makeCell = heroCellMaker(table, root.layer, undefined, true);
+  const stageTransform = stage.getComponent(UITransform)!;
+  const local = (p: { x: number; y: number }) => stageTransform.convertToNodeSpaceAR(new Vec3(p.x, p.y, 0));
+  const positions = Array.from({ length: SLOT_COUNT }, (_, index) => {
+    const bar = stage.getChildByName(`hero_info_21_${index + 1}`)!;
+    const hit = uiNode(stage, `slot_${index + 1}`, 0, 0, SLOT_HIT, SLOT_HIT);
+    return { bar, hit, mount: undefined as Node | undefined, hero: null as Hero | null };
+  });
+  const moving = uiNode(stage, "moving_hero", 0, 0, 0, 0);
+  positions.forEach((pos, index) => heroPress(pos.hit, () => team.slots[index], toggle, {
+    move(event) {
+      if (!pos.mount) return;
+      pos.mount.parent = moving;
+      const p = local(event.getUILocation());
+      const start = local(event.getUIStartLocation());
+      pos.mount.setPosition(pos.hit.position.x + p.x - start.x - 1, pos.hit.position.y + p.y - start.y - 67, 0);
+    },
+    end(event) {
+      const p = local(event.getUILocation());
+      const target = positions.findIndex(({ hit }) => Math.abs(hit.position.x - p.x) <= SLOT_HIT / 2 && Math.abs(hit.position.y - p.y) <= SLOT_HIT / 2);
+      if (target >= 0 && target !== index) [team.slots[index], team.slots[target]] = [team.slots[target], team.slots[index]];
+      redraw();
+    },
+  }));
+
+  function createStand(h: Hero, bar: Node): Node {
+    const mount = uiNode(bar, `standing_${h.partner_id}`, -1, 3, 0, 0);
+    const portrait = makeCell(h);
+    portrait.setScale(.76, .76, 1);
+    portrait.setPosition(0, 56, 0);
+    mount.addChild(portrait);
+    const model = models.p[`${h.bid}_${h.star}`];
+    const path = `spine/hero/${model}/stand2`;
+    if (model && hasFile(`${path}.json`)) void spineData(path).then(data => {
+      if (!mount.isValid) return;
+      const host = uiNode(mount, "spine", 0, 0, 0, 0);
+      const scale = MODEL_SCALE[model] ?? 1;
+      host.setScale(scale, scale, 1);
+      const skeleton = host.addComponent(sp.Skeleton);
+      setModel(skeleton, data);
+      playSpine(skeleton, "stand2", true);
+      portrait.destroy();
+    }).catch(e => console.warn(`formation ${model}:`, (e as Error).message));
+    return mount;
+  }
+
+  const view = node("lay_scrollview");
+  const vt = view.getComponent(UITransform)!;
+  vt.setContentSize(640, 270);
+  view.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
+  const top = vt.height / 2;
+  const content = uiNode(view, "content", 0, top, 0, 0);
+  const scroll = dragScroll(view, content, "y");
+  const selectedCards = new Map<number, Node>();
+  const tabs: { cell: Node; kind: number }[] = [];
+  let lastScroll = top;
+  view.on(Node.EventType.MOUSE_WHEEL, (event: EventMouse) => {
+    const y = Math.min(lastScroll, Math.max(top, content.position.y - event.getScrollY()));
+    content.setPosition(0, y, 0);
+  });
+
+  function byStar(a: Hero, b: Hero) {
+    return b.star - a.star || b.power - a.power || b.lev - a.lev || (table.base[b.bid]?.[4] ?? 0) - (table.base[a.bid]?.[4] ?? 0) || a.partner_id - b.partner_id;
+  }
+  function updateChecks() {
+    const selected = new Set(team.slots.map(h => h?.partner_id));
+    selectedCards.forEach((mark, id) => { mark.active = selected.has(id); });
+  }
+  function drawList(reset: boolean) {
+    content.children.slice().forEach(n => n.destroy());
+    selectedCards.clear();
+    const candidates = everyone.filter(h => listed(table, h.bid) && (!campFilter || table.base[h.bid]?.[1] === campFilter)).sort(byStar);
+    emptyArt.active = node("no_vedio_label").active = candidates.length === 0;
+    if (candidates.length === 0 && !emptyArt.getComponent(Sprite)?.spriteFrame) emptyArt.active = false;
+    candidates.forEach((h, i) => {
+      const cell = makeCell(h);
+      const x = (i % COLS - (COLS - 1) / 2) * PITCH, y = -4 - (Math.floor(i / COLS) + .5) * PITCH;
+      cell.setScale(.9, .9, 1);
+      cell.setPosition(x, y, 0);
+      const mark = uiNode(cell, "selected", 0, 0, CELL, CELL);
+      const dim = mark.addComponent(Graphics);
+      dim.fillColor = new Color(0, 0, 0, 150);
+      dim.rect(-CELL / 2, -CELL / 2, CELL, CELL);
+      dim.fill();
+      const icon = uiNode(mark, "check", 0, 0, 43, 45).addComponent(Sprite);
+      icon.spriteFrame = checkmark;
+      selectedCards.set(h.partner_id, mark);
+      content.addChild(cell);
+      heroPress(cell, () => h, toggle);
+    });
+    lastScroll = top + Math.max(0, Math.ceil(candidates.length / COLS) * PITCH + 8 - vt.height);
+    scroll.range(top, lastScroll);
+    content.setPosition(0, reset ? top : Math.min(lastScroll, content.position.y), 0);
+    updateChecks();
+  }
+
+  function redraw() {
+    const cells = FORMATIONS[team.formation_type - 1].cells;
+    formIcon.spriteFrame = formIcons[team.formation_type - 1];
+    positions.forEach((pos, i) => {
+      const p = nine(cells[i]), h = team.slots[i];
+      pos.bar.setPosition(p.x, p.y - 70, 0);
+      pos.hit.setPosition(p.x, p.y, 0);
+      pos.hit.active = !!h;
+      if (pos.hero !== h) {
+        pos.mount?.destroy();
+        pos.mount = h ? createStand(h, pos.bar) : undefined;
+        pos.hero = h;
+      } else if (pos.mount?.parent === moving) {
+        pos.mount.parent = pos.bar;
+        pos.mount.setPosition(-1, 3, 0);
+      }
+    });
+    // Draw farthest to nearest so feet, models and their shadows stay in the same depth order.
+    const depth = positions.slice().sort((a, b) => b.bar.position.y - a.bar.position.y);
+    depth.forEach(p => p.bar.setSiblingIndex(stage.children.length - 1));
+    moving.setSiblingIndex(stage.children.length - 1);
+    depth.forEach(p => p.hit.setSiblingIndex(stage.children.length - 1));
+    power.string = String(team.slots.reduce((sum, h) => sum + (h?.power ?? 0), 0));
+    updateChecks();
+    updateHalo();
+    updateHallows();
+    tabs.forEach(tab => {
+      tab.cell.getChildByName("select_img")!.active = tab.kind === team.kind;
+      tab.cell.getChildByName("normal_img")!.active = tab.kind !== team.kind;
+    });
+  }
+
+  function preferredPosition(h: Hero, slots: (Hero | null)[]) {
+    const preference = config?.positions[h.bid] ?? 1;
+    const cells = FORMATIONS[team.formation_type - 1].cells;
+    if (preference === 3) {
+      for (let i = slots.length - 1; i >= 0; --i) if (!slots[i]) return i;
+    }
+    if (preference === 2) {
+      const middle = slots.findIndex((hero, i) => !hero && Math.ceil(cells[i] / 3) === 2);
+      if (middle >= 0) return middle;
+    }
+    return slots.indexOf(null);
+  }
+  function toggle(h: Hero) {
+    const index = team.slots.findIndex(s => s?.partner_id === h.partner_id);
+    if (index >= 0) team.slots[index] = null;
+    else {
+      if (team.slots.some(s => s?.bid === h.bid)) { notify("同一英雄不可重复上阵"); return; }
+      const pos = preferredPosition(h, team.slots);
+      if (pos < 0) { notify("上阵人数已满"); return; }
+      team.slots[pos] = h;
+    }
+    redraw();
+  }
   keyUp.on(Node.EventType.TOUCH_END, () => {
-    const free = slots.map((s, i) => (s ? -1 : i)).filter(i => i >= 0);
-    if (!free.length) return notify("上阵英雄已满");
-    const rest = everyone.filter(h => listed(table, h.bid) && !slots.some(s => s?.partner_id === h.partner_id)).sort((a, b) => b.power - a.power || a.partner_id - b.partner_id);
-    if (!rest.length) return notify("没有可上阵的英雄");
-    free.forEach((pos, n) => { if (rest[n]) slots[pos] = rest[n]; });
+    if (!interactive()) return;
+    const candidates = everyone.filter(h => listed(table, h.bid)).sort((a, b) => b.power - a.power || byStar(a, b));
+    if (!candidates.length) { notify("没有英雄"); return; }
+    const slots: (Hero | null)[] = Array(SLOT_COUNT).fill(null);
+    const bids = new Set<number>();
+    for (const hero of candidates) {
+      if (bids.has(hero.bid)) continue;
+      const pos = preferredPosition(hero, slots);
+      if (pos < 0) break;
+      bids.add(hero.bid);
+      slots[pos] = hero;
+    }
+    team.slots = slots;
     redraw();
   });
 
-  save.on(Node.EventType.TOUCH_END, async () => {
-    if (!slots.some(Boolean)) return notify("至少上阵一名英雄");
-    if (await saveFn(current())) notify("保存成功");
-  });
-  fight.on(Node.EventType.TOUCH_END, () => {
-    if (!slots.some(Boolean)) return notify("至少上阵一名英雄");
-    fightFn(current());
-  });
+  const camps = node("camp_node");
+  const ring = camps.getChildByName("img_select")!;
+  function selectCamp(camp: number) {
+    campFilter = camp;
+    const b = camps.getChildByName(`camp_btn${camp}`)!;
+    ring.setPosition(b.position.x - .5, b.position.y + 1, 0);
+    drawList(true);
+  }
+  for (const camp of [0, 1, 2, 3, 4, 5, 7]) {
+    camps.getChildByName(`camp_btn${camp}`)!.on(Node.EventType.TOUCH_END, () => {
+      if (interactive() && camp !== campFilter) selectCamp(camp);
+    });
+  }
 
-  const close = () => { root.active = false; };
+  function readTeam(formation: Msg, kind: number): Formation {
+    const type = Number(formation.formation_type);
+    const slots: (Hero | null)[] = Array(SLOT_COUNT).fill(null);
+    const roster = new Map(everyone.map(h => [h.partner_id, h]));
+    const placed = (formation.pos_info ?? []) as Msg[];
+    for (const { pos, id } of placed) {
+      const i = Number(pos) - 1;
+      if (i >= 0 && i < SLOT_COUNT) slots[i] = roster.get(Number(id)) ?? null;
+    }
+    const result = { kind, formation_type: FORMATIONS[type - 1] ? type : 1, hallows_id: Number(formation.hallows_id) || 0, slots };
+    teams.set(kind, result);
+    return result;
+  }
+  const tabBox = node("tab_btn");
+  const tabCell = tabBox.getChildByName("tab_btn_1")!;
+  const tabFrames = await Promise.all([
+    atlasFrame(COMMON_ATLAS, "common_1012.png", [23, 14, 1, 15]), atlasFrame(COMMON_ATLAS, "common_1011.png", [22, 15, 1, 42]),
+  ]);
+  function drawTabs() {
+    tabs.splice(0).forEach(t => t.cell.destroy());
+    const data = startFight ? [{ kind: team.kind, name: "队伍" }] : TABS;
+    data.forEach(({ kind, name }, i) => {
+      const cell = instantiate(tabCell);
+      cell.name = `formation_tab_${kind}`;
+      cell.active = true;
+      const width = startFight ? 150 : 160;
+      const half = width / 2;
+      cell.setPosition(half + i * width, tabCell.position.y, 0);
+      cell.getComponent(UITransform)!.setContentSize(width, 61);
+      ["normal_img", "select_img"].forEach((name, i) => {
+        const bg = cell.getChildByName(name)!;
+        bg.getComponent(UITransform)!.setContentSize(width, 61);
+        bg.getComponent(Sprite)!.type = Sprite.Type.SLICED;
+        bg.getComponent(Sprite)!.spriteFrame = tabFrames[i];
+      });
+      formText(cell.getChildByName("label")!, name, width - 18, 27, new Color(233, 240, 255), 2.5);
+      cell.getChildByName("red_point")!.active = false;
+      cell.on(Node.EventType.TOUCH_END, async () => {
+        if (!interactive() || kind === team.kind) return;
+        changingTab = true;
+        const isOpen = stillOpen(revision);
+        try {
+          let next = teams.get(kind);
+          if (!next) {
+            const reply = await tabFn(kind);
+            if (!isOpen()) return;
+            next = readTeam(reply, kind);
+          }
+          team = next;
+          redraw();
+        } catch (e) { if (isOpen()) notify((e as Error).message); }
+        finally { if (isOpen()) changingTab = false; }
+      });
+      tabBox.addChild(cell);
+      tabs.push({ cell, kind });
+    });
+  }
+
+  const submit = async () => {
+    if (!interactive()) return;
+    if (!team.slots.some(Boolean)) { notify("至少需要上阵一个英雄"); return; }
+    pending = true;
+    const isOpen = stillOpen(revision);
+    const battle = startFight;
+    try {
+      if (!(await saveFn(team)) || !isOpen()) return;
+      if (battle) { close(); await battle(); }
+      else notify("保存布阵成功");
+    } catch (e) { if (battle || isOpen()) notify((e as Error).message); }
+    finally { if (isOpen()) pending = false; }
+  };
+  save.on(Node.EventType.TOUCH_END, submit);
+  fight.on(Node.EventType.TOUCH_END, submit);
 
   return {
-    root,
-    open(formation, heroes, canFight = true) {
-      // setShowTypeUI: fight mode has the fight button only, save mode the save button and 一键上阵
-      fight.active = canFight;
-      save.active = !canFight;
-      keyUp.active = !canFight;
-      fight.setPosition(saveX, fight.position.y, 0); // alone: in the middle
-      keyUp.setPosition(205, keyUp.position.y, 0); // together: 一键上阵 left, 保存布阵 right
-      save.setPosition(485, save.position.y, 0);
+    root, close,
+    open(formation, heroes, onFight) {
+      ++revision;
+      pending = changingTab = false;
+      teams.clear();
       everyone = heroes;
-      campFilter = 0;
-      const first = camp.getChildByName("camp_btn0")!;
-      ring.setPosition(first.position.x - 0.5, first.position.y + 1, 0);
-      load(formation, Number(formation.type) || 0);
-      drawTabs(canFight ? [{ kind: 0, name: "队伍" }] : TABS);
+      startFight = onFight;
+      team = readTeam(formation, Number(formation.type) || 0);
+      fight.active = !!onFight;
+      save.active = keyUp.active = !onFight;
+      selectCamp(0);
+      drawTabs();
       redraw();
       root.active = true;
+      const isOpen = stillOpen(revision);
+      void hallowsFn(false).then(choices => {
+        if (isOpen()) { hallowsChoices = choices; updateHallows(); }
+      }, () => {});
     },
-    close,
+    setHeroes(heroes) {
+      if (!root.activeInHierarchy) return;
+      everyone = heroes;
+      const roster = new Map(heroes.map(h => [h.partner_id, h]));
+      teams.forEach(t => { t.slots = t.slots.map(h => h && roster.get(h.partner_id) || null); });
+      drawList(false);
+      redraw();
+    },
     onTab(f) { tabFn = f; },
     onSave(f) { saveFn = f; },
-    onFight(f) { fightFn = f; },
+    onInspect(f) { inspect = f; },
+    onHallows(f) { hallowsFn = f; },
   };
 }

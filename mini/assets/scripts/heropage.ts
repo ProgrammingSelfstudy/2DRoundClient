@@ -2,23 +2,25 @@
 // layout of its own): a quality frame by star, the head picture, the camp badge, level and stars. The grid scrolls by dragging.
 import { Color, Label, Mask, Node, Sprite, UITransform } from "cc";
 import { loadJson, spriteFrame } from "./cdn";
-import { CELL, Hero, PartnerTable, heroCellMaker } from "./herocell";
+import { type CatalogGrowth, Hero, PartnerTable, catalogEntry, heroCellMaker } from "./herocell";
 import { listed } from "./herofilter";
 import { LNode, buildLayout, opaqueBase } from "./ui";
 import { dragScroll } from "./widgets";
 import { W, H } from "./design";
 
-const COLS = 5, LIB_COLS = 4, LIB_STEP = 150; // the library tab: four to a row, wider apart
-interface Growth { star: { [key: string]: number } } // hero_growth.json: "bid_star" -> the level cap of that star
+// HeroBagWindow lays out 119-square cards in four 150-wide slots.
+const COLUMNS = 4, COLUMN_WIDTH = 150;
+const HERO_ROW_HEIGHT = 136, HERO_VERTICAL_INSET = 4;
+type LibraryTap = (bid: number, star: number) => void;
 
-export interface HeroPage { root: Node; setHeroes(list: Hero[], capacity?: number): void; show(on: boolean): void; onHero(f: (h: Hero) => void): void; onEmbattle(f: () => void): void; onTab(f: (index: number) => void): void; onLibraryHero(f: (bid: number, star: number) => void): void; setLibrary(on: boolean): void }
+export interface HeroPage { root: Node; setHeroes(list: Hero[], capacity?: number): void; show(on: boolean): void; onHero(f: (h: Hero) => void): void; onEmbattle(f: () => void): void; onTab(f: (index: number) => void): void; onLibraryHero(f: LibraryTap): void; setLibrary(on: boolean): void }
 
 export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
   let everyone: Hero[] = [], cap: number | undefined, campFilter = 0;
-  let tapLibraryHero: (bid: number, star: number) => void = () => {}, library = false;
+  let tapLibraryHero: LibraryTap = () => {}, library = false;
   let tapHero: (h: Hero) => void = () => {}, embattle = () => {}, tapTab: (index: number) => void = () => {};
   let renderHeroes = () => {}; // set once the grid code below exists; the camp buttons are wired before that
-  const [win, table, growth] = await Promise.all([loadJson<LNode>("layouts/hero/hero_bag_window.json"), loadJson<PartnerTable>("tables/partners.json"), loadJson<Growth>("tables/hero_growth.json")]);
+  const [win, table, growth] = await Promise.all([loadJson<LNode>("layouts/hero/hero_bag_window.json"), loadJson<PartnerTable>("tables/partners.json"), loadJson<CatalogGrowth>("tables/hero_growth.json")]);
   const built = await buildLayout(win, canvas, {
     // the empty-state notice, the library button (the original hides it too), the divider and the overlay panel stay hidden
     hide: ["no_vedio_label", "no_vedio_image", "library_btn", "img_line", "con_panel"],
@@ -95,13 +97,18 @@ export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
   const count = built.byName.get("item_buy_panel")?.getChildByName("label")?.getComponent(Label);
 
   // draw the heroes of the chosen camp (0: all), strongest first; the count under the grid is of the whole bag, as in the original
-  const place = (nodes: Node[], cols: number, step: number) => {
-    const rows = Math.ceil(nodes.length / cols);
-    const contentH = Math.max(vt.height, rows * step);
+  const place = (nodes: Node[], rowHeight: number, verticalInset = 0) => {
+    const rows = Math.ceil(nodes.length / COLUMNS);
+    const contentH = Math.max(vt.height, rows * rowHeight + 2 * verticalInset);
     content.getComponent(UITransform)!.setContentSize(vt.width, contentH);
     content.getComponent(UITransform)!.setAnchorPoint(0.5, 1);
-    const x0 = -((cols - 1) * step) / 2;
-    nodes.forEach((c, i) => { c.setPosition(x0 + (i % cols) * step, -step / 2 - Math.floor(i / cols) * step, 0); content.addChild(c); });
+    const x0 = -((COLUMNS - 1) * COLUMN_WIDTH) / 2;
+    const y0 = -verticalInset - rowHeight / 2;
+    nodes.forEach((cell, i) => {
+      const column = i % COLUMNS, row = Math.floor(i / COLUMNS);
+      cell.setPosition(x0 + column * COLUMN_WIDTH, y0 - row * rowHeight, 0);
+      content.addChild(cell);
+    });
     const top = vt.height / 2;
     scroll.range(top, top + Math.max(0, contentH - vt.height));
     content.setPosition(0, top, 0);
@@ -115,11 +122,11 @@ export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
       .filter(h => listed(table, h.bid) && h.row[1] === campFilter)
       .sort((a, b) => a.row[2] - b.row[2] || a.row[4] - b.row[4] || a.bid - b.bid)
       .map(h => {
-        const c = libCell({ partner_id: 0, bid: h.bid, lev: growth.star[`${h.bid}_${h.row[2]}`] ?? 0, star: h.row[2], power: 0 });
+        const c = libCell(catalogEntry(growth, h.bid, h.row[2]).hero);
         if (!owned.has(h.bid)) for (const sp of c.getComponentsInChildren(Sprite)) sp.grayscale = true;
         return c;
       });
-    place(nodes, LIB_COLS, LIB_STEP);
+    place(nodes, COLUMN_WIDTH);
   };
   const render = () => {
     if (library) { renderLibrary(); return; }
@@ -128,7 +135,7 @@ export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
       .filter(h => listed(table, h.bid))
       .filter(h => campFilter === 0 || (table.base[String(h.bid)]?.[1] ?? 0) === campFilter)
       .sort((a, b) => b.star - a.star || b.power - a.power || a.partner_id - b.partner_id);
-    place(heroes.map(h => makeCell(h)), COLS, CELL); // content hangs from the top of the viewport; scrolling moves it up by at most the overflow
+    place(heroes.map(h => makeCell(h)), HERO_ROW_HEIGHT, HERO_VERTICAL_INSET);
     if (count) count.string = cap ? `${everyone.length}/${cap}` : String(everyone.length);
   };
   renderHeroes = render;

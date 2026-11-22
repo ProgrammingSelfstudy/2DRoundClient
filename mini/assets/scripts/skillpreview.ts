@@ -7,26 +7,11 @@ import type { PartnerTable } from "./herocell";
 import type { OperationLog } from "./operationlog";
 import { PREVIEW_ACTOR, previewCasts, previewOpening } from "./skillplan";
 import type { Fx } from "./skillplan";
+import { previewSkills } from "./skillcatalog";
+import type { HeroSkills, PreviewSkill as Skill, SkillInfo } from "./skillcatalog";
 import { afterSpineFrame } from "./spine";
 import { opaqueBase } from "./ui";
 import { dragScroll } from "./widgets";
-
-interface HeroSkills {
-  h: { [heroStar: string]: [string, number[]] };
-  k: { [skill: string]: [string, number[]] };
-  a?: { [skill: string]: [string, number[]] };
-}
-interface SkillInfo {
-  h: { [heroStar: string]: number[] };
-  k: { [skill: string]: [string, string, string, number, string] };
-}
-interface Skill {
-  id: number;
-  name: string;
-  description: string;
-  passive: boolean;
-  effects: number[];
-}
 
 const BTN_W = 300, BTN_H = 84, GAP = 14;
 const INK = new Color(255, 240, 213, 255);
@@ -117,28 +102,6 @@ export async function buildSkillPreview(parent: Node, log?: OperationLog): Promi
   };
   button(header, "preview_back", "返回", 242, 0, 142, close);
 
-  const skillsOf = (bid: number, star: number): Skill[] => {
-    let key = `${bid}_${star}`;
-    while (!info.h[key] && !table.h[key] && star > 1) key = `${bid}_${--star}`;
-    const ids = info.h[key] ?? table.h[key]?.[1] ?? [];
-    const skills: Skill[] = [];
-    for (const id of ids) {
-      const meta = info.k[String(id)];
-      const row = table.a?.[String(id)] ?? table.k[String(id)];
-      const name = meta?.[0] ?? row?.[0];
-      if (!name) continue;
-      const passive = meta?.[3] === 1;
-      skills.push({ id, name, description: meta?.[1] ?? "", passive, effects: passive ? [] : row?.[1] ?? [] });
-
-      // The original sends the other rank of 亡者戏 as its own skill when Zoro is in Asura form.
-      if (bid === 70501 && id >= 541301 && id <= 541305) {
-        const variant = table.a?.[String(id + 10)];
-        if (variant?.[1].length) skills.push({ id: id + 10, name: "亡者戏（阿修罗形态）", description: "", passive: false, effects: variant[1] });
-      }
-    }
-    return skills;
-  };
-
   const showDescription = (skill: Skill, grid: Node) => {
     grid.active = false;
     const panel = box(content, "preview_description", W / 2, 255, W - 44, 390, PAPER);
@@ -218,7 +181,7 @@ export async function buildSkillPreview(parent: Node, log?: OperationLog): Promi
       scene.stop();
       clear(content);
       const name = partners.base[String(bid)]?.[0] ?? String(bid);
-      const skills = skillsOf(bid, star);
+      const skills = previewSkills(table, info, bid, star);
       title.string = `${name} · 技能预览`;
       status.string = "正在加载预览";
       root.active = true;
@@ -226,7 +189,7 @@ export async function buildSkillPreview(parent: Node, log?: OperationLog): Promi
         await scene.start(previewOpening(fx, bid, star, name, skills.map(skill => skill.effects)), chapterMap(1));
         if (generation !== token) return;
         scene.show(true);
-        status.string = scene.isPlaceholder(PREVIEW_ACTOR) ? "暂无可用模型" : "";
+        status.string = scene.isPlaceholder(PREVIEW_ACTOR) ? "暂无可用模型" : "纯动画预览 · 点选即可播放";
         render(skills, generation);
       } catch (e) {
         if (generation !== token) return;

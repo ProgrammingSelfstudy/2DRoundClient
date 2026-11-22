@@ -28,13 +28,14 @@ function fitView() {
   frameStyle(wider);
 }
 
-// On a wide window the canvas is clipped to the centred portrait column with rounded corners, the rest shows a dark page background;
+// On a wide window the canvas is clipped to the centred portrait column, the rest shows a dark page background;
 // on a phone-shaped window there is nothing to clip. The column is as wide as the design at the window's height (100vh * 720/1280).
 function frameStyle(wider: boolean) {
   const canvasEl = document.getElementById("GameCanvas");
   if (!canvasEl) return;
   document.body.style.backgroundColor = wider ? "#14141c" : "";
-  canvasEl.style.clipPath = wider ? "inset(0 calc((100% - 100vh * 0.5625) / 2) round 28px)" : "none";
+  // The top HUD reaches the corners of the game area, including the VIP badge.
+  canvasEl.style.clipPath = wider ? "inset(0 calc((100% - 100vh * 0.5625) / 2) round 0 0 28px 28px)" : "none";
 }
 
 director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
@@ -86,16 +87,26 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
   }
 
   const sock = new GameSocket();
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let authenticated = false;
+  const stopHeartbeat = () => { clearInterval(heartbeat); heartbeat = undefined; };
   sock.onState = state => {
     if (state === "open") log.record("connected");
     else if (state === "error") log.record("connectionError");
-    else if (state.startsWith("closed")) log.record("disconnected");
+    else if (state.startsWith("closed")) { authenticated = false; stopHeartbeat(); log.record("disconnected"); }
   };
   const session = new Session(sock);
+  const startHeartbeat = () => {
+    authenticated = true;
+    stopHeartbeat();
+    heartbeat = setInterval(() => {
+      try { session.send(1169); } catch { authenticated = false; stopHeartbeat(); }
+    }, 30000);
+  };
   const store = new Store(session);
   let windows: Windows | null = null; // set while the city is being built
   let disposeFeedback: (() => void) | undefined;
-  canvas.once(Node.EventType.NODE_DESTROYED, () => disposeFeedback?.());
+  canvas.once(Node.EventType.NODE_DESTROYED, () => { stopHeartbeat(); disposeFeedback?.(); });
   // The server names the gateway (an https page must use wss, and the gateway is on another host than the page there); without a
   // name it is the page's own host on 8802, which is the LAN set-up.
   const url = rel?.wsUrl || `ws://${location.hostname}:8802/ws`;
@@ -126,6 +137,7 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
         if (state === "fail") page.setStatus(resume ? "登录已过期，请重新输入密码" : `${name}：${detail ?? ""}`, true);
         else if (state === "doing") page.setStatus(resume ? "自动登录中…" : `${name}…`);
       }, resume?.token);
+      startHeartbeat();
       try {
         localStorage.setItem("account", acct);
         // the token, never the password: a reload logs in with it again (see tryResume)
@@ -137,11 +149,35 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
       page.setStatus(`${store.role.name}  Lv${store.role.lev}  战力 ${store.role.power}　英雄 ${city.partners.length}　任务 ${city.quests.length}`);
       windows = new Windows(canvas);
       const tips = windows.layer("tip");
-      const app: App = { session, store, windows, log, query: q, toast: text => toast(tips, text) };
+      let reconnecting: Promise<void> | undefined;
+      const ensureConnected = async () => {
+        if (reconnecting) return reconnecting;
+        if (authenticated) return;
+        toast(tips, "正在恢复游戏连接…");
+        reconnecting = (async () => {
+          try {
+            const restored = await enterGame(session, url, acct, "", () => {}, entered.token);
+            if (restored.rid !== entered.rid || restored.srv_id !== entered.srv_id) {
+              throw new Error("角色已变更");
+            }
+            store.load(await loadMainCity(session, () => {}));
+            startHeartbeat();
+          } catch {
+            authenticated = false;
+            throw new Error("连接未恢复，请检查网络或重新登录");
+          }
+        })().finally(() => { reconnecting = undefined; });
+        return reconnecting;
+      };
+      const app: App = { session, store, windows, log, query: q, ensureConnected, toast: text => toast(tips, text) };
       await enterCity(app);
       log.record("city");
       disposeFeedback?.();
       disposeFeedback = mountFeedback({
+        hideTrigger: () => !!(app.windows.layer("full").getChildByName("summon_page")?.activeInHierarchy ||
+          app.windows.layer("full").getChildByName("star_tower_page")?.activeInHierarchy ||
+          app.windows.layer("popup").getChildByName("formation_panel")?.activeInHierarchy),
+        isGameOverlayOpen: () => ["popup", "full"] .some(layer => app.windows.layer(layer as "popup" | "full").children.some(n => n.activeInHierarchy)),
         snapshot: () => log.snapshot(),
         submit: submitFeedback,
         draftKey: `2dround.feedback.${entered.srv_id}.${entered.rid}`,
@@ -149,6 +185,7 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
       windows = null; // the game stands: nothing to take down
       page.hide(); // the login page gives way to the main city
     } catch (e) {
+      stopHeartbeat();
       log.record("loginFailed");
       console.warn(`login flow: ${(e as Error).stack ?? e}`);
       // the failing step is already on the page; a saved login the server refused is not tried again

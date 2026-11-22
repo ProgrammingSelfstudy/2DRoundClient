@@ -2,23 +2,24 @@
 // window's own background, the hero's model (Spine, when the release carries it), name, camp, stars and power, and the attribute list the
 // server sends in 11063 in the tab area, or the hero's skills (name, picture, text) from the client's own table. The other tabs (equipment, talent)
 // have no page yet.
-import { BlockInputEvents, Color, Graphics, HorizontalTextAlignment, Label, Mask, Node, Sprite, SpriteFrame, UITransform, VerticalTextAlignment } from "cc";
+import { BlockInputEvents, Color, Graphics, HorizontalTextAlignment, Label, Mask, Node, Sprite, UITransform, VerticalTextAlignment, sp } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout, opaqueBase } from "./ui";
 import { dragScroll } from "./widgets";
 import { W, H } from "./design";
-import { spineNode } from "./spine";
+import { playSpine, setModel, spineData } from "./spine";
+import { type CatalogGrowth, catalogEntry } from "./herocell";
+import type { SkillInfo } from "./skillcatalog";
 
 export interface HeroInfo { partner_id: number; bid: number; lev: number; star: number; power: number; break_lev?: number }
 type Attrs = { [key: string]: unknown };
 interface PartnerTable { base: { [bid: string]: [string, number, number] }; head: { [key: string]: number } }
 interface Models { p: { [key: string]: string } }
-// hero_skill_info.json: the skills of a hero star in slot order, and per skill: name, text, picture, passive (0 or 1), note on how it opens
-interface SkillInfo { h: { [heroStar: string]: number[] }; k: { [skill: string]: [string, string, string, number, string] } }
+type SkillTap = (id: number, info: SkillInfo, locked: boolean, source: Node) => void;
 
 // hero_growth.json (hero_growth_table.py): lev = the items each level costs, brach = "type_breakid_break" -> level cap, extra condition, open skill slots,
 // base = bid -> career, break id, position text, star = "bid_star" -> level cap of that star
-interface Growth { lev: number[][][]; brach: { [key: string]: [number, number, number] }; base: { [bid: string]: [number, number, string] }; star: { [key: string]: number } }
+interface Growth extends CatalogGrowth { lev: number[][][]; brach: { [key: string]: [number, number, number] }; base: { [bid: string]: [number, number, string] } }
 const CAREER: { [type: number]: string } = { 0: "无", 2: "法师", 3: "战士", 4: "坦克", 5: "辅助" }; // HeroConst.CareerName
 const COMMON = "ui/common/common.json";
 const GOLD_TITLE = new Color(255, 232, 170, 255); // the headings of the attribute window
@@ -35,7 +36,7 @@ const ATTRS: [string, string][] = [
 const PERCENT = new Set(["crit_rate", "crit_ratio", "hit_magic", "dodge_magic", "hit_rate", "dodge_rate", "dam", "res", "cure", "be_cure", "tenacity", "dam_p", "dam_s", "res_p", "res_s"]);
 const shown = (key: string, v: number) => (PERCENT.has(key) ? `${v / 10}%` : String(v));
 
-export interface HeroDetail { root: Node; open(h: HeroInfo, attrs: Attrs | null): void; setAssets(a: { coin: number; heroExp: number }): void; setAttrs(partnerId: number, attrs: Attrs): void; close(): void; onClose(f: () => void): void; onLevelUp(f: (h: HeroInfo) => void): void; onPreview(f: (h: HeroInfo) => void): void; onSwitch(f: (dir: number, from: HeroInfo) => void): void; onNotice(f: (text: string) => void): void }
+export interface HeroDetail { root: Node; open(h: HeroInfo, attrs: Attrs | null): void; openCatalog(bid: number, star: number): void; setAssets(a: { coin: number; heroExp: number }): void; setAttrs(partnerId: number, attrs: Attrs): void; close(): void; onClose(f: () => void): void; onLevelUp(f: (h: HeroInfo) => void): void; onPreview(f: (h: HeroInfo) => void): void; onSkill(f: SkillTap): void; onSwitch(f: (dir: number, from: HeroInfo) => void): void; onNotice(f: (text: string) => void): void }
 
 export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   const [win, table, models, skills, trainTree, growth, items, equipTree, attrTree] = await Promise.all([
@@ -111,6 +112,13 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
 
   const lay = node("lay_hero");
   const modelNode = node("mode_node");
+  const portrait = new Node("spine");
+  portrait.layer = modelNode.layer;
+  portrait.addComponent(UITransform);
+  const skeleton = portrait.addComponent(sp.Skeleton);
+  portrait.setPosition(0, -240, 0);
+  portrait.active = false;
+  modelNode.addChild(portrait);
   const starNode = node("star_node");
   const campIcon = node("camp_icon").getComponent(Sprite)!;
   const nameLabel = node("name").getComponent(Label)!;
@@ -220,7 +228,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   fold(false);
   const drawAttrs = (attrs: Attrs | null, bid: number) => {
     ATTR_KEYS.forEach((keys, pi) => keys.forEach((key, i) => {
-      attrNode(`attr_panel_${pi + 1}`).getChildByName(`attr_label${i + 1}`)!.getComponent(Label)!.string = attrs && attrs[key] !== undefined ? shown(key, Number(attrs[key])) : "-";
+      attrNode(`attr_panel_${pi + 1}`).getChildByName(`attr_label${i + 1}`)!.getComponent(Label)!.string = attrs ? shown(key, Number(attrs[key] ?? 0)) : "-";
     }));
     const base = growth.base[String(bid)];
     const career = CAREER[base?.[0] ?? 4] ?? "无", camp = CAMP_NAME[table.base[String(bid)]?.[1] ?? 0] ?? "无";
@@ -408,8 +416,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     tp("advanced_node").addChild(st);
     stars.push(sp);
   }
-  const lit: { [k: string]: SpriteFrame } = {};
-  Promise.all([atlasFrame("ui/hero/hero.json", "hero_info_1.png"), atlasFrame("ui/hero/hero.json", "hero_info_2.png")]).then(([a, b]) => { lit.on = a; lit.off = b; }, () => {});
+  const [litStar, emptyStar] = await Promise.all([atlasFrame("ui/hero/hero.json", "hero_info_1.png"), atlasFrame("ui/hero/hero.json", "hero_info_2.png")]);
 
   // what the level button does and shows (updateInfo / updateCostInfo): the cap of the hero's break step, the cost of up to five levels it can pay
   // (one level from 60), "升X级" or "升 级", a cap reached with a next break "进阶", and the "满级" mark when nothing more is open
@@ -421,7 +428,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     let cap = step?.[0] ?? 0;
     if (!next) cap = Math.max(cap, growth.star[`${h.bid}_${h.star}`] ?? 0);
     levelLabel2.string = `${h.lev}/${cap}`;
-    stars.forEach((sp, i) => { sp.spriteFrame = (i < brk ? lit.on : lit.off) ?? null; });
+    stars.forEach((sp, i) => { sp.spriteFrame = i < brk ? litStar : emptyStar; });
     const own = h.partner_id !== 0;
     let money: number[][] = [];
     let k = 0;
@@ -469,59 +476,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   // the slot 1 normal attack is not shown; the skill_container is 630 wide and the icons sit 116 apart, centred
   const skillRow = tp("skill_container");
   const skillNodes: Node[] = [];
-  // tapping a skill icon opens that one skill's tip above the icon, as the original does: picture, name and level, type, text, and the gold line of how
-  // it opens; a tap anywhere closes it. (The original also shows cooldown/release rounds and the state explanation; the client table has neither.)
-  let skillTip: Node | null = null;
-  const showSkillTip = (id: number, anchor: Node) => {
-    skillTip?.destroy();
-    const [name, text, icon, passive, note] = skills!.k[String(id)];
-    const TW = 600, textW = 470, lines = Math.max(1, Math.ceil(text.length / 21));
-    const TH = 130 + lines * 28 + (note ? 34 : 0);
-    const tip = new Node("skill_tip");
-    tip.layer = root.layer;
-    tip.addComponent(UITransform).setContentSize(W, H);
-    tip.setPosition(W / 2, H / 2, 0);
-    tip.on(Node.EventType.TOUCH_END, () => { tip.destroy(); if (skillTip === tip) skillTip = null; });
-    const at = root.getComponent(UITransform)!.convertToNodeSpaceAR(anchor.worldPosition);
-    const cy = at.y + 59.5 * 0.8 + 16 + TH / 2; // the tip's centre, in the root's space (the tip node's centre is at H / 2)
-    const box = new Node("box");
-    box.layer = root.layer;
-    box.addComponent(UITransform).setContentSize(TW, TH);
-    const g = box.addComponent(Graphics);
-    g.fillColor = new Color(52, 40, 32, 240);
-    g.roundRect(-TW / 2, -TH / 2, TW, TH, 12);
-    g.fill();
-    g.strokeColor = new Color(120, 96, 70, 255);
-    g.lineWidth = 3;
-    g.roundRect(-TW / 2, -TH / 2, TW, TH, 12);
-    g.stroke();
-    tip.addChild(box);
-    const lev = id % 100 || 1;
-    const pic = new Node("icon");
-    pic.layer = root.layer;
-    pic.addComponent(UITransform).setContentSize(96, 96);
-    pic.setPosition(-TW / 2 + 70, TH / 2 - 70, 0);
-    const ps = pic.addComponent(Sprite);
-    ps.sizeMode = Sprite.SizeMode.CUSTOM;
-    if (icon && hasFile(`icons/skill/${icon}.webp`)) spriteFrame(`icons/skill/${icon}.webp`).then(sf => { if (ps.isValid) ps.spriteFrame = sf; }, () => {});
-    box.addChild(pic);
-    const put = (l: Label, top: number) => { l.node.getComponent(UITransform)!.setAnchorPoint(0, 1); l.node.setPosition(-TW / 2 + 140, TH / 2 - top, 0); return l; };
-    const white = (l: Label) => { l.color = new Color(255, 255, 255, 255); l.enableOutline = false; return l; };
-    white(put(label(box, `${name}  Lv.${lev}`, 0, 0, HorizontalTextAlignment.LEFT, 26, textW), 24));
-    const kind = white(put(label(box, `类型：${passive ? "被动技能" : "主动技能"}`, 0, 0, HorizontalTextAlignment.LEFT, 22, textW), 66));
-    kind.color = new Color(150, 220, 120, 255);
-    const body = white(put(label(box, text, 0, 0, HorizontalTextAlignment.LEFT, 22, textW), 108));
-    body.overflow = Label.Overflow.RESIZE_HEIGHT;
-    body.lineHeight = 28;
-    if (note) {
-      const n = put(label(box, note, 0, 0, HorizontalTextAlignment.LEFT, 20, textW), 108 + lines * 28 + 6);
-      n.color = new Color(248, 194, 60, 255);
-      n.enableOutline = false;
-    }
-    box.setPosition(0, cy - H / 2, 0);
-    root.addChild(tip);
-    skillTip = tip;
-  };
+  let skillTap: SkillTap = () => {};
   const drawSkillIcons = (h: HeroInfo) => {
     skillNodes.forEach(n => n.destroy());
     skillNodes.length = 0;
@@ -560,59 +515,71 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
       bs.sizeMode = Sprite.SizeMode.RAW;
       atlasFrame(COMMON, "common_2018.png").then(sf => { if (bs.isValid) bs.spriteFrame = sf; }, () => {});
       item.addChild(badge);
-      const num = label(item, String(id % 100 || 1), 8 - 59.5, 107 - 59.5, HorizontalTextAlignment.CENTER, 20, 30);
+      const level = skills!.t?.[id]?.level ?? (id % 100 || 1);
+      const num = label(item, String(level), 8 - 59.5, 107 - 59.5, HorizontalTextAlignment.CENTER, 20, 30);
       num.color = new Color(100, 50, 35, 255);
       num.enableOutline = false;
       const locked = i + 2 > open; // the slot number is the position in the star's skill list, the normal attack being 1
       if (locked) for (const sp of [fs, ps, bs]) sp.grayscale = true;
-      item.on(Node.EventType.TOUCH_END, () => showSkillTip(id, item));
+      item.on(Node.EventType.TOUCH_END, () => skillTap(id, skills!, locked, item));
       skillRow.addChild(item);
       skillNodes.push(item);
     });
   };
 
-  const close = () => { root.active = false; closeFn(); };
+  const close = () => { shownHero = null; root.active = false; closeFn(); };
   node("close_btn").on(Node.EventType.TOUCH_END, close);
 
-  return {
-    root,
-    open(h, attrs) {
-      current = h.partner_id;
-      shownHero = h;
-      const base = table.base[String(h.bid)];
-      nameLabel.string = base?.[0] ?? String(h.bid);
-      powerLabel.string = String(h.power);
-      for (const name of ["left_btn", "right_btn"]) node(name).active = h.partner_id !== 0; // a library card is not in a list of yours
-      equipBuilt.root.active = h.partner_id !== 0; // and wears nothing
-      atlasFrame(COMMON, `${CAMP[base?.[1] ?? 0] ?? "common_90071"}.png`).then(sf => { if (campIcon.isValid) campIcon.spriteFrame = sf; }, () => {});
-      // stars: 5 along a row, 30 apart, centred on star_node
-      starNode.removeAllChildren();
-      const n = Math.min(5, Math.max(1, h.star));
-      for (let i = 0; i < n; i++) {
-        const s = new Node("star");
-        s.layer = starNode.layer;
-        s.addComponent(UITransform).setContentSize(28, 28);
-        s.setPosition((i - (n - 1) / 2) * 30, 0, 0);
-        const sp = s.addComponent(Sprite);
-        sp.sizeMode = Sprite.SizeMode.CUSTOM;
-        atlasFrame(COMMON, "common_90074.png").then(sf => { if (sp.isValid) sp.spriteFrame = sf; }, () => {});
-        starNode.addChild(s);
-      }
-      // the model: only the heroes whose Spine the release carries show one
-      modelNode.removeAllChildren();
-      const model = models.p[`${h.bid}_${h.star}`];
-      // the original (HeroMainInfoWindow.updateSpine) plays the model's "show" action, a large pose, from 240 below the node; stand2 is the fallback
+  function open(h: HeroInfo, attrs: Attrs | null) {
+    attrPopup.active = false;
+    current = h.partner_id;
+    shownHero = h;
+    const base = table.base[String(h.bid)];
+    nameLabel.string = base?.[0] ?? String(h.bid);
+    powerLabel.string = String(h.power);
+    for (const name of ["left_btn", "right_btn"]) node(name).active = h.partner_id !== 0; // a library card is not in a list of yours
+    equipBuilt.root.active = h.partner_id !== 0; // and wears nothing
+    atlasFrame(COMMON, `${CAMP[base?.[1] ?? 0] ?? "common_90071"}.png`).then(sf => { if (campIcon.isValid) campIcon.spriteFrame = sf; }, () => {});
+    // stars: 5 along a row, 30 apart, centred on star_node
+    starNode.removeAllChildren();
+    const n = Math.min(5, Math.max(1, h.star));
+    for (let i = 0; i < n; i++) {
+      const s = new Node("star");
+      s.layer = starNode.layer;
+      s.addComponent(UITransform).setContentSize(28, 28);
+      s.setPosition((i - (n - 1) / 2) * 30, 0, 0);
+      const sp = s.addComponent(Sprite);
+      sp.sizeMode = Sprite.SizeMode.CUSTOM;
+      atlasFrame(COMMON, "common_90074.png").then(sf => { if (sp.isValid) sp.spriteFrame = sf; }, () => {});
+      starNode.addChild(s);
+    }
+    portrait.active = false;
+    const model = models.p[`${h.bid}_${h.star}`];
+    if (model) {
       const pose = hasFile(`spine/hero/${model}/show.json`) ? "show" : "stand2";
-      if (model) spineNode(`spine/hero/${model}/${pose}`, pose, modelNode).then(sk => sk.node.setPosition(0, -240, 0), e => console.warn(`hero info ${model}:`, (e as Error).message));
-      shownBid = h.bid;
-      drawAttrs(attrs, h.bid);
-      drawBase(attrs);
-      drawTrain(h);
-      drawSkillIcons(h);
-      drawSkills(h.bid, h.star);
-      curBid = h.bid;
-      curStar = h.star;
-      root.active = true;
+      spineData(`spine/hero/${model}/${pose}`).then(data => {
+        if (shownHero !== h || !portrait.isValid) return;
+        setModel(skeleton, data);
+        playSpine(skeleton, pose, true);
+        portrait.active = true;
+      }).catch(e => console.warn(`hero info ${model}:`, (e as Error).message));
+    }
+    shownBid = h.bid;
+    drawAttrs(attrs, h.bid);
+    drawBase(attrs);
+    drawTrain(h);
+    drawSkillIcons(h);
+    drawSkills(h.bid, h.star);
+    curBid = h.bid;
+    curStar = h.star;
+    root.active = true;
+  }
+
+  return {
+    root, open,
+    openCatalog(bid, star) {
+      const { hero, attrs } = catalogEntry(growth, bid, star);
+      open(hero, attrs);
     },
     setAttrs(partnerId, attrs) { if (partnerId === current) { drawAttrs(attrs, shownBid); drawBase(attrs); } },
     setAssets(a) { wealth = a; if (root.active && shownHero) drawTrain(shownHero); },
@@ -620,6 +587,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     onClose(f) { closeFn = f; },
     onLevelUp(f) { levelUpFn = f; },
     onPreview(f) { previewFn = f; },
+    onSkill(f) { skillTap = f; },
     onSwitch(f) { switchFn = f; },
     onNotice(f) { noticeFn = f; },
   };

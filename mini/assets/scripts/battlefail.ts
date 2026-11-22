@@ -1,12 +1,10 @@
-// The defeat window of a campaign fight: the original `battle/battle_fail_view` (BattleFailView), opened when the server's 13016 says the fight was lost.
-// A dark band over the field with the title, "失败，不要气馁，…", "当前战斗：剧情副本", a confirm button and the 10-second countdown that also confirms.
-// Left out for now: the title's Spine effect (104; the title is plain text), the "变强小助手" button and the improvement entries it names, the
-// "back to the mode" button and the damage statistics window.
+// The original `battle/battle_fail_view` layout, shared by campaign and tower defeats.
+// The tower supplies a statistics action and pauses the confirmation countdown while the report is open.
 import { Color, Graphics, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment } from "cc";
 import { atlasFrame, loadJson } from "./cdn";
 import { LNode, buildLayout, blockInput } from "./ui";
 
-export interface FailWindow { root: Node; open(): Promise<void> }
+export interface FailWindow { root: Node; open(stage?: string, onStatistics?: () => void): Promise<void>; close(): void; pause(on: boolean): void }
 
 const CLOSE_SECONDS = 10;
 
@@ -51,8 +49,11 @@ export async function buildFailWindow(canvas: Node): Promise<FailWindow> {
   // positions are the Lua's (relative to the container's bottom-left) moved by half its size
   text("战斗失败", 0, 252.5 + 40, 64, new Color(200, 205, 230, 255), dark);
   text("失败，不要气馁，\n可通过以下方式提升实力！", 0, 345 - 252.5, 20, white, dark);
-  text("当前战斗：剧情副本", 0, 410 - 252.5, 24, new Color(255, 238, 172, 255));
+  const stageLabel = text("", 0, 410 - 252.5, 24, new Color(255, 238, 172, 255));
   const timeLabel = text("", 0, 20 - 252.5, 22, white);
+  const harm = built.byName.get("harm_btn")!;
+  let onStats: (() => void) | undefined;
+  harm.on(Node.EventType.TOUCH_END, () => onStats?.());
 
   const btn = new Node("confirm_btn");
   btn.layer = container.layer;
@@ -67,21 +68,29 @@ export async function buildFailWindow(canvas: Node): Promise<FailWindow> {
 
   let done: (() => void) | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let paused = false;
   const close = () => {
     clearInterval(timer);
     root.active = false;
+    onStats = undefined;
     done?.();
     done = undefined;
   };
   btn.on(Node.EventType.TOUCH_END, close);
+  root.once(Node.EventType.NODE_DESTROYED, close);
 
   return {
-    root,
-    open() {
+    root, close, pause(on) { paused = on; },
+    open(stage = "剧情副本", onStatistics) {
+      stageLabel.string = `当前战斗：${stage}`;
+      onStats = onStatistics;
+      harm.active = !!onStats;
+      paused = false;
       let left = CLOSE_SECONDS;
       timeLabel.string = `${left}秒后关闭`;
       clearInterval(timer);
       timer = setInterval(() => {
+        if (paused) return;
         left -= 1;
         timeLabel.string = `${left}秒后关闭`;
         if (left <= 0) close();

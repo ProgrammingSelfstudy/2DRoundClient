@@ -1,0 +1,20 @@
+{
+  "layouts": [
+    "common/common_window.csb",
+    "task/task_panel.csb",
+    "task/task_item.csb",
+    "task/feat_item.csb",
+    "task/task_exp_panel.csb",
+    "task/task_exp_item.csb",
+    "battledrama/battle_drama_reward_window.csb",
+    "battledrama/battle_drama_reward_item.csb"
+  ],
+  "resources": [
+    "resource/quest/quest.plist",
+    "resource/taskdaily/taskdaily.plist",
+    "resource/taskexp/taskexp.plist",
+    "resource/battledrop/battledrop.plist",
+    "resource/bigbg/bigbg_61.png"
+  ],
+  "models": ["E51085", "E51086", "E51087"]
+}

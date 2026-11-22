@@ -9,15 +9,19 @@ import type { BattleScene } from "./battlescene";
 export class Feed {
   private queue: { cmd: number; msg: Msg }[] = [];
   private waiter: { cmds: number[]; resolve: (m: { cmd: number; msg: Msg }) => void } | null = null;
+  private stop: (() => void)[];
 
   constructor(session: Session, cmds: number[]) {
-    for (const cmd of cmds) session.on(cmd, msg => {
+    this.stop = cmds.map(cmd => session.on(cmd, msg => {
       this.queue.push({ cmd, msg });
       this.wake();
-    });
+    }));
   }
 
-  clear() { this.queue = []; }
+  close() {
+    for (const stop of this.stop) stop();
+    this.queue = [];
+  }
 
   private wake() {
     const w = this.waiter;
@@ -39,21 +43,23 @@ export class Feed {
 
 const MAX_ROUNDS = 15; // the round limit of a campaign fight (maxFightRounds of the server)
 
-// `opening` is the 20027 of the fight; resolves with the result (13016) when the last round has been played. The caller clears the feed before
-// it asks for the fight, so nothing of an earlier fight is left in it and nothing of this one is thrown away.
-export async function runFight(session: Session, feed: Feed, scene: BattleScene, opening: Msg, mapId: number): Promise<Msg> {
+// The caller subscribes before asking for the fight. Resolve with the result command for the current mode.
+export async function runFight(session: Session, feed: Feed, scene: BattleScene, opening: Msg, mapId: number, resultCmd = 13016): Promise<Msg> {
   await scene.start(opening, mapId);
   scene.show(true);
   session.send(20001, {});
   let next = await feed.take([20002]);
   for (let round = 0; round < 60; round++) { // the server's script never runs this long
-    scene.round(Number(next.msg.action_count) || round + 1, MAX_ROUNDS);
+    const roundNumber = Number(next.msg.action_count) || round + 1;
+    if (resultCmd === 20006) scene.caption(`录像回放 · 第${roundNumber}/${MAX_ROUNDS}回合`);
+    else scene.round(roundNumber, MAX_ROUNDS);
+    if (Number(opening.combat_type) === 7) await scene.playRoundStart((next.msg.skill_plays as Msg[] | undefined) ?? []);
     session.send(20019, {});
     const plays = await feed.take([20004]);
     await scene.play((plays.msg.skill_plays as Msg[] | undefined) ?? []);
     session.send(20005, {});
-    next = await feed.take([20002, 13016]);
-    if (next.cmd === 13016) return next.msg;
+    next = await feed.take([20002, resultCmd]);
+    if (next.cmd === resultCmd) return next.msg;
   }
   throw new Error("战斗回合数过多");
 }

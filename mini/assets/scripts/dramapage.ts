@@ -1,11 +1,12 @@
-// The main-line stage page: the original's `battle/battle_button_list` panel (stage name, the hook rewards, the boss button), filled from
-// the server's 13000 (current stage and its state) and the stage table. The city scene stays behind it as the sea map; the stage map, the
-// boss picture, fighting and the quick-battle window come later.
-import { Color, Graphics, HorizontalTextAlignment, Label, Mask, Node, Sprite, UITransform, VerticalTextAlignment } from "cc";
-import { loadJson, spriteFrame } from "./cdn";
+// Campaign panel from the original layout and runtime positioning, over the server-provided idle battle.
+import { Color, HorizontalTextAlignment, Label, Mask, Node, Sprite, UITransform, VerticalTextAlignment, view } from "cc";
+import { atlasFrame, loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout, blockInput } from "./ui";
 import { dragScroll } from "./widgets";
-import { W, H, FIRST_STAGE, chapterMap } from "./design";
+import { buildHookBattle } from "./hookbattle";
+import { buildHookCollect } from "./hookcollect";
+import { buildCampaignHud } from "./campaignhud";
+import { W, H, FIRST_STAGE } from "./design";
 import type { Msg } from "./shared/proto/codec";
 
 // id -> [name, unit id, shown rewards [item, count], per-minute rewards [item, count], level limit, next stage], from tables/dungeons.json
@@ -13,7 +14,7 @@ type StageTable = { [id: string]: [string, number, number[][], number[][], numbe
 type ItemTable = { [id: string]: [string, number, number, number] };
 // what the boss button asks for: "next" goes to the next chapter (status 3), "fight" challenges the boss, "level" is short of the level limit
 export type BossAction = "next" | "fight" | "level";
-export interface DramaPage { root: Node; setDrama(d: Msg | undefined, roleLev: number): void; show(on: boolean): void; onBoss(f: (a: BossAction) => void): void; onQuick(f: () => void): void; maxDunId(): number }
+export interface DramaPage { root: Node; hud: Awaited<ReturnType<typeof buildCampaignHud>>; setDrama(d: Msg | undefined, roleLev: number): void; show(on: boolean): void; onShow(f: (on: boolean) => void): void; setHook(data: Msg): void; setIncome(seconds: number): void; onCollect(f: () => Promise<void>): void; onNotice(f: (message: string) => void): void; pauseHook(on: boolean): void; onBoss(f: (a: BossAction) => void): void; onQuick(f: () => void): void; onStronger(f: () => void): void; maxDunId(): number }
 
 
 
@@ -25,43 +26,24 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
     loadJson<{ b: { [unit: string]: number } }>("tables/battle_models.json"), // b: stage unit -> head_icon of its boss
   ]);
   // panelImages: the boss button is a Panel carrying its own picture (battledrama_1044); no other visible Panel of this layout has one
-  const built = await buildLayout(layout, canvas, { hide: ["encounter_btn", "next_battle_time", "tips"], panelImages: true });
+  const built = await buildLayout(layout, canvas, { hide: ["next_battle_time", "tips"], panelImages: true });
   const by = built.byName;
   const root = built.root;
-  root.setPosition(-W / 2, -H / 2 + 108 - 65, 0); // root_wnd's bottom sits above the bottom bar (the original: -bottom height - 65, anchored bottom-centre)
+  // Original: btn_layout = visible bottom + bottomHeight + 32,
+  // battle_button_list = -bottomHeight - 65. The heights cancel: bottom - 33.
+  const fitScreen = () => root.setPosition(-W / 2, -H / 2 - Math.max(0, (view.getVisibleSize().height - H) / 2) - 33, 0);
+  fitScreen();
+  view.on("design-resolution-changed", fitScreen);
+  root.on(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fitScreen));
   root.active = false;
-  // behind the panel the original runs its hook battle on the chapter's map (BattleHookModel); here the map's two layers are laid the way the battle
-  // scene lays them (far layer 736 up, ground 40 up), with nothing fighting on them yet. Only the first chapter's map is in the release.
-  const MAP_ID = chapterMap(1); // the first chapter's, like the fight (see design.ts)
-  const backdrop = new Node("hook_scene");
-  backdrop.layer = canvas.layer;
-  backdrop.addComponent(UITransform).setContentSize(W, H);
-  backdrop.getComponent(UITransform)!.setAnchorPoint(0, 0);
-  backdrop.setPosition(-W / 2, -H / 2, 0);
-  backdrop.active = false;
-  canvas.addChild(backdrop);
-  backdrop.setSiblingIndex(root.getSiblingIndex()); // under the panel, over the city scene
-  blockInput(backdrop, W, H); // so a tap on the map does not reach the city scene's buildings behind it
-  // the ground picture is transparent in its lowest 114 rows (the original's battle UI covers them), so the city scene showed through as a blue band
-  // above the bottom bar: a floor in the ground's colour goes under it
-  const floor = new Node("floor");
-  floor.layer = canvas.layer;
-  floor.addComponent(UITransform).setAnchorPoint(0, 0);
-  const fg = floor.addComponent(Graphics);
-  fg.fillColor = new Color(118, 124, 58, 255);
-  fg.rect(0, 0, W, 170);
-  fg.fill();
-  backdrop.addChild(floor);
-  for (const [name, y] of [["m_bg", 736], ["map_bg", 40]] as const) {
-    const n = new Node(name);
-    n.layer = canvas.layer;
-    n.addComponent(UITransform).setAnchorPoint(0, 0);
-    n.setPosition(0, y, 0);
-    const sp = n.addComponent(Sprite);
-    sp.sizeMode = Sprite.SizeMode.RAW;
-    spriteFrame(`bg/battle/${MAP_ID}/${name}.webp`).then(f => { if (sp.isValid) sp.spriteFrame = f; }, e => console.warn(`stage map ${name}:`, (e as Error).message));
-    backdrop.addChild(n);
-  }
+  const hookBattle = await buildHookBattle(canvas);
+  const collect = await buildHookCollect(root);
+  const hud = await buildCampaignHud(canvas);
+  root.on(Node.EventType.NODE_DESTROYED, () => hud.root.destroy());
+  collect.show(false);
+  hookBattle.root.setSiblingIndex(root.getSiblingIndex());
+  blockInput(hookBattle.root, W, H);
+  let visibility = (_on: boolean) => {};
   const text = (n: string) => by.get(n)?.getComponent(Label);
   const label = (parent: Node, str: string, x: number, y: number, size: number, color: Color) => {
     const n = new Node("label");
@@ -85,8 +67,16 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
   };
   // the description is a Text of the layout's scroll_view; the layout has none, so it is added: the original shows "《ONE PIECE》" when the stage has none
   const desc = by.get("scroll_view")!;
-  const descLabel = label(desc, "《ONE PIECE》", -desc.getComponent(UITransform)!.width / 2 + 5, -12, 20, new Color(81, 55, 59, 255));
-  descLabel.node.getComponent(UITransform)!.setContentSize(330, 110);
+  const descLabel = label(desc, "《ONE PIECE》", -170 + 5, 0, 20, new Color(81, 55, 59, 255));
+  const descTransform = descLabel.node.getComponent(UITransform)!;
+  descTransform.setAnchorPoint(0, 1);
+  descTransform.setContentSize(330, 110);
+  descLabel.verticalAlign = VerticalTextAlignment.TOP;
+  descLabel.enableOutline = false;
+  text("title_pass")!.horizontalAlign = HorizontalTextAlignment.LEFT;
+  text("title_reward")!.fontSize = 20;
+  text("title_reward")!.lineHeight = 22;
+
 
   const rewardLayout = by.get("reward_layout")!;
   const hook: Node[] = []; // what the last fill added to the reward column
@@ -100,17 +90,31 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
   scroll.addChild(strip);
   const drag = dragScroll(scroll, strip, "x");
 
-  const addItem = (id: number, count: number, parent: Node, x: number, y: number, size: number, withCount: boolean) => {
+  const addItem = (id: number, count: number, parent: Node, x: number, y: number) => {
     const n = new Node(`item_${id}`);
     n.layer = parent.layer;
-    n.addComponent(UITransform).setContentSize(size, size);
-    const s = n.addComponent(Sprite);
-    s.sizeMode = Sprite.SizeMode.CUSTOM;
-    const row = items[String(id)];
-    if (row) spriteFrame(`icons/item/${row[1]}.webp`).then(sf => { s.spriteFrame = sf; }, () => {});
+    n.addComponent(UITransform).setContentSize(119, 119);
+    n.setScale(0.5, 0.5, 1);
     n.setPosition(x, y, 0);
     parent.addChild(n);
-    if (withCount) label(n, String(count), size / 2 - 22, -size / 2 + 10, 18, new Color(255, 255, 255, 255));
+    const row = items[String(id)];
+    const bg = n.addComponent(Sprite);
+    bg.sizeMode = Sprite.SizeMode.CUSTOM;
+    atlasFrame("ui/common/common.json", `common_${1005 + Math.min(5, row?.[3] ?? 0)}.png`)
+      .then(sf => { if (bg.isValid) bg.spriteFrame = sf; }, e => console.warn("reward frame:", e));
+    const icon = new Node("icon");
+    icon.layer = parent.layer;
+    icon.addComponent(UITransform);
+    n.addChild(icon);
+    const s = icon.addComponent(Sprite);
+    s.sizeMode = Sprite.SizeMode.RAW;
+    if (row) spriteFrame(`icons/item/${row[1]}.webp`).then(sf => { if (s.isValid) s.spriteFrame = sf; }, e => console.warn("reward icon:", e));
+    // BackPackItem.setSelfNum hides a quantity of one.
+    if (count > 1) {
+      const amount = label(n, String(count), 50, -37, 22, new Color(255, 255, 255, 255));
+      amount.node.getComponent(UITransform)!.setAnchorPoint(1, 0.5);
+      amount.horizontalAlign = HorizontalTextAlignment.RIGHT;
+    }
     return n;
   };
 
@@ -120,7 +124,9 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
   const bossChallenge = by.get("challenge_item")!;
   by.get("guidesign_battle_quick_btn")!.getChildByName("tips")!.active = false;
 
+  let fillGeneration = 0;
   const fill = (stageId: number) => {
+    const mine = ++fillGeneration;
     const st = stages[String(stageId)] ?? stages[String(FIRST_STAGE)];
     text("title_pass")!.string = st[0];
     descLabel.string = "《ONE PIECE》";
@@ -129,7 +135,7 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
       let sp = bossPic.getComponent(Sprite);
       if (!sp) { sp = bossPic.addComponent(Sprite); sp.sizeMode = Sprite.SizeMode.CUSTOM; } // the layout's picture has no texture, so no Sprite was built
       const pic = sp;
-      spriteFrame(`icons/head/b${head}.webp`).then(sf => { if (bossPic.isValid) pic.spriteFrame = sf; }, () => {}); // a boss with no picture keeps the layout's
+      spriteFrame(`icons/head/b${head}.webp`).then(sf => { if (bossPic.isValid && mine === fillGeneration) pic.spriteFrame = sf; }, () => {}); // a boss with no picture keeps the layout's
     }
     hook.forEach(n => n.destroy());
     hook.length = 0;
@@ -140,10 +146,11 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
       if (row) {
         const ic = new Node("icon");
         ic.layer = rewardLayout.layer;
-        ic.addComponent(UITransform).setContentSize(30, 30);
+        ic.addComponent(UITransform);
+        ic.setScale(0.28, 0.28, 1);
         const s = ic.addComponent(Sprite);
-        s.sizeMode = Sprite.SizeMode.CUSTOM;
-        spriteFrame(`icons/item/${row[1]}.webp`).then(sf => { s.spriteFrame = sf; }, () => {});
+        s.sizeMode = Sprite.SizeMode.RAW;
+        spriteFrame(`icons/item/${row[1]}.webp`).then(sf => { if (s.isValid) s.spriteFrame = sf; }, () => {});
         ic.setPosition(27, y, 0);
         rewardLayout.addChild(ic);
         hook.push(ic);
@@ -156,9 +163,9 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
     // the shown rewards in the scroll view, at half size with 10 between
     const w = scroll.getComponent(UITransform)!;
     st[2].forEach(([id, n], i) => {
-      icons.push(addItem(id, n, strip, 5 + 30 + i * (60 + 10), w.height / 2, 60, true));
+      icons.push(addItem(id, n, strip, 5 + 29.75 + i * (59.5 + 10), w.height / 2));
     });
-    drag.range(Math.min(0, w.width - (st[2].length * 70 + 5)), 0);
+    drag.range(Math.min(0, w.width - (st[2].length * 69.5 - 10 + 5)), 0);
     strip.setPosition(0, 0, 0);
   };
 
@@ -167,13 +174,28 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
   boss.on(Node.EventType.TOUCH_END, () => handler(action));
   let quickHandler = () => {};
   by.get("guidesign_battle_quick_btn")!.on(Node.EventType.TOUCH_END, () => quickHandler());
+  let strongerHandler = () => {};
+  by.get("encounter_btn")!.active = true;
+  by.get("encounter_btn")!.on(Node.EventType.TOUCH_END, () => strongerHandler());
   let maxDun = 0; // max_dun_id of the last 13000/13001: the quick battle window lists the drops of that stage
 
   return {
     root,
-    show(on) { root.active = on; backdrop.active = on; },
+    hud,
+    show(on) {
+      const changed = root.active !== on;
+      root.active = on; hookBattle.show(on); collect.show(on); hud.show(on);
+      if (changed) visibility(on);
+    },
+    onShow(f) { visibility = f; },
+    setHook(data) { hookBattle.setData(data); },
+    setIncome(seconds) { collect.setIncome(seconds); },
+    onCollect(f) { collect.onCollect(f); },
+    onNotice(f) { collect.onNotice(f); },
+    pauseHook(on) { hookBattle.pause(on); collect.show(!on && root.active); hud.show(!on && root.active); },
     onBoss(f) { handler = f; },
     onQuick(f) { quickHandler = f; },
+    onStronger(f) { strongerHandler = f; },
     maxDunId() { return maxDun; },
     setDrama(d, roleLev) {
       const maxId = Number(d?.max_dun_id ?? 0);

@@ -32,6 +32,8 @@ CDN：{cdn_base}/<平台>/<版本>/manifest.<平台>.json
 
 服务器后台的 `client_release.manifest_url` 指向清单；发布和回滚只是切换清单，文件本身不动。
 
+海底监狱的布局、图集和楼层表通过资源叠加发布。运行 `pipeline/build_star_tower_ui.py ORIGINAL_ROOT BASE_RELEASE FRAGMENT`，再用 `pipeline/apply_release_overlay.py BASE_RELEASE FRAGMENT TABLES OUTPUT` 生成新版本。`TABLES` 可以是空目录。H5 可用 `?module=tower` 直接打开海底监狱，仍按角色等级校验入口。
+
 ## 低星展示素材归档（dev53 → dev54，2026-11-11）
 
 dev54 从 dev53 的 H5 发布清单迁出 339 条逻辑路径，范围是初始 1–4 星英雄的 98 组 `show`、`run` 动作和 37 个专用技能图标。归档保存 266 个独占内容文件，共 7,231,626 字节。9 个共用哈希仍由 dev54 中的其他逻辑路径引用。战斗动作、头像、技能特效和玩法表继续由 dev54 提供。

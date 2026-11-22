@@ -18,6 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from skill_actions_table import lua_row  # noqa: E402
+from partners_table import table as partners  # noqa: E402
 
 UNPARSED = []  # rows that could not be read
 
@@ -51,8 +52,11 @@ def star_rows(lua_dir):  # "<bid>_<star>" -> the row of data_partner_star_table 
 
 def table(lua_dir):
     skills, stars = skill_rows(lua_dir), star_rows(lua_dir)
+    removed = set(partners(lua_dir)["removed"])
     h, k = {}, {}
     for key, row in stars.items():
+        if row[0] in removed:
+            continue
         active = []
         for _slot, sid in row[13]:
             sk = skills.get(str(sid))
@@ -60,7 +64,7 @@ def table(lua_dir):
                 active.append(sid)
                 k[str(sid)] = [sk[1], sk[13]]
         h[key] = [row[2], active]
-    assert len(h) > 2000, len(h)  # 2216 hero stars
+    assert len(h) > 2000, len(h)
     a = {sid: [sk[1], sk[13]] for sid, sk in skills.items() if isinstance(sk[13], list) and sk[13]}
     return {"h": h, "k": k, "a": a}
 

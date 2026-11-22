@@ -1,7 +1,8 @@
 // The main city page: the original `mainui/mainui_view` (top bar with head, level, power and currencies; bottom tab bar) built from its
 // layout in the release, filled from the main-city data the server sent. The city scene behind it and the tabs' pages come later.
-import { Label, Mask, Node, Sprite, UITransform, view } from "cc";
-import { loadJson, spriteFrame } from "./cdn";
+import { Color, HorizontalTextAlignment, Label, Mask, Node, Sprite, UITransform, view } from "cc";
+import type { SpriteFrame } from "cc";
+import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout } from "./ui";
 import { W, H } from "./design";
 import { IconBar, buildIconBar } from "./iconbar";
@@ -12,6 +13,107 @@ const num = (v: unknown) => {
   const n = Number(v ?? 0);
   return n >= 1e8 ? `${(n / 1e8).toFixed(1)}亿` : n >= 1e4 ? `${Math.floor(n / 1e4)}万` : String(n);
 };
+
+const COMMON_ATLAS = "ui/common/common.json";
+const VIP_ATLAS = "ui/num/battle_num.json";
+const DEFAULT_FACE = "icons/head/1001.webp";
+const DEFAULT_BORDER = "ui/headcircle/txt_cn_headcircle_0.webp";
+
+function addSprite(parent: Node, name: string, frame?: SpriteFrame): Sprite {
+  const node = new Node(name);
+  node.layer = parent.layer;
+  node.addComponent(UITransform);
+  const sprite = node.addComponent(Sprite);
+  sprite.sizeMode = Sprite.SizeMode.RAW;
+  if (frame) sprite.spriteFrame = frame;
+  parent.addChild(node);
+  return sprite;
+}
+
+export async function buildPlayerHead(holder: Node): Promise<(faceId: number) => void> {
+  const [matte, border] = await Promise.all([
+    atlasFrame(COMMON_ATLAS, "common_1032.png"),
+    hasFile(DEFAULT_BORDER) ? spriteFrame(DEFAULT_BORDER).catch(() => null) : null,
+  ]);
+  const head = new Node("player_head");
+  head.layer = holder.layer;
+  head.addComponent(UITransform).setContentSize(108, 108);
+  holder.addChild(head); // PlayerHead at (40, 40) in the centred 80 × 80 head_container
+  addSprite(head, "avatar_background", matte);
+
+  const clip = new Node("avatar_mask");
+  clip.layer = holder.layer;
+  clip.addComponent(UITransform).setContentSize(matte.originalSize);
+  clip.setPosition(0, -2, 0);
+  const stencil = clip.addComponent(Mask);
+  stencil.type = Mask.Type.SPRITE_STENCIL;
+  stencil.spriteFrame = matte;
+  stencil.alphaThreshold = 1 / 255;
+  head.addChild(clip);
+  const portrait = addSprite(clip, "portrait");
+  portrait.node.setPosition(0, 2, 0); // PlayerHead offsets the icon back up inside the clip
+
+  const rim = addSprite(head, "avatar_border", border ?? await atlasFrame(COMMON_ATLAS, "common_1031.png"));
+  if (border) rim.node.setScale(100 / 117, 100 / 117, 1); // PlayerHead.showBg scale for a loose headcircle image
+
+  let facePath = "";
+  return faceId => {
+    const id = faceId > 10000000 ? Math.floor(faceId / 10000) : faceId;
+    const requested = `icons/head/${id}.webp`;
+    const path = id && id !== 30000 && hasFile(requested) ? requested : DEFAULT_FACE;
+    if (path === facePath) return;
+    facePath = path;
+    const image = path === DEFAULT_FACE ? spriteFrame(path) : spriteFrame(path).catch(() => spriteFrame(DEFAULT_FACE));
+    void image.then(frame => {
+      if (!portrait.isValid || facePath !== path) return;
+      portrait.spriteFrame = frame;
+      const scale = Math.min(matte.originalSize.width / frame.originalSize.width, matte.originalSize.height / frame.originalSize.height);
+      portrait.node.setScale(scale, scale, 1);
+    }, () => {
+      if (!portrait.isValid || facePath !== path) return;
+      facePath = "";
+      portrait.spriteFrame = null;
+    });
+  };
+}
+
+async function buildVipNumber(info: Node): Promise<(level: number) => void> {
+  const vip = new Node("vip_lev");
+  vip.layer = info.layer;
+  const transform = vip.addComponent(UITransform);
+  // CommonNum is anchored halfway up its 19 px box. The original places its digit centres at the box's bottom edge.
+  vip.setPosition(22 - W / 2, 56 - 19 / 2, 0);
+  info.addChild(vip);
+
+  const digits = hasFile(VIP_ATLAS)
+    ? await Promise.all(Array.from({ length: 10 }, (_, digit) => atlasFrame(VIP_ATLAS, `type19_${digit}.png`))).catch(() => null)
+    : null;
+  if (!digits) {
+    transform.setAnchorPoint(0, 0.5);
+    const label = vip.addComponent(Label);
+    label.fontSize = 19;
+    label.lineHeight = 21;
+    label.color = new Color(255, 211, 72, 255);
+    label.horizontalAlign = HorizontalTextAlignment.LEFT;
+    label.overflow = Label.Overflow.NONE;
+    return level => { label.string = String(level); };
+  }
+
+  let displayed = -1;
+  return level => {
+    if (level === displayed) return;
+    displayed = level;
+    for (const child of vip.children.slice()) child.destroy();
+    let x = 0;
+    for (const digit of String(level)) {
+      const frame = digits[Number(digit)];
+      const sprite = addSprite(vip, `vip_${digit}`, frame);
+      sprite.node.getComponent(UITransform)!.setAnchorPoint(0, 0.5);
+      sprite.node.setPosition(x, 0, 0);
+      x += frame.originalSize.width - 2;
+    }
+  };
+}
 
 export interface MainPage { root: Node; icons: IconBar; setRole(r: Role): void; setAssets(a: Assets): void; select(tab: number): void; onTab(f: (tab: number) => void): void }
 
@@ -39,6 +141,7 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
   built.root.on(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fitScreen));
   const label = (n: string) => by.get(n)?.getComponent(Label);
   const tabs = [1, 2, 3, 4, 5, 6, 7].map(i => by.get(`mainui_tab_${i}`)!);
+  const tabY = tabs.map(n => n.position.y);
   const icons = await buildIconBar(built.root);
   let handler = (_t: number) => {};
   // the centre button's picture is a Spine effect (E51130) the original puts into its empty `icon` node: action1 idle, action2 selected
@@ -57,6 +160,9 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     tabs.forEach((n, i) => {
       const sel = n.getChildByName("selected");
       if (sel) sel.active = i + 1 === t;
+      const normal = n.getChildByName("normal");
+      if (normal) normal.active = i + 1 !== t;
+      n.setPosition(n.position.x, tabY[i] + (i + 1 === t ? 10 : 0), n.position.z);
     });
   };
   tabs.forEach((n, i) => {
@@ -64,30 +170,16 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
   });
   select(1); // the first tab is the main city; the centre one is the stage page
 
-  // the head: the original's circular PlayerHead, a headicon picture cut to a circle inside head_container (80x80)
-  const holder = by.get("head_container")!;
-  const circle = new Node("head_circle");
-  circle.layer = holder.layer;
-  circle.addComponent(UITransform).setContentSize(76, 76);
-  circle.setPosition(0, 0, 0);
-  circle.addComponent(Mask).type = Mask.Type.GRAPHICS_ELLIPSE;
-  const pic = new Node("pic");
-  pic.layer = holder.layer;
-  pic.addComponent(UITransform).setContentSize(76, 76);
-  const headSprite = pic.addComponent(Sprite);
-  headSprite.sizeMode = Sprite.SizeMode.CUSTOM;
-  circle.addChild(pic);
-  holder.addChild(circle);
-  const vip = new Node("vip_lev");
-  vip.layer = holder.layer;
-  vip.addComponent(UITransform).setContentSize(60, 24);
-  vip.setPosition(-4, 18, 0);
-  const vipLabel = vip.addComponent(Label);
-  vipLabel.fontSize = 18;
-  vipLabel.lineHeight = 22;
-  vipLabel.enableOutline = true;
-  vipLabel.outlineWidth = 2;
-  holder.addChild(vip);
+  const [setFace, setVip] = await Promise.all([
+    buildPlayerHead(by.get("head_container")!),
+    buildVipNumber(by.get("info_container")!),
+  ]);
+  const level = label("lev_label")!;
+  level.fontSize = 18;
+  level.lineHeight = 22;
+  level.color = new Color(255, 246, 199, 255);
+  level.enableOutline = false;
+  level.overflow = Label.Overflow.NONE; // the CSB's 20 px bounds describe the sample '99'
   return {
     root: built.root,
     select,
@@ -95,10 +187,10 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     onTab: f => { handler = f; },
     setRole(r) {
       if (label("name_label")) label("name_label")!.string = r.name;
-      if (label("lev_label")) label("lev_label")!.string = String(r.lev);
+      level.string = String(r.lev);
       if (label("fight_label")) label("fight_label")!.string = num(r.power);
-      vipLabel.string = r.vipLev > 0 ? String(r.vipLev) : "";
-      spriteFrame(`icons/head/${r.faceId}.webp`).then(sf => { headSprite.spriteFrame = sf; }, () => {}); // a face_id with no picture keeps the empty circle
+      setVip(r.vipLev);
+      setFace(r.faceId);
       const bar = by.get("exp_bar")?.getComponent(Sprite);
       if (bar && r.expMax > 0) bar.fillRange = Math.min(1, r.exp / r.expMax);
     },

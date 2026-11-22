@@ -9,17 +9,20 @@ import { devtools } from "./devtools";
 import { formationFeature } from "./formation";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
+import { starTowerFeature } from "./startower";
+import { summonFeature } from "./summon";
 import type { Win } from "./windows";
+import type { CampaignEntry } from "./campaignhud";
 
 export async function enterCity(app: App): Promise<void> {
   const { store, windows, query, log } = app;
 
   const city = await buildCityScene(windows.layer("scene"));
   screen.on("window-resize", city.relayout);
-  city.onBuilding(bd => app.toast(`${bd.name.replace("图标", "")}：暂未开放`)); // no building opens a page yet: say which one was tapped
 
   const formation = formationFeature(app);
-  const campaign = campaignFeature(app, formation);
+  let navigate = (_target: string) => {};
+  const campaign = campaignFeature(app, formation, target => navigate(target));
   const heroes = heroFeature(app, formation);
   const bag = windows.define("page", async parent => {
     const b = await buildBackpackPage(parent);
@@ -28,6 +31,15 @@ export async function enterCity(app: App): Promise<void> {
   }, w => w.show(false));
 
   const main = await buildMainPage(windows.layer("bar"));
+  let tab = 1;
+  const tower = starTowerFeature(app, formation, shown => main.icons.show(!shown && tab === 1));
+  const summon = summonFeature(app, shown => main.icons.show(!shown && tab === 1),
+    () => attempt(app, () => campaign.modules.open("stronger", 3)));
+  city.onBuilding(bd => {
+    if (bd.bid === 5) navigate("summon");
+    else if (bd.bid === 4) navigate("tower");
+    else app.toast(`${bd.name.replace("图标", "")}：暂未开放`);
+  });
   const devLev = query.get("lev"); // ?lev= is a dev override to see the icons of a higher level
   let iconLev = -1;
   store.follow("role", () => {
@@ -37,12 +49,22 @@ export async function enterCity(app: App): Promise<void> {
   });
   store.follow("assets", () => main.setAssets(store.assets));
   store.follow("icons", () => main.icons.setPushed(store.icons));
-  main.icons.onIcon(name => app.toast(`${name}：暂未开放`));
+  const iconModules: Record<string, CampaignEntry> = { "日常": "tasks", "日常任务": "tasks", "远航": "voyage", "在线礼包": "online", "神技": "hallows", "我要变强": "stronger", "通关奖励": "milestones" };
+  main.icons.onIcon(name => {
+    if (name === "召唤" || name === "高级召唤" || name === "招募") { navigate("summon"); return; }
+    const entry = iconModules[name];
+    if (entry) attempt(app, () => campaign.modules.open(entry));
+    else app.toast(`${name}：暂未开放`);
+  });
 
   // tab 1 is the main city, 2 the heroes, 3 the backpack, 4 the stages; the other tabs have no page yet
   const pages: { [tab: number]: Win<{ root: Node; show(on: boolean): void }> } = { 2: heroes.page, 3: bag, 4: campaign.page };
-  let tab = 1;
-  main.onTab(t => {
+  const selectTab = (t: number) => {
+    if (tower.fighting()) return;
+    campaign.modules.cancel();
+    summon.close();
+    tower.close();
+    main.select(t);
     if (t === 1) log.record("city");
     else if (t === 2) log.record("heroes");
     else if (t === 3) log.record("backpack");
@@ -51,6 +73,8 @@ export async function enterCity(app: App): Promise<void> {
     tab = t;
     windows.hideLayer("full");
     windows.hideLayer("page");
+    windows.hideLayer("popup");
+    if (t === 7) { attempt(app, () => campaign.modules.open("hallows")); return; }
     const page = pages[t];
     if (!page) return;
     if (t === 2) store.refreshHeroes().catch(e => console.warn("hero list:", (e as Error).message));
@@ -58,7 +82,38 @@ export async function enterCity(app: App): Promise<void> {
       const p = await page.get();
       if (tab === t) p.show(true); // the player may have gone to another tab while the page was being built
     });
-  });
+  };
+  main.onTab(selectTab);
+  navigate = target => {
+    if (tower.fighting()) return;
+    if (target === "summon" || target === "recruit") {
+      campaign.modules.cancel();
+      tower.close();
+      attempt(app, summon.open);
+      return;
+    }
+    if (target === "tower") {
+      campaign.modules.cancel();
+      summon.close();
+      attempt(app, tower.open);
+      return;
+    }
+    const modules: Record<string, CampaignEntry> = { tasks: "tasks", daily: "tasks", milestones: "milestones", online: "online", hallows: "hallows", voyage: "voyage", stronger: "stronger", map: "map", world: "world" };
+    if (modules[target]) { attempt(app, () => campaign.modules.open(modules[target])); return; }
+    if (target === "quick") { attempt(app, campaign.openQuick); return; }
+    if (target === "campaign") { selectTab(4); return; }
+    if (target === "heroes") { selectTab(2); return; }
+    if (target === "backpack") { selectTab(3); return; }
+    const names: Record<string, string> = { arena: "竞技场", guild: "公会", forge: "锻造", friends: "好友" };
+    app.toast(`${names[target] ?? target}页面尚未接入`);
+  };
+
+  // A direct entry for reviewing a recovered module against live account data.
+  const module = query.get("module");
+  if (query.get("page") === "campaign" || (module && !["tower", "summon", "recruit"].includes(module))) selectTab(4);
+  if (module) navigate(module);
+  else if (query.get("page") === "summon") navigate("summon");
+  else if (query.get("page") === "tower") navigate("tower");
 
   devtools(app, campaign);
 }

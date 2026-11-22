@@ -202,3 +202,65 @@
 - 93 服精英召唤活动 50051 可将道具 29440 设为 UP，取得五星绿牛 70531。原服保底时发放 1 级零阶绿牛，技能栏已有 769001 和 769101。共用 1 次免费召唤、57 张已有券和 91 张新券。限时商城共用 390 快乐币购买 96 张券，剩余 5 张券、99,500 快乐币。购买过程中升到 VIP5，英雄容量由 470 增至 500，实测库存 487/500。
 - 主线 10160 的首回合由绿牛 769101 清场。主线 10170 的第 2 回合，左侧 9 号位的五星绿牛对右侧 14 号位的萨博（火拳）施放 769001，`20004` 确认命中效果 7690001，造成 297 伤害。原服 X1 录像中绿牛身体消失约 0.55 秒，护盾、脚下影子和血条仍留在原位，命中时身体在原位重现。该段未拍到可辨认的出招动作或移动路径，H5 继续按缺失原版 `h_lvniu/action1.skel` 提示。 [原服 X1 录像](/Users/test0/.codex/visualizations/2026/11/11/01a1c9e4-cfbe-7840-bba7-705573db6701/skill-preview-original-rank1/green-bull-769001-original-x1.mp4) [逐帧对照](/Users/test0/.codex/visualizations/2026/11/11/01a1c9e4-cfbe-7840-bba7-705573db6701/skill-preview-original-rank1/green-bull-769001-original-frames.jpg) [帧时间](/Users/test0/.codex/visualizations/2026/11/11/01a1c9e4-cfbe-7840-bba7-705573db6701/skill-preview-original-rank1/green-bull-769001-original-frame-times.json) [抓包摘要](/Users/test0/.codex/visualizations/2026/11/11/01a1c9e4-cfbe-7840-bba7-705573db6701/skill-preview-original-rank1/green-bull-769001-original-wire.json)
 - 两次测试后主线推进到 10180。主线阵法 1、索隆 1 号位、神器 0 已恢复，原服 `11212` 返回成功。绿牛保持五星 1 级。 [私有原始记录](/Users/test0/Documents/code/2DRoundCaptures-raw/2026-11-11-niuniu-green-bull)
+
+
+## 闯关页红框问题修复（2026-11-17，dev57 资源）
+
+对照用户截图和恢复的 `battle_drama_top_view.lua` / `main_ui_view.lua` 运行时布局，修正此前只照 CSB 静态树搭建的偏差：
+
+- 原版父层为「可见底边 + bottomHeight + 32」，面板再减去「bottomHeight + 65」，合计为可见底边 -33。旧版错误使用 +43，整块面板高了 76 个设计像素。现修正面板与长屏底边绑定，收益栏随之归位，底部导航上方不再露出绿色填充带。
+- 说明文字按原版左上锚点、20 号棕色字显示，去掉误加的描边；标题左对齐。奖励使用 119×119 品质底框后缩放 0.5、原尺寸道具图、10 像素间距；数量 1 隐藏。每分钟图标采用原版 0.28 倍缩放。奖励条仍可横滑。
+- 底部选中页签按原版上移 10 像素，并隐藏其普通态。反馈按钮改为按游戏画布比例定位，避免长屏时挡住收益栏。
+- 前端进入闯关时请求 `20060(combat_type=3)` / `20061`，用服务器的阵容、怪物波次、普通攻击和伤害范围播放本地挂机场景。原先此处只有背景，完全没有人物创建。切页停播，返回重新取阵容；BOSS 战斗暂停挂机，结算后恢复并更新下一关。挂机播放不发送通关或奖励结算。
+- `hookplan.ts` 负责 20061 到战斗对象/本地回合的转换；避免双方位置编号冲突，死亡单位不继续出手，下一波重置本地血量，不改收到的协议数据。复用现有战斗动画和特效播放器，销毁旧波次节点以免重复进入时积累。
+
+验证：Creator 3.8.8 web-mobile 构建完成（CLI 成功退出码 36）；TypeScript 以 ES2020 / skipLibCheck 检查通过；41 项客户端测试通过（含两项新增挂机数据测试）；服务端 `TestCombatTypeCampaignPushesHookBattle` 通过；Impeccable 静态检查 `[]`。Chrome 桌面和 390/391×844 长屏实测人物、攻击、切到英雄页再返回、奖励横滑及反馈避让；控制台未记录 error。使用当前本地预览测试号「玩家3」完成第一关，进入「伟大航路2」，结算后挂机敌人随之更新。
+
+范围：本次对照的是原版布局和恢复代码，没有新增原服同步录像。挂机采用现有播放器逐波播放，原版连续跑图、怪物入场间隔和完整本地战斗调度未作逐帧复刻；BOSS 场景已有的精灵占位等其他缺口仍在。
+
+## 挂机血条、收益宝箱补全（2026-11-17，dev58）
+
+- 血条依据已确认：原版 `battle_hook_model.lua:139` 设置普通挂机战斗，`spine_renderer.lua` 的 `setupUI` 只为敌方建立血条。挂机隐藏我方血条和状态文字，保留内部生命值、受击和死亡逻辑；正式战斗仍显示双方血条，技能预览不受影响。
+- 补入原版 `battle/battle_resources_collect.csb` 和特效 282（`E31324`），遵循 `battle_drama_top_view.lua:1617` 的动态挂载位置 `(540,500)`、模型位置和进度条。原版收益阈值为 60 / 300 / 3600 秒，上限 43200 秒，对应 `action` / `action1` / `action3` / `action5`；领取播放 `action2` / `action4` / `action6`，1.5 秒后请求服务器。时间按 `TimeTool.GetTimeFormatIII` 显示小时:分钟。
+- 进入页面请求 `13017`，用服务器累计秒数和单调时钟显示后续时间；领取走 `13018`，复用 `13007(type=1)` 奖励弹窗和服务器 `13017` 归零推送。开箱及请求期间锁定重复点击；切页取消尚未发出的领取、停止刷新计时，返回重新同步；销毁时清理定时器与协议监听。服务器拒绝领取时显示其消息，网络失败解锁并提示重试。
+- 按用户要求在宝箱上方增加「挂机中…」和请求期间的「领取中…」。该文字是本次补充的状态提示，恢复的宝箱 CSB 没有独立挂机文字节点，未将其记作已核实的原版文字位置。反馈按钮移到顶部货币栏下方，避免挡住宝箱。
+- `pipeline/build_release.py` 的 battledrama 布局清单已补全。当前迁移工作区缺少完整 `reports/resmap.json`，本次从 dev57 清单的已知原版路径及宝箱 CSB 路径恢复最小映射，使用现有管线构建 `battledrama fx-E31324`；输入、生成资源与过滤后的四文件补丁保留在 `/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/work/hook-collect-20261117`。经 `apply_release_overlay.py` 叠加为 dev58，dev57 的 9807 条资源记录全部保持相同，新增 4 条。8767 本地服务和本地 H5 发布元数据均切到 dev58，原启动配置已备份；没有修改角色、关卡、资产数据库来制造画面。
+
+验证：TypeScript 检查通过；43 项客户端测试通过（新增累计时间阈值、隐藏期间计时、12 小时上限、服务端归零用例）；`TestHookIncome` 与 `TestCombatTypeCampaignPushesHookBattle` 通过；Creator 3.8.8 web-mobile 构建完成（CLI 退出码 36，日志 Finished）；Impeccable 静态检测返回 `[]`。
+
+浏览器使用现有本地「玩家3」：原累计 41:04 的收益领取成功，弹窗显示 410 船长经验、1025 英雄经验、8200 贝里和 410 远航情报，服务器更新资产后计时为 00:00；一分钟内再点显示「需要累积一定收益才能领取噢~」。桌面与 390/391×844 手机检查我方无血条、敌方红血条、宝箱、时间、进度和挂机状态。保留已知 Spine 3.4→3.8 兼容版本警告；本次未新增原服录像。
+
+第二轮确认反馈按钮移开后的 1280×900 桌面和 391×844 手机显示；开箱后立即切到英雄页，返回时仍保留累计 00:02、未弹奖励，确认取消延迟领取且恢复挂机。浏览器控制台 error 为空，已恢复浏览器原视口。截图：[手机](/Users/mountainwalkeralliance/.codex/visualizations/2026/11/17/01a1ea1b-849c-7802-bfba-d0417e3b8002/campaign-hook-mobile.jpg)、[桌面](/Users/mountainwalkeralliance/.codex/visualizations/2026/11/17/01a1ea1b-849c-7802-bfba-d0417e3b8002/campaign-hook-desktop.jpg)。
+
+## 剧情页缺失模块接入（2026-11-18）
+
+以用户红框截图、恢复的 `battle_drama_top_view.lua` 和各模块 CSB 为依据，补入在线礼包、神技任务进度、世界等级、通关奖励、日常任务、章节地图、远航和「挂机UP → 我要变强」入口，保留原宝箱及收益领取。世界等级按原规则60级显示；神技按服务端剧情条件解锁。道具、进度和红点取当前账户状态。
+
+- 在线礼包接10926/10927，含12档奖励、在线计时、领取状态与重同步。神技接24100/24120/24121/24122/24107/24108及升级/技能协议，含5个原模型和20项解锁任务。
+- 任务接104xx日常、164xx成就、203xx活跃宝箱、258xx进阶历练，原表含12项日常、199项成就、116项历练；通关奖励接13008/13009，含75档配置，首档沿用有效服务端的2亿船长经验。
+- 远航接23800–23806，含86个订单、英雄筛选/选择、派遣、计时、领取、免费刷新、付费刷新与加速确认。世界等级接10905；章节地图使用原图及640个关卡点；我要变强保留原四页分类。
+- 新资源由 `pipeline/build_campaign_ui.py` 读取原版布局、图集、骨骼与Lua配置，经 `apply_release_overlay.py` 叠加不可变版本。dev60在dev59上加入116项，逻辑资源共9930项，原有9814项保持不变。
+
+验证使用独立新建的本地QA账号：先验证新号的礼包与等级限制，再仅对QA角色准备60级、剧情解锁、五阵营英雄及情报夹具。夹具前状态保留在 `2DRoundAssets/reports/ui-modules-20261117/qa/fixture-before.json`，未改已有玩家账户。实测在线礼包和通关奖励领取成功；日常提交后活跃度5/100；神技任务领取后1/4；远航自动选择3名合格英雄，派遣扣除2000情报并开始12小时计时，免费刷新耗尽后先显示30钻石确认。上述交互控制台error为空。
+
+TS5.9类型检查、43项客户端测试、相关Hallows/Voyage/OnlineGift服务端测试通过；Creator3.8.8 web-mobile构建Finished（CLI36）。设计静态检测为[]。独立视觉检查提出任务列表裁切及神技说明格式化两项修复，修正后提交复判。
+
+最终本地版本为dev61，仅更新神技配置一项，导出原 `hallows_atk` 和精炼 `add_dps`，原dev59的9814项资源仍逐项一致。复判 disposition: ship，范围为上述两项修复：日常初始/滚动、成就、进阶历练均正确裁切，冲突警告消失；神技说明显示 `290(290+0)` 和 `30%`，无模板符号。修复后的13张截图均有效，控制台error及非Spine兼容性/图形性能警告为空。文档复核认定为原有系统的普通扩展，未创建新的设计系统文件。
+
+最后逐一从主界面实际点击八个入口（不使用直达参数打开模块），均打开对应窗口；打开任务后立即切换英雄页，迟到请求未重新弹窗。该轮error和非Spine兼容性/图形性能警告为空，见 [入口点击结果](/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/reports/ui-modules-20261117/qa/entry-clicks.json)。
+
+修复后证据：[手机主界面](/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/reports/ui-modules-20261117/qa/review-fix/campaign-mobile.png)、[桌面主界面](/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/reports/ui-modules-20261117/qa/review-fix/campaign-desktop.png)、[任务裁切](/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/reports/ui-modules-20261117/qa/review-fix/tasks-scrolled-mobile.png)、[神技说明](/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/reports/ui-modules-20261117/qa/review-fix/hallows-mobile.png)、[本轮控制台及文字](/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/reports/ui-modules-20261117/qa/review-fix/first-pass.json)、[真实领取结果](/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/reports/ui-modules-20261117/qa/claims-final.json)。
+
+范围：指引中尚未实现的招募、公会、竞技场等玩法明确提示尚未接入；神技精炼/封印/皮肤分支未扩展；历练分享只复制文字，不发送聊天。部分进阶目标累计仍依赖现有服务端。截图和交互证据见 `2DRoundAssets/reports/ui-modules-20261117/qa`。
+
+## 挂机收益弹窗对齐（2026-11-17，dev59）
+
+依据用户本轮原版截图 `codex-clipboard-9a70cd48-cff8-4242-9319-6fe8958aab0b.png`、恢复的 `battle_drama_hook_reward_window.lua`、对应 CSB 及图集，修复之前弹窗只实现数据、未完整还原视觉的问题：
+
+- CSB 初始 `main_container.y=540`、透明度 0；原版 13 帧入场最终到 y=640，中间第 7 帧到 y=650。现恢复该移动和淡入；删除原先为迁就初始坐标而把列表挪低的补丁，保留列表顶边 y=604，标题「获得物品」最终位于 y=632。时间轴字段按 [Cocos2d-x 官方 CSB 定义](https://github.com/cocos2d/cocos2d-x/blob/v3/cocos/editor-support/cocostudio/fbs-files/CSParseBinary.fbs) 读取。
+- 路飞使用图集中实际的 479×357 原尺寸，停止按 CSB 旧的 241×313 尺寸拉伸。补入原版标题特效 278（E51024），挂机使用 action1、快速作战使用 action2。
+- 补齐真实玩家圆头像、common_1031 头像框及原布局中的光圈，按原版位置 (183,404) 和缩放 0.8。恢复全屏黑色遮罩（alpha=197）、经验条黑底（alpha=102）、等级/时间字号与颜色、绿色累计时间及金色分隔标题/底部说明。
+- 奖励按原版 4 列、120×145 单元格、20/10 间距、start_x=94 排列；119×119 品质底框、原尺寸道具图、右下数量和独立名称完整显示。数量 1 隐藏；10 万起缩写为万，与参考截图中的 67045、98433 和 32万一致。保留纵向裁剪滚动和 0.1 秒物品入场。重复填充销毁旧节点；关闭清理入场、经验条与点击延迟计时。
+- dev59 只新增 E51024 的骨骼、图集、贴图三条资源，dev58 的 9811 条记录不变。素材补丁在 `/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/work/hook-reward-20261117/fragment`，由现有 `build_release.py` 的 `fx-E51024` 组构建；本地 8767 与发布元数据已切到 dev59。
+
+验证：TypeScript 检查通过、Creator web-mobile 构建 Finished（CLI 36）、Impeccable 检测 `[]`。现有玩家3实际领取 00:08:20 挂机收益，显示服务器发放的 80 船长经验、200 英雄经验、1600 贝里、80 远航情报；不复制参考号的等级、VIP、18 小时时长或奖励数量。桌面和 391×844 手机均检查通过，控制台 error 为空，浏览器视口已恢复。截图：[手机](/Users/mountainwalkeralliance/.codex/visualizations/2026/11/17/01a1ea1b-849c-7802-bfba-d0417e3b8002/hook-reward-aligned-mobile.jpg)、[桌面](/Users/mountainwalkeralliance/.codex/visualizations/2026/11/17/01a1ea1b-849c-7802-bfba-d0417e3b8002/hook-reward-aligned-desktop.jpg)。

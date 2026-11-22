@@ -13,6 +13,7 @@ const LABELS = {
   heroes: "打开英雄列表",
   backpack: "打开背包",
   campaign: "打开主线关卡",
+  tower: "打开海底监狱",
   otherTab: "点击底部入口",
   hero: "查看英雄详情",
   heroLevel: "点击英雄升级",

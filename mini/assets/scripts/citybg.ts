@@ -70,7 +70,8 @@ export async function buildCityScene(canvas: Node): Promise<CityScene> {
     for (const b of city.buildings) {
       const node = new Node(`build_${b.bid}`);
       node.layer = root.layer;
-      node.addComponent(UITransform).setContentSize(72, 80);
+      // The name and plate occupy a 100 by 100 original frame, including its touch margin.
+      node.addComponent(UITransform).setContentSize(100, 100);
       node.setPosition(b.x, b.y, 0);
       const part = async (name: string, frame: string, dy: number) => {
         const n = new Node(name);

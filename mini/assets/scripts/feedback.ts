@@ -6,6 +6,8 @@ interface FeedbackOptions {
   snapshot(): string;
   submit(title: string, content: string, operationLog: string): Promise<FeedbackResult>;
   draftKey: string;
+  isGameOverlayOpen?(): boolean;
+  hideTrigger?(): boolean;
 }
 
 interface Draft {
@@ -54,7 +56,7 @@ const style = `
 .round-feedback :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .round-feedback .feedback-trigger {
   position: absolute;
-  top: calc(58% - 22px);
+  top: max(calc(env(safe-area-inset-top) + 190px), 28vh);
   right: max(calc(env(safe-area-inset-right) + 8px), calc((100vw - 56.25vh) / 2 + 8px));
   pointer-events: auto;
   min-width: 52px;
@@ -63,6 +65,7 @@ const style = `
   background: var(--paper);
   touch-action: manipulation;
 }
+.round-feedback[data-game-overlay="true"] .feedback-trigger { top: calc(env(safe-area-inset-top) + 80px); }
 .round-feedback dialog {
   --pad-top: max(14px, env(safe-area-inset-top));
   --pad-bottom: max(14px, env(safe-area-inset-bottom));
@@ -405,9 +408,16 @@ export function mountFeedback(options: FeedbackOptions): () => void {
   viewport?.addEventListener("scroll", refreshViewport);
   window.addEventListener("resize", refreshViewport);
 
+  const updateTriggerPosition = () => {
+    root.dataset.gameOverlay = String(options.isGameOverlayOpen?.() ?? false);
+    trigger.hidden = options.hideTrigger?.() ?? false;
+  };
+  updateTriggerPosition();
+  const triggerTimer = setInterval(updateTriggerPosition, 250);
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    clearInterval(triggerTimer);
     viewport?.removeEventListener("resize", refreshViewport);
     viewport?.removeEventListener("scroll", refreshViewport);
     window.removeEventListener("resize", refreshViewport);
