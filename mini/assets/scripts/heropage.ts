@@ -7,6 +7,7 @@ import { listed } from "./herofilter";
 import { LNode, buildLayout, opaqueBase } from "./ui";
 import { dragScroll } from "./widgets";
 import { W, H } from "./design";
+import { emptyNotice } from "./polishui";
 
 // HeroBagWindow lays out 119-square cards in four 150-wide slots.
 const COLUMNS = 4, COLUMN_WIDTH = 150;
@@ -22,7 +23,6 @@ export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
   let renderHeroes = () => {}; // set once the grid code below exists; the camp buttons are wired before that
   const [win, table, growth] = await Promise.all([loadJson<LNode>("layouts/hero/hero_bag_window.json"), loadJson<PartnerTable>("tables/partners.json"), loadJson<CatalogGrowth>("tables/hero_growth.json")]);
   const built = await buildLayout(win, canvas, {
-    // the empty-state notice, the library button (the original hides it too), the divider and the overlay panel stay hidden
     hide: ["no_vedio_label", "no_vedio_image", "library_btn", "img_line", "con_panel"],
   });
   const root = built.root;
@@ -89,6 +89,7 @@ export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
   content.layer = view.layer;
   content.addComponent(UITransform).setContentSize(vt.width, 0);
   view.addChild(content);
+  const empty = emptyNotice(view, (.5 - vt.anchorX) * vt.width, (1 - vt.anchorY) * vt.height - 130, Math.min(520, vt.width - 24));
   const scroll = dragScroll(view, content, "y");
 
   const makeCell = heroCellMaker(table, view.layer, h => tapHero(h));
@@ -115,7 +116,7 @@ export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
   };
   // The library uses the same initial-star filter as the hero list. Unowned heroes appear in grey.
   const renderLibrary = () => {
-    content.removeAllChildren();
+    for (const child of content.children.slice()) child.destroy();
     const owned = new Set(everyone.map(h => h.bid));
     const nodes = Object.keys(table.base)
       .map(k => ({ bid: Number(k), row: table.base[k] }))
@@ -127,15 +128,17 @@ export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
         return c;
       });
     place(nodes, COLUMN_WIDTH);
+    empty(nodes.length ? "" : "该阵营暂无图鉴记录", "切换阵营可查看更多英雄");
   };
   const render = () => {
     if (library) { renderLibrary(); return; }
-    content.removeAllChildren();
+    for (const child of content.children.slice()) child.destroy();
     const heroes = everyone
       .filter(h => listed(table, h.bid))
       .filter(h => campFilter === 0 || (table.base[String(h.bid)]?.[1] ?? 0) === campFilter)
       .sort((a, b) => b.star - a.star || b.power - a.power || a.partner_id - b.partner_id);
     place(heroes.map(h => makeCell(h)), HERO_ROW_HEIGHT, HERO_VERTICAL_INSET);
+    empty(heroes.length ? "" : "暂无可显示的英雄", campFilter ? "切换到全部阵营查看英雄" : "可从主城前往召唤获取英雄");
     if (count) count.string = cap ? `${everyone.length}/${cap}` : String(everyone.length);
   };
   renderHeroes = render;

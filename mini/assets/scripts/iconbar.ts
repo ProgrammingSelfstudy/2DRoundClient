@@ -3,12 +3,13 @@
 // the table alone; an activity icon shows once the server lists it as open (setPushed).
 // Types 3 and 4 (the bottom row and the column above the handle) fold away behind the round "+" handle, as MainUiView.shrinkBtnContainer does.
 import { Color, Label, Node, Sprite, UIOpacity, UITransform, tween } from "cc";
-import { atlasFrame, loadJson, spriteFrame } from "./cdn";
+import { atlasFrame, loadJson } from "./cdn";
+import { bindIcon, existingIconPaths, redDot } from "./polishui";
 
 // id -> [icon picture, row type, order, name, level to open, open type], from tables/functions.json; open type 1 opens by level alone, 2 (an
 // activity) also needs the server to say so
 type FunctionTable = { [id: string]: [string, number, number, string, number, number] };
-export interface IconBar { root: Node; setLevel(lev: number): void; setPushed(ids: number[]): void; setOpen(id: number, open: boolean): void; show(on: boolean): void; onIcon(f: (name: string) => void): void }
+export interface IconBar { root: Node; setLevel(lev: number): void; setPushed(ids: number[]): void; setOpen(id: number, open: boolean): void; setAttention(check: (name: string) => boolean): void; show(on: boolean): void; onIcon(f: (name: string) => void): void }
 
 const TOP_H = 97;
 const SKIP = new Set(["111"]); // 游戏中心: opened by the platform's own channel, not shown in the capture
@@ -24,6 +25,8 @@ export async function buildIconBar(parent: Node): Promise<IconBar> {
   let tapped = (_n: string) => {};
   let lev = 0;
   let pushed = new Set<string>();
+  let attention = (_name: string) => false;
+  const dots: { name: string; node: Node }[] = [];
 
   // the two folding groups and the handle; the groups hold icons at absolute positions and slide as a whole
   const group = (name: string) => {
@@ -69,11 +72,11 @@ export async function buildIconBar(parent: Node): Promise<IconBar> {
     n.addComponent(UITransform).setContentSize(size.w, size.h);
     const pic = new Node("button");
     pic.layer = n.layer;
-    pic.addComponent(UITransform);
+    pic.addComponent(UITransform).setContentSize(size.w, size.h);
     const s = pic.addComponent(Sprite);
     s.sizeMode = Sprite.SizeMode.RAW;
-    spriteFrame(`icons/function/${res}.webp`).then(sf => { s.spriteFrame = sf; }, () => {});
     n.addChild(pic);
+    void bindIcon(s, size.w - 8, size.h - 8)(existingIconPaths(`icons/function/${res}.webp`), label ? "" : name);
     if (label) {
       const t = new Node("name");
       t.layer = n.layer;
@@ -90,14 +93,18 @@ export async function buildIconBar(parent: Node): Promise<IconBar> {
       n.addChild(t);
       pic.setPosition(0, 5, 0);
     }
+    const dot = redDot(n, size.w / 2 - 10, size.h / 2 - 10);
+    dot.active = attention(name);
+    dots.push({ name, node: dot });
     n.on(Node.EventType.TOUCH_END, () => tapped(name));
     return n;
   };
 
   const layout = () => {
-    row.removeAllChildren();
-    column.removeAllChildren();
-    for (const n of root.children.slice()) if (n !== row && n !== column && n !== handle) root.removeChild(n);
+    dots.length = 0;
+    for (const n of row.children.slice()) n.destroy();
+    for (const n of column.children.slice()) n.destroy();
+    for (const n of root.children.slice()) if (n !== row && n !== column && n !== handle) n.destroy();
     const open = Object.entries(table)
       .filter(([id, r]) => !SKIP.has(id) && r[4] <= lev && (r[5] === 1 || pushed.has(id)))
       .map(([, r]) => ({ res: r[0], type: r[1], index: r[2], name: r[3] }))
@@ -135,6 +142,10 @@ export async function buildIconBar(parent: Node): Promise<IconBar> {
     setLevel(l) { lev = l; layout(); },
     setPushed(ids) { pushed = new Set(ids.map(String)); layout(); },
     setOpen(id, open) { if (open) pushed.add(String(id)); else pushed.delete(String(id)); layout(); },
+    setAttention(check) {
+      attention = check;
+      for (const { name, node } of dots) node.active = attention(name);
+    },
     show(on) { root.active = on; },
     onIcon(f) { tapped = f; },
   };

@@ -5,6 +5,7 @@ import { loadJson, spriteFrame } from "./cdn";
 import { GREEN, INK, WHITE, plainText, uiButton, uiImage, uiItem, uiLabel, uiNode, uiPanel, uiScroll, uiWindow } from "./moduleui";
 import { spineNode } from "./spine";
 import type { Msg } from "./shared/proto/codec";
+import { entryLock } from "./polishnav";
 
 interface Base { id: number; name: string; c_res_id: string; effect: string; item_id: number }
 interface Task { id: number; hid: number; desc: string; items: [number, number][]; progress: { cli_label: string; target_val: number }[] }
@@ -195,6 +196,16 @@ export function hallowsFeature(app: App, navigate: (target: string) => void) {
   app.windows.layer("full").once(Node.EventType.NODE_DESTROYED, () => { stops.forEach(stop => stop()); followers.clear(); });
   return {
     async open(isCurrent: () => boolean = () => true) {
+      await load();
+      if (!isCurrent()) return;
+      const gate = config!.open?.[1] ?? 0;
+      const progress = () => ({ level: app.store.role.lev, maxStage: Number(app.store.drama?.max_dun_id ?? 0) });
+      if (progress().maxStage < gate) {
+        const stages = await loadJson<Record<string, [string]>>("tables/dungeons.json").catch(() => undefined);
+        if (!isCurrent()) return;
+        const locked = entryLock("hallows", progress(), { stage: gate, stageName: stages?.[gate]?.[0] ?? "指定主线关卡" });
+        if (locked) { app.toast(locked); return; }
+      }
       await refresh();
       if (!isCurrent()) return;
       const w = await win.get();

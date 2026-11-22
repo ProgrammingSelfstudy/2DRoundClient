@@ -44,9 +44,10 @@ export class Feed {
 const MAX_ROUNDS = 15; // the round limit of a campaign fight (maxFightRounds of the server)
 
 // The caller subscribes before asking for the fight. Resolve with the result command for the current mode.
-export async function runFight(session: Session, feed: Feed, scene: BattleScene, opening: Msg, mapId: number, resultCmd = 13016): Promise<Msg> {
+export async function runFight(session: Session, feed: Feed, scene: BattleScene, opening: Msg, mapId: number, resultCmd = 13016, onSceneShown?: () => void): Promise<Msg> {
   await scene.start(opening, mapId);
   scene.show(true);
+  onSceneShown?.();
   session.send(20001, {});
   let next = await feed.take([20002]);
   for (let round = 0; round < 60; round++) { // the server's script never runs this long

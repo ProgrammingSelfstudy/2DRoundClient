@@ -11,10 +11,11 @@ import { DramaPage, buildDramaPage } from "./dramapage";
 import type { FormationFeature } from "./formation";
 import { buildHookReward } from "./hookreward";
 import { buildQuickWindow } from "./quickwindow";
+import { h5Timing } from "./polishtiming";
 import { Node } from "cc";
 import { campaignModules } from "./campaignmodules";
 
-export function campaignFeature(app: App, formation: FormationFeature, navigate: (target: string) => void = () => {}) {
+export function campaignFeature(app: App, formation: FormationFeature, navigate: (target: string) => void) {
   const { session, store, windows, log } = app;
   const modules = campaignModules(app, navigate);
 
@@ -60,11 +61,13 @@ export function campaignFeature(app: App, formation: FormationFeature, navigate:
     page.ready()?.pauseHook(true);
     try {
       log.record("battle");
+      const requestedAt = h5Timing.now();
       const reply = await session.request(13003, { is_auto: 0 }, 13003);
       if (Number(reply.code) !== 1) return app.toast(String(reply.msg ?? "")); // no fight: the server says why
       const opening = (await feed.take([20027])).msg;
       const scene = await battle.front();
-      const result = await runFight(session, feed, scene, opening, chapterMap(Number(store.drama?.chapter_id ?? 0)));
+      const result = await runFight(session, feed, scene, opening, chapterMap(Number(store.drama?.chapter_id ?? 0)), undefined,
+        () => h5Timing.firstBattleReady(requestedAt, () => scene.root.isValid && scene.root.activeInHierarchy));
       log.record(Number(result.result) === 1 ? "battleWon" : "battleLost");
       // the win or the defeat window over the battle, then back to the stage page
       if (Number(result.result) === 1) await (await mvp.front()).open(result);
@@ -86,7 +89,7 @@ export function campaignFeature(app: App, formation: FormationFeature, navigate:
     const p = await buildDramaPage(parent);
     modules.bind(p.hud);
     p.root.on(Node.EventType.NODE_DESTROYED, modules.destroy);
-    p.onStronger(() => attempt(app, () => modules.open("stronger")));
+    p.onStronger(() => navigate("stronger"));
     const draw = () => {
       p.setDrama(store.drama, store.role.lev);
       if (p.root.active) attempt(app, refreshHook);
@@ -114,15 +117,12 @@ export function campaignFeature(app: App, formation: FormationFeature, navigate:
       if (a === "level") return app.toast("等级不足");
       attempt(app, a === "next" ? nextChapter : () => formation.open(fight));
     });
-    p.onQuick(() => attempt(app, async () => {
-      log.record("quick");
-      const state = await session.request(13006, {}, 13006);
-      (await quick.front()).open(p.maxDunId() || FIRST_STAGE, state);
-    }));
+    p.onQuick(() => navigate("quick"));
     return p;
   }, w => w.show(false));
 
   return { page, battle, mvp, fail, reward, modules, async openQuick() {
+    log.record("quick");
     const p = await page.get();
     (await quick.front()).open(p.maxDunId() || FIRST_STAGE, await session.request(13006, {}, 13006));
   } };

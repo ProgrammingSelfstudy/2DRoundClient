@@ -51,9 +51,13 @@ export function campaignExtras(app: App, navigate: (target: string) => void) {
       const current = Number(app.store.drama?.dun_id ?? 10010), max = Number(app.store.drama?.max_dun_id ?? 0);
       title.string = `当前关卡：${config.stages[String(current)]?.name ?? ""}`;
       const path = `bg/battle/${ch.map_id}/small_map.webp`;
-      if (!hasFile(path)) throw new Error("该章节的原版地图资源尚未找到");
-      await uiImage(layer, "map", "", path, 0, 0, 690, 690);
+      const map = hasFile(path) ? await uiImage(layer, "map", "", path, 0, 0, 690, 690).catch(() => null) : null;
       if (mine !== generation || !layer.isValid) { layer.destroy(); return; }
+      info.string = ch.name;
+      if (!map) {
+        uiLabel(layer, "missing_map", "该章节暂无地图图片", 0, 0, 400, 70, 26, WHITE);
+        return;
+      }
       const points = Object.values(config.stages).filter(s => s.chapter === chapter);
       for (const st of points) {
         if (mine !== generation || !layer.isValid) { layer.destroy(); return; }
@@ -65,7 +69,6 @@ export function campaignExtras(app: App, navigate: (target: string) => void) {
         }
         n.on(Node.EventType.TOUCH_END, () => { info.string = `${st.name} · ${st.id <= max ? "已通关" : st.id === current ? "当前挑战" : "未解锁"}`; });
       }
-      info.string = ch.name;
     };
     await uiButton(host, "previous", "上一章", -190, -430, 150, 56, () => { chapter = Math.max(1, chapter - 1); attempt(app, paint); });
     await uiButton(host, "next", "下一章", 190, -430, 150, 56, () => { chapter = Math.min(config.chapters.length, chapter + 1); attempt(app, paint); });

@@ -1,11 +1,12 @@
 import { App, attempt } from "./app";
-import { CampaignEntry, buildCampaignHud } from "./campaignhud";
+import { buildCampaignHud } from "./campaignhud";
 import { campaignExtras } from "./campaignextras";
 import { taskFeature } from "./tasks";
 import { milestoneFeature } from "./milestones";
 import { onlineGiftFeature } from "./onlinegift";
 import { hallowsFeature } from "./hallows";
 import { voyageFeature } from "./voyage";
+import type { CampaignEntry } from "./polishnav";
 
 export function campaignModules(app: App, navigate: (target: string) => void) {
   const tasks = taskFeature(app, navigate);
@@ -18,13 +19,14 @@ export function campaignModules(app: App, navigate: (target: string) => void) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let shown = false, refreshing: Promise<void> | undefined;
   let opening = 0;
+  const readHud = () => ({
+    stage: Number(app.store.drama?.dun_id ?? 10010), level: app.store.role.lev,
+    tasksRed: tasks.red(), rewardRed: milestones.red(),
+    online: online.state(), hallows: hallows.state(), voyage: voyage.state(),
+  });
   const paint = () => {
     if (!hud || !hud.root.isValid || !shown) return;
-    attempt(app, () => hud!.set({
-      stage: Number(app.store.drama?.dun_id ?? 10010), level: app.store.role.lev,
-      tasksRed: tasks.red(), rewardRed: milestones.red(),
-      online: online.state(), hallows: hallows.state(), voyage: voyage.state(),
-    }));
+    attempt(app, () => hud!.set(readHud()));
   };
   const stops = [tasks.subscribe(paint), milestones.subscribe(paint), online.subscribe(paint), hallows.subscribe(paint), voyage.subscribe(paint), app.store.watch("drama", paint), app.store.watch("role", paint)];
   const refresh = () => {
@@ -47,8 +49,8 @@ export function campaignModules(app: App, navigate: (target: string) => void) {
     else if (entry === "stronger") await extras.openStronger(current, guideTab);
   };
   return {
-    open, refresh, cancel() { opening++; },
-    bind(value: Awaited<ReturnType<typeof buildCampaignHud>>) { hud = value; hud.onEntry(entry => attempt(app, () => open(entry))); },
+    open, refresh, readHud, cancel() { opening++; },
+    bind(value: Awaited<ReturnType<typeof buildCampaignHud>>) { hud = value; hud.onEntry(navigate); },
     show(on: boolean) {
       shown = on; clearInterval(timer); timer = undefined;
       if (on) { paint(); attempt(app, refresh); timer = setInterval(paint, 1000); }

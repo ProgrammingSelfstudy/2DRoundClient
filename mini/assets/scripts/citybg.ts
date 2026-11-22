@@ -3,6 +3,7 @@
 // bottom-left corners, layer 4 hung from the top-left corner at (0,1280). Drag sideways to look around. Drawn bottom to top: 4, 3, 2.
 import { Color, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment, view } from "cc";
 import { atlasFrame, loadJson, spriteFrame } from "./cdn";
+import { bindIcon } from "./polishui";
 import { W, H } from "./design";
 
 const SCENE_H = 1280;
@@ -73,18 +74,18 @@ export async function buildCityScene(canvas: Node): Promise<CityScene> {
       // The name and plate occupy a 100 by 100 original frame, including its touch margin.
       node.addComponent(UITransform).setContentSize(100, 100);
       node.setPosition(b.x, b.y, 0);
-      const part = async (name: string, frame: string, dy: number) => {
+      const part = async (name: string, frame: string, dy: number, fallback = "") => {
         const n = new Node(name);
         n.layer = root.layer;
-        n.addComponent(UITransform);
+        n.addComponent(UITransform).setContentSize(100, 54);
         n.setPosition(0, dy, 0);
         const sp = n.addComponent(Sprite);
         sp.sizeMode = Sprite.SizeMode.TRIMMED;
-        sp.spriteFrame = await atlasFrame(ATLAS, `${frame}.png`);
         node.addChild(n);
+        await bindIcon(sp, 100, 54, file => atlasFrame(ATLAS, file))([`${frame}.png`], fallback);
       };
       await part("bg", "scene_icon_bg_1", 0);
-      await part("name", `txt_cn_scene_${b.res}`, 6);
+      await part("name", `txt_cn_scene_${b.res}`, 6, b.name.replace(/图标$/, ""));
       node.on(Node.EventType.TOUCH_END, () => { if (dragged < 12) tapped(b); });
       scene.addChild(node);
     }

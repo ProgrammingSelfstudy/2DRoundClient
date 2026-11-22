@@ -1,7 +1,8 @@
 // One hero cell of the original's HeroExhibitionItem (Lua-built, no layout of its own): a quality frame by star, the head picture, the camp badge,
 // level and stars. Shared by the hero list and the formation window's hero list.
 import { Color, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment } from "cc";
-import { atlasFrame, spriteFrame } from "./cdn";
+import { atlasFrame } from "./cdn";
+import { bindIcon, existingIconPaths } from "./polishui";
 import type { SpriteFrame } from "cc";
 
 export interface Hero { partner_id: number; bid: number; lev: number; star: number; power: number; break_lev?: number }
@@ -60,7 +61,10 @@ export function heroCellMaker(table: PartnerTable, layer: number, onTap?: (h: He
     setFrame(sprite(cell, "quality", 0, 0, CELL, CELL), common(`common_${1005 + Math.min(5, star - 1)}`));
     const headId = appearance?.headId ?? table.head[`${h.bid}_${h.star}`] ?? h.bid;
     const head = sprite(cell, "head", 0, 0, CELL, CELL);
-    spriteFrame(`icons/head/${headId}.webp`).then(sf => { if (head.isValid) { head.spriteFrame = sf; head.sizeMode = Sprite.SizeMode.RAW; } }, () => {}); // RAW: the head keeps its own size, so the quality frame shows around it
+    head.sizeMode = Sprite.SizeMode.RAW; // Keep the portrait's own size within the quality frame.
+    const paths = existingIconPaths(`icons/head/${headId}.webp`);
+    if (headId !== h.bid) paths.push(...existingIconPaths(`icons/head/${h.bid}.webp`));
+    void bindIcon(head, 100, 78)(paths, table.base[String(h.bid)]?.[0] ?? `英雄 ${h.bid}`);
     const camp = appearance?.camp ?? table.base[String(h.bid)]?.[1] ?? 0;
     if (camp) {
       const c = sprite(cell, "camp", 19 - CELL / 2, 100 - CELL / 2, 58, 58);

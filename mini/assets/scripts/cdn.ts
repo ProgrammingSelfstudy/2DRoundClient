@@ -1,6 +1,7 @@
 // Resources come from the CDN at run time, never from the project: the server (/client/config) says where the release manifest is, the
 // manifest maps a logical path ("boot/loading_bg.webp") to a file named by its content hash. See docs/PATHS.md.
 import { ImageAsset, Rect, Size, SpriteFrame, Texture2D, Vec2, assetManager } from "cc";
+import { PageAssetError } from "./polishstate";
 
 interface ClientConfig {
   cdn_base: string;
@@ -36,7 +37,7 @@ export async function loadRelease(): Promise<{ version: string; notice: string; 
 
 export function fileUrl(logical: string): string {
   const f = manifest?.files[logical];
-  if (!f) throw new Error(`资源清单里没有 ${logical}`);
+  if (!f) throw new PageAssetError(logical);
   return `${cdnBase}/f/${f.hash.slice(0, 2)}/${f.hash}.${f.ext}`;
 }
 
@@ -53,9 +54,9 @@ export function texture(logical: string): Promise<Texture2D> {
   if (!p) {
     p = new Promise<Texture2D>((resolve, reject) => {
       const f = manifest?.files[logical];
-      if (!f) return reject(new Error(`资源清单里没有 ${logical}`));
+      if (!f) return reject(new PageAssetError(logical));
       assetManager.loadRemote<ImageAsset>(fileUrl(logical), { ext: "." + f.ext }, (err, img) => {
-        if (err || !img) return reject(err ?? new Error(`加载失败 ${logical}`));
+        if (err || !img) return reject(new PageAssetError(logical, err));
         const tex = new Texture2D();
         tex.image = img;
         resolve(tex);
@@ -118,9 +119,12 @@ export function spriteFrame(logical: string): Promise<SpriteFrame> {
 }
 
 export async function loadJson<T>(logical: string): Promise<T> {
-  const res = await fetch(fileUrl(logical));
-  if (!res.ok) throw new Error(`${logical}: ${res.status}`);
-  return (await res.json()) as T;
+  const url = fileUrl(logical);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as T;
+  } catch (e) { throw new PageAssetError(logical, e); }
 }
 
 interface AtlasFrame { x: number; y: number; w: number; h: number; rotated: boolean; ox: number; oy: number; sw: number; sh: number; }
@@ -137,7 +141,7 @@ export async function atlasFrame(atlas: string, name: string, cap?: number[]): P
   }
   const at = await a;
   const f = at.frames[name];
-  if (!f) throw new Error(`${atlas} 里没有 ${name}`);
+  if (!f) throw new PageAssetError(`${atlas}#${name}`);
   const sf = new SpriteFrame();
   sf.texture = await texture(at.texture);
   sf.rect = new Rect(f.x, f.y, f.w, f.h);

@@ -8,6 +8,7 @@ import { mountFeedback, type FeedbackResult } from "./feedback";
 import { enterCity } from "./game";
 import { buildLoginPage } from "./loginpage";
 import { H5_OPERATION_LOG_PREFIX, OperationLog } from "./operationlog";
+import { h5Timing } from "./polishtiming";
 import { Store } from "./store";
 import { toast } from "./toast";
 import { Windows } from "./windows";
@@ -130,6 +131,7 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
     const acct = resume?.account ?? page.account.string.trim();
     const pass = page.password.string;
     if (!resume && (!acct || !pass)) return page.setStatus("请输入账号和密码", true);
+    const loginStartedAt = h5Timing.now();
     log.record(resume ? "resume" : "login");
     page.setBusy(true);
     try {
@@ -184,6 +186,7 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
       });
       windows = null; // the game stands: nothing to take down
       page.hide(); // the login page gives way to the main city
+      h5Timing.cityReady(loginStartedAt, () => tips.isValid && tips.activeInHierarchy);
     } catch (e) {
       stopHeartbeat();
       log.record("loginFailed");
@@ -218,6 +221,7 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
     page.setBusy(false);
     await run();
   });
+  h5Timing.loginReady(() => canvas.isValid && canvas.activeInHierarchy);
   // a reload: log in again with the saved token (?fresh=1 skips it); the server's token lasts 24 hours by default
   if (!q.get("fresh") && !q.get("acct")) {
     try {

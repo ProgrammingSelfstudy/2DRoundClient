@@ -1,0 +1,73 @@
+// Shared destination names and unlock messages for the city, campaign, and task shortcuts.
+const entries = [
+  ["city", "主城"], ["heroes", "英雄"], ["backpack", "背包"], ["campaign", "闯关", "主线"],
+  ["summon", "高级召唤", "召唤", "招募", "recruit"], ["tower", "海底监狱", "深海监狱"],
+  ["tasks", "日常任务", "日常", "daily"], ["milestones", "通关奖励"], ["online", "在线礼包"],
+  ["hallows", "神技"], ["voyage", "远航"], ["stronger", "我要变强"], ["map", "章节地图"],
+  ["world", "世界等级"], ["quick", "快速作战", "快速挂机"],
+  ["arena", "竞技场"], ["guild", "公会"], ["trials", "历练"], ["forge", "锻造"],
+  ["friends", "好友"], ["shop", "商城"], ["stone", "材料副本"], ["endless", "无尽试炼"],
+  ["expedition", "英雄远征"], ["mystery", "神秘商店"],
+] as const;
+const names = new Map<string, string>(entries.map(([id, title]) => [id, title]));
+const aliases = new Map<string, string>(entries.flatMap(([id, ...labels]) => labels.map(label => [label, id] as const)));
+
+export const WORLD_LEVEL = 60;
+
+export function entryId(target: string): string {
+  const name = target.trim().replace(/图标$/, "");
+  return aliases.get(name) ?? name;
+}
+
+const sideTabs = new Map([[5, "trials"], [6, "guild"], [7, "hallows"]]);
+export function sideTabEntry(tab: number): string {
+  return sideTabs.get(tab) ?? "";
+}
+
+export type EntryRequirement = { level: number } | { stage: number; stageName: string };
+const rules = new Map<string, EntryRequirement>([
+  ["world", { level: WORLD_LEVEL }],
+  ["quick", { stage: 10020, stageName: "伟大航路2" }],
+]);
+
+export function entryLock(target: string, progress: { level: number; maxStage: number }, requirement = rules.get(entryId(target))): string | undefined {
+  if (!requirement) return;
+  const title = names.get(entryId(target)) ?? "该功能";
+  if ("level" in requirement) {
+    if (progress.level < requirement.level) return `${requirement.level}级开启${title}`;
+  } else if (progress.maxStage < requirement.stage) {
+    return `通关「${requirement.stageName}」后开启${title}`;
+  }
+}
+
+export function entryUnavailable(target: string): string {
+  return `${names.get(entryId(target)) ?? "该功能"}暂未开放`;
+}
+
+const campaignEntries = ["tasks", "milestones", "online", "hallows", "voyage", "stronger", "map", "world"] as const;
+export type CampaignEntry = typeof campaignEntries[number];
+const campaignTargets = new Set<string>(campaignEntries);
+
+export function campaignEntry(target: string): CampaignEntry | undefined {
+  const entry = entryId(target);
+  return campaignTargets.has(entry) ? entry as CampaignEntry : undefined;
+}
+
+export type EntryAttention = Partial<Record<"tasks" | "milestones" | "online" | "hallows" | "voyage" | "campaign", boolean>>;
+
+export function campaignAttention(state: {
+  tasksRed: boolean;
+  rewardRed: boolean;
+  online: { visible: boolean; claimable: boolean };
+  hallows: { visible: boolean; red: boolean };
+  voyage: { red: boolean };
+}): EntryAttention {
+  const tasks = state.tasksRed, milestones = state.rewardRed;
+  const online = state.online.visible && state.online.claimable, hallows = state.hallows.visible && state.hallows.red;
+  const voyage = state.voyage.red;
+  return { tasks, milestones, online, hallows, voyage, campaign: tasks || milestones || online || hallows || voyage };
+}
+
+export function hasAttention(state: EntryAttention, target: string): boolean {
+  return state[entryId(target) as keyof EntryAttention] === true;
+}

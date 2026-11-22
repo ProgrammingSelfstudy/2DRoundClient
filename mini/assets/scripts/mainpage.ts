@@ -6,6 +6,7 @@ import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout } from "./ui";
 import { W, H } from "./design";
 import { IconBar, buildIconBar } from "./iconbar";
+import { showCampaignTabFallback } from "./polishui";
 import { spineNode } from "./spine";
 import type { Assets, Role } from "./store";
 
@@ -152,7 +153,7 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     s.node.setPosition(0, 5, 0); // the original puts it at (5, 10) of the 10x10 icon node, whose own anchor is its centre
     s.node.setScale(1.3, 1.3, 1);
     s.setAnimation(0, tabNow === 4 ? "action2" : "action1", true);
-  }, e => console.warn(`centre button: ${(e as Error).message}`));
+  }, e => { console.warn(`centre button: ${(e as Error).message}`); showCampaignTabFallback(by.get("mainui_tab_4")!.getChildByName("icon")!); });
   const select = (t: number) => {
     tabNow = t;
     centre?.setAnimation(0, t === 4 ? "action2" : "action1", true);
@@ -166,7 +167,7 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     });
   };
   tabs.forEach((n, i) => {
-    n.on(Node.EventType.TOUCH_END, () => { select(i + 1); handler(i + 1); });
+    n.on(Node.EventType.TOUCH_END, () => handler(i + 1));
   });
   select(1); // the first tab is the main city; the centre one is the stage page
 

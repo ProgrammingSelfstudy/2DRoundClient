@@ -8,6 +8,7 @@ import { buildHookCollect } from "./hookcollect";
 import { buildCampaignHud } from "./campaignhud";
 import { W, H, FIRST_STAGE } from "./design";
 import type { Msg } from "./shared/proto/codec";
+import { bindIcon, existingIconPaths } from "./polishui";
 
 // id -> [name, unit id, shown rewards [item, count], per-minute rewards [item, count], level limit, next stage], from tables/dungeons.json
 type StageTable = { [id: string]: [string, number, number[][], number[][], number, number, number[][]] };
@@ -119,24 +120,20 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
   };
 
   const bossPic = by.get("image_boss")!;
+  const bossSprite = bossPic.getComponent(Sprite) ?? bossPic.addComponent(Sprite);
+  bossSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+  const drawBoss = bindIcon(bossSprite, 146, 96);
   const boss = by.get("guildsign_battle_boss_btn")!;
   const bossNotice = text("notice_label")!;
   const bossChallenge = by.get("challenge_item")!;
   by.get("guidesign_battle_quick_btn")!.getChildByName("tips")!.active = false;
 
-  let fillGeneration = 0;
   const fill = (stageId: number) => {
-    const mine = ++fillGeneration;
     const st = stages[String(stageId)] ?? stages[String(FIRST_STAGE)];
     text("title_pass")!.string = st[0];
     descLabel.string = "《ONE PIECE》";
     const head = models.b[String(st[1])];
-    if (head !== undefined) {
-      let sp = bossPic.getComponent(Sprite);
-      if (!sp) { sp = bossPic.addComponent(Sprite); sp.sizeMode = Sprite.SizeMode.CUSTOM; } // the layout's picture has no texture, so no Sprite was built
-      const pic = sp;
-      spriteFrame(`icons/head/b${head}.webp`).then(sf => { if (bossPic.isValid && mine === fillGeneration) pic.spriteFrame = sf; }, () => {}); // a boss with no picture keeps the layout's
-    }
+    void drawBoss(head === undefined ? [] : existingIconPaths(`icons/head/b${head}.webp`), "关卡首领");
     hook.forEach(n => n.destroy());
     hook.length = 0;
     // per-minute hook rewards, listed from the bottom up as "<icon> N/m"

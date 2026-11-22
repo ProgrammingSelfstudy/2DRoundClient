@@ -1,5 +1,6 @@
 import { Node } from "cc";
 import { attempt, type App } from "./app";
+import { entryLock } from "./polishnav";
 import { buildFailWindow } from "./battlefail";
 import { Feed, runFight } from "./battleflow";
 import { buildBattleScene } from "./battlescene";
@@ -58,6 +59,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
 
   const visible = () => shown && (page.ready()?.root.activeInHierarchy ?? false);
   const isCurrent = (at: number) => generation === at && visible();
+  const lockMessage = () => entryLock("tower", { level: store.role.lev, maxStage: 0 }, { level: data.level });
 
   function paint(focus = false) {
     if (!data) return;
@@ -84,7 +86,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
   function refresh() {
     if (refreshing) return refreshing;
     refreshing = session.request(11320, {}, 11320).then(msg => {
-      if (Number(msg.result) !== 1) { app.toast(`海底监狱${data.level}级开启`); return false; }
+      if (Number(msg.result) !== 1) { app.toast(lockMessage() ?? String(msg.msg || "暂时无法进入海底监狱")); return false; }
       state.cleared = Number(msg.max_tower);
       applyCount(msg);
       statuses.clear();
@@ -110,7 +112,8 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
     if (!hasFile(TOWER_DATA)) { app.toast("当前资源版本缺少海底监狱素材"); return; }
     data ??= await loadJson<TowerConfig>(TOWER_DATA);
     if (at !== generation) return;
-    if (store.role.lev < data.level) { app.toast(`海底监狱${data.level}级开启`); return; }
+    const locked = lockMessage();
+    if (locked) { app.toast(locked); return; }
     await app.ensureConnected();
     if (at !== generation || !(await refresh())) return;
     const w = await page.front();

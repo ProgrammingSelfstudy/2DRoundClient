@@ -14,7 +14,7 @@ export function milestoneFeature(app: App) {
   let table: Table | undefined, loading: Promise<Table> | undefined;
   let taken = new Set<number>(), loaded = false, pending = false, refreshWork: Promise<void> | undefined;
   const watchers = new Set<() => void>();
-  const data = () => loading ??= loadJson<Table>("tables/milestone_ui.json").then(t => (table = t));
+  const data = () => loading ??= loadJson<Table>("tables/milestone_ui.json").then(t => (table = t)).catch(e => { loading = undefined; throw e; });
   const max = () => Number(app.store.drama?.max_dun_id ?? 0);
   const red = () => loaded && !!table && Object.entries(table.rewards).some(([id, r]) => max() >= r.limit && !taken.has(Number(id)));
   const changed = () => { watchers.forEach(f => f()); const w = window.ready(); if (w?.root.active) attempt(app, w.draw); };

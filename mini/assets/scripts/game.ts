@@ -9,10 +9,11 @@ import { devtools } from "./devtools";
 import { formationFeature } from "./formation";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
+import { mountCityPolish } from "./polishcity";
+import { campaignEntry, entryId, entryLock, entryUnavailable, sideTabEntry } from "./polishnav";
 import { starTowerFeature } from "./startower";
 import { summonFeature } from "./summon";
 import type { Win } from "./windows";
-import type { CampaignEntry } from "./campaignhud";
 
 export async function enterCity(app: App): Promise<void> {
   const { store, windows, query, log } = app;
@@ -35,11 +36,7 @@ export async function enterCity(app: App): Promise<void> {
   const tower = starTowerFeature(app, formation, shown => main.icons.show(!shown && tab === 1));
   const summon = summonFeature(app, shown => main.icons.show(!shown && tab === 1),
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
-  city.onBuilding(bd => {
-    if (bd.bid === 5) navigate("summon");
-    else if (bd.bid === 4) navigate("tower");
-    else app.toast(`${bd.name.replace("图标", "")}：暂未开放`);
-  });
+  city.onBuilding(bd => navigate(bd.name));
   const devLev = query.get("lev"); // ?lev= is a dev override to see the icons of a higher level
   let iconLev = -1;
   store.follow("role", () => {
@@ -49,18 +46,15 @@ export async function enterCity(app: App): Promise<void> {
   });
   store.follow("assets", () => main.setAssets(store.assets));
   store.follow("icons", () => main.icons.setPushed(store.icons));
-  const iconModules: Record<string, CampaignEntry> = { "日常": "tasks", "日常任务": "tasks", "远航": "voyage", "在线礼包": "online", "神技": "hallows", "我要变强": "stronger", "通关奖励": "milestones" };
-  main.icons.onIcon(name => {
-    if (name === "召唤" || name === "高级召唤" || name === "招募") { navigate("summon"); return; }
-    const entry = iconModules[name];
-    if (entry) attempt(app, () => campaign.modules.open(entry));
-    else app.toast(`${name}：暂未开放`);
-  });
+  main.icons.onIcon(name => navigate(name));
 
   // tab 1 is the main city, 2 the heroes, 3 the backpack, 4 the stages; the other tabs have no page yet
   const pages: { [tab: number]: Win<{ root: Node; show(on: boolean): void }> } = { 2: heroes.page, 3: bag, 4: campaign.page };
+  const showGuide = mountCityPolish(app, main, campaign.modules, target => navigate(target));
   const selectTab = (t: number) => {
     if (tower.fighting()) return;
+    const page = pages[t];
+    if (t !== 1 && !page) return navigate(sideTabEntry(t));
     campaign.modules.cancel();
     summon.close();
     tower.close();
@@ -74,19 +68,21 @@ export async function enterCity(app: App): Promise<void> {
     windows.hideLayer("full");
     windows.hideLayer("page");
     windows.hideLayer("popup");
-    if (t === 7) { attempt(app, () => campaign.modules.open("hallows")); return; }
-    const page = pages[t];
+    showGuide(t === 1 ? t : 0);
     if (!page) return;
     if (t === 2) store.refreshHeroes().catch(e => console.warn("hero list:", (e as Error).message));
     attempt(app, async () => {
       const p = await page.get();
-      if (tab === t) p.show(true); // the player may have gone to another tab while the page was being built
+      if (tab === t) { p.show(true); showGuide(t); } // the player may have gone to another tab while the page was being built
     });
   };
   main.onTab(selectTab);
   navigate = target => {
     if (tower.fighting()) return;
-    if (target === "summon" || target === "recruit") {
+    target = entryId(target);
+    const locked = entryLock(target, { level: store.role.lev, maxStage: Number(store.drama?.max_dun_id ?? 0) });
+    if (locked) return app.toast(locked);
+    if (target === "summon") {
       campaign.modules.cancel();
       tower.close();
       attempt(app, summon.open);
@@ -98,19 +94,19 @@ export async function enterCity(app: App): Promise<void> {
       attempt(app, tower.open);
       return;
     }
-    const modules: Record<string, CampaignEntry> = { tasks: "tasks", daily: "tasks", milestones: "milestones", online: "online", hallows: "hallows", voyage: "voyage", stronger: "stronger", map: "map", world: "world" };
-    if (modules[target]) { attempt(app, () => campaign.modules.open(modules[target])); return; }
+    const entry = campaignEntry(target);
+    if (entry) { attempt(app, () => campaign.modules.open(entry)); return; }
     if (target === "quick") { attempt(app, campaign.openQuick); return; }
     if (target === "campaign") { selectTab(4); return; }
     if (target === "heroes") { selectTab(2); return; }
     if (target === "backpack") { selectTab(3); return; }
-    const names: Record<string, string> = { arena: "竞技场", guild: "公会", forge: "锻造", friends: "好友" };
-    app.toast(`${names[target] ?? target}页面尚未接入`);
+    if (target === "city") { selectTab(1); return; }
+    app.toast(entryUnavailable(target));
   };
 
   // A direct entry for reviewing a recovered module against live account data.
-  const module = query.get("module");
-  if (query.get("page") === "campaign" || (module && !["tower", "summon", "recruit"].includes(module))) selectTab(4);
+  const module = entryId(query.get("module") ?? "");
+  if (query.get("page") === "campaign" || (module && !["tower", "summon"].includes(module))) selectTab(4);
   if (module) navigate(module);
   else if (query.get("page") === "summon") navigate("summon");
   else if (query.get("page") === "tower") navigate("tower");

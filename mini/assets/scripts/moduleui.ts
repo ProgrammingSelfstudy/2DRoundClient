@@ -4,6 +4,7 @@ import { atlasFrame, loadJson, spriteFrame } from "./cdn";
 import { buildLayout, blockInput, LNode } from "./ui";
 import { dragScroll } from "./widgets";
 import { W, H } from "./design";
+import { bindIcon, existingIconPaths } from "./polishui";
 
 export const INK = new Color(81, 55, 39, 255);
 export const GREEN = new Color(36, 144, 3, 255);
@@ -59,11 +60,16 @@ export async function uiButton(parent: Node, name: string, text: string, x: numb
 
 let items: Promise<Record<string, [string, number, number, number]>> | undefined;
 export async function uiItem(parent: Node, id: number, count: number, x: number, y: number, scale = 0.5): Promise<Node> {
-  const data = await (items ??= loadJson("tables/items.json"));
+  const data = await (items ??= loadJson<Record<string, [string, number, number, number]>>("tables/items.json").catch(e => {
+    items = undefined;
+    throw e;
+  }));
   const row = data[String(id)];
   const n = await uiImage(parent, `item_${id}`, "ui/common/common.json", `common_${1005 + Math.min(5, row?.[3] ?? 0)}.png`, x, y, 119, 119);
   n.setScale(scale, scale, 1);
-  if (row) await uiImage(n, "icon", "", `icons/item/${row[1]}.webp`, 0, 0, 100, 100);
+  const picture = uiNode(n, "icon", 0, 0, 100, 100).addComponent(Sprite);
+  picture.sizeMode = Sprite.SizeMode.CUSTOM;
+  await bindIcon(picture, 96, 84)(existingIconPaths(`icons/item/${row?.[1] ?? id}.webp`), row?.[0] ?? `道具 ${id}`);
   if (count > 1) {
     const l = uiLabel(n, "count", String(count), 0, -36, 104, 30, 25, WHITE);
     l.horizontalAlign = HorizontalTextAlignment.RIGHT;

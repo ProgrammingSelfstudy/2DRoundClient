@@ -3,6 +3,7 @@ import type { Session } from "./shared/session";
 import type { Store } from "./store";
 import type { Windows } from "./windows";
 import type { OperationLog } from "./operationlog";
+import { actionErrorMessage } from "./polishstate";
 
 export interface App {
   session: Session;
@@ -16,9 +17,10 @@ export interface App {
 
 // run what a tap started; what goes wrong (the server did not answer, a file did not load) is told to the player instead of being lost
 export function attempt(app: App, f: () => Promise<unknown>): void {
-  f().catch(e => {
+  const failed = (e: unknown) => {
     app.log.record("actionFailed");
-    console.warn(`${(e as Error).stack || e}`);
-    app.toast((e as Error).message);
-  });
+    console.warn(e);
+    app.toast(actionErrorMessage(e));
+  };
+  try { void f().catch(failed); } catch (e) { failed(e); }
 }

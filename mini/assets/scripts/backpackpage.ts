@@ -5,6 +5,7 @@ import { atlasFrame, loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout, opaqueBase } from "./ui";
 import { spineNode } from "./spine";
 import { W, H } from "./design";
+import { bindIcon, emptyNotice, existingIconPaths } from "./polishui";
 
 interface Slot { base_id: number; quantity: number }
 type ItemTable = { [id: string]: [string, number, number, number, number] }; // name, icon, type, quality, sub type
@@ -15,6 +16,7 @@ export interface BackpackPage { root: Node; setItems(items: Slot[], equips?: Slo
 
 // BackPackConst.item_tab_type of the five tabs (装备 道具 碎片 特殊 幽灵): equipment lives in its own bag, the rest are the item bag split by sub type
 const TAB_SUB = [1, 2, 3, 4, 6];
+const TAB_NAMES = ["装备", "道具", "碎片", "特殊", "幽灵"];
 
 export async function buildBackpackPage(canvas: Node): Promise<BackpackPage> {
   const [win, cell, items] = await Promise.all([
@@ -56,7 +58,7 @@ export async function buildBackpackPage(canvas: Node): Promise<BackpackPage> {
   const tabBox = built.byName.get("tab_container")!;
   const tabViews: { sprite: Sprite; label: Label }[] = [];
   let tab = 1;
-  ["装备", "道具", "碎片", "特殊", "幽灵"].forEach((title, i) => {
+  TAB_NAMES.forEach((title, i) => {
     const on = i === tab;
     const n = new Node(`tab_${i}`);
     n.layer = tabBox.layer;
@@ -92,18 +94,21 @@ export async function buildBackpackPage(canvas: Node): Promise<BackpackPage> {
   const y0 = frame.position.y + fs.height / 2 - CELL / 2 - 14; // the grid hangs from the top of the frame
   const holder = built.byName.get("container")!;
 
-  const cells: { node: Node; icon: Node; num: Label }[] = [];
+  const cells: { icon: Node; drawIcon: ReturnType<typeof bindIcon>; num: Label }[] = [];
   for (let i = 0; i < COLS * ROWS; i++) {
     const c = await buildLayout(cell, holder);
     c.root.setPosition(x0 + (i % COLS) * (CELL + GAP) - CELL / 2, y0 - Math.floor(i / COLS) * (CELL + GAP) - CELL / 2, 0);
     const icon = c.byName.get("icon")!;
-    icon.addComponent(Sprite).sizeMode = Sprite.SizeMode.CUSTOM;
+    const iconSprite = icon.addComponent(Sprite);
+    iconSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    icon.getComponent(UITransform)!.setContentSize(CELL * 0.82, CELL * 0.82);
     const num = c.byName.get("num")!.getComponent(Label) ?? c.byName.get("num")!.addComponent(Label);
     num.overflow = Label.Overflow.NONE; // the layout's label is 14 px wide, a stack of three digits must not wrap
     num.enableWrapText = false;
     num.horizontalAlign = HorizontalTextAlignment.RIGHT;
-    cells.push({ node: c.root, icon, num });
+    cells.push({ icon, drawIcon: bindIcon(iconSprite, 92, 76), num });
   }
+  const empty = emptyNotice(holder, frame.position.x, frame.position.y + fs.height / 2 - 112, 460);
 
   let bag: Slot[] = [], equips: Slot[] = [];
   let all: Slot[] = [];
@@ -120,25 +125,20 @@ export async function buildBackpackPage(canvas: Node): Promise<BackpackPage> {
       v.label.color = j === i ? new Color(255, 255, 255, 255) : new Color(248, 194, 60, 255);
     });
     refill();
-    void render();
+    render();
   };
   const pages = () => Math.max(1, Math.ceil(all.length / cells.length));
-  const render = async () => {
+  const render = () => {
+    empty(all.length ? "" : `暂无${TAB_NAMES[tab]}`, "可切换分类查看其他物品");
     for (let i = 0; i < cells.length; i++) {
       const slot = all[page * cells.length + i];
       const c = cells[i];
       c.icon.active = !!slot;
       c.num.node.active = !!slot && slot.quantity > 1;
-      if (!slot) continue;
+      if (!slot) { void c.drawIcon([]); continue; }
       c.num.string = String(slot.quantity);
       const info = items[String(slot.base_id)];
-      const sprite = c.icon.getComponent(Sprite)!;
-      try {
-        sprite.spriteFrame = await spriteFrame(`icons/item/${info ? info[1] : slot.base_id}.webp`);
-        c.icon.getComponent(UITransform)!.setContentSize(CELL * 0.82, CELL * 0.82);
-      } catch {
-        sprite.spriteFrame = null; // an item whose icon is not in the release yet
-      }
+      void c.drawIcon(existingIconPaths(`icons/item/${info?.[1] ?? slot.base_id}.webp`), info?.[0] ?? `道具 ${slot.base_id}`);
     }
     for (const [name, show] of [["left_arrow", page > 0], ["right_arrow", page < pages() - 1]] as const) built.byName.get(name)!.active = show;
   };
@@ -147,12 +147,12 @@ export async function buildBackpackPage(canvas: Node): Promise<BackpackPage> {
   const left = built.byName.get("left_arrow")!;
   left.setScale(-Math.abs(left.scale.x), left.scale.y, 1);
   left.setPosition(left.position.x + left.getComponent(UITransform)!.width, left.position.y, 0);
-  left.on(Node.EventType.TOUCH_END, () => { if (page > 0) { page--; void render(); } });
-  built.byName.get("right_arrow")!.on(Node.EventType.TOUCH_END, () => { if (page < pages() - 1) { page++; void render(); } });
+  left.on(Node.EventType.TOUCH_END, () => { if (page > 0) { page--; render(); } });
+  built.byName.get("right_arrow")!.on(Node.EventType.TOUCH_END, () => { if (page < pages() - 1) { page++; render(); } });
 
   return {
     root,
-    setItems(list, equipment = []) { bag = list; equips = equipment; refill(); void render(); },
+    setItems(list, equipment = []) { bag = list; equips = equipment; refill(); render(); },
     show(on) { root.active = on; },
   };
 }
