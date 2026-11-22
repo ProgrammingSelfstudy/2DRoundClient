@@ -2,20 +2,20 @@
 // window's own background, the hero's model (Spine, when the release carries it), name, camp, stars and power, and the attribute list the
 // server sends in 11063 in the tab area, or the hero's skills (name, picture, text) from the client's own table. The other tabs (equipment, talent)
 // have no page yet.
-import { BlockInputEvents, Color, Graphics, HorizontalTextAlignment, Label, Mask, Node, Sprite, UITransform, VerticalTextAlignment, sp } from "cc";
+import { BlockInputEvents, Color, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment, sp } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
-import { LNode, buildLayout, opaqueBase } from "./ui";
-import { dragScroll } from "./widgets";
+import { LNode, buildLayout, opaqueBase, solidSprite } from "./ui";
 import { W, H } from "./design";
 import { playSpine, setModel, spineData } from "./spine";
-import { type CatalogGrowth, type Hero, catalogEntry } from "./herocell";
+import { type CatalogGrowth, type Hero, type PartnerTable, catalogEntry } from "./herocell";
 import { BREAK_RULES, STAR_RECIPES } from "./herogrowthdata";
+import { buildHeroStarPanel, drawGrowthStars, growthFrame, type StarActions } from "./herogrowthpanel";
 import type { AdvanceOffer, GrowthAction } from "./herogrowthrules";
+import { GROWTH_UI_DATA, STAR_TAB_LAYOUT, type GrowthViewData } from "./herogrowthview";
 import type { SkillInfo } from "./skillcatalog";
 
 export type HeroInfo = Hero;
 type Attrs = { [key: string]: unknown };
-interface PartnerTable { base: { [bid: string]: [string, number, number] }; head: { [key: string]: number } }
 interface Models { p: { [key: string]: string } }
 type SkillTap = (id: number, info: SkillInfo, locked: boolean, source: Node) => void;
 
@@ -43,19 +43,25 @@ export interface HeroDetail {
   open(h: HeroInfo, attrs: Attrs | null): void;
   openCatalog(bid: number, star: number): void;
   isShowing(h: HeroInfo): boolean;
+  isShowingStar(hero: HeroInfo): boolean;
+  attrsFor(hero: HeroInfo): Attrs;
   setAssets(a: { coin: number; heroExp: number }): void;
   setAttrs(partnerId: number, attrs: Attrs): void;
   close(): void;
   onClose(f: () => void): void;
   onGrowth(f: (action: GrowthAction, h: HeroInfo, offer?: AdvanceOffer) => void): void;
+  onStar(actions: StarActions): void;
+  setStarPending(pending: boolean): void;
+  refreshStar(): void;
   onPreview(f: (h: HeroInfo) => void): void;
   onSkill(f: SkillTap): void;
+  showSkill: SkillTap;
   onSwitch(f: (dir: number, from: HeroInfo) => void): void;
   onNotice(f: (text: string) => void): void;
 }
 
 export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
-  const [win, table, models, skills, trainTree, growth, items, equipTree, attrTree] = await Promise.all([
+  const [win, table, models, skills, trainTree, growth, items, equipTree, attrTree, starView] = await Promise.all([
     loadJson<LNode>("layouts/hero/hero_main_info_window.json"),
     loadJson<PartnerTable>("tables/partners.json"),
     loadJson<Models>("tables/battle_models.json"),
@@ -65,6 +71,8 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     loadJson<{ [id: string]: [string, number] }>("tables/items.json"),
     loadJson<LNode>("layouts/hero/hero_main_tab_equip_panel.json"),
     loadJson<LNode>("layouts/hero/hero_tips_attr_panel.json"),
+    hasFile(STAR_TAB_LAYOUT) && hasFile(GROWTH_UI_DATA)
+      ? Promise.all([loadJson<LNode>(STAR_TAB_LAYOUT), loadJson<GrowthViewData>(GROWTH_UI_DATA)]) : null,
   ]);
   const built = await buildLayout(win, canvas, {
     // the camp backdrop (a picture by camp the release does not carry), the resonance timer, the reset button (the Lua hides it too) and the voice area
@@ -86,9 +94,11 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   // The layout's two round buttons are 培养 and 升星.
   let noticeFn = (_t: string) => {};
   let growthFn: (action: GrowthAction, h: HeroInfo, offer?: AdvanceOffer) => void = () => {};
+  let skillTap: SkillTap = () => {};
+  const tabButton = (index: number) => node("tab_btn").getChildByName(`tab_btn_${index}`)!;
   const TABS = ["培养", "升星"];
   for (let i = 1; i <= 4; i++) {
-    const btn = node("tab_btn").getChildByName(`tab_btn_${i}`)!;
+    const btn = tabButton(i);
     btn.active = i <= TABS.length;
     if (i > TABS.length) continue;
     const l = btn.getChildByName("label")!.getComponent(Label)!;
@@ -97,9 +107,7 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     l.outlineColor = new Color(83, 61, 50, 255);
     btn.getChildByName("select_img")!.active = false;
     btn.getChildByName("red_point")!.active = false;
-    if (i === 2) btn.on(Node.EventType.TOUCH_END, () => {
-      if (shownHero?.partner_id) growthFn("star", shownHero);
-    });
+    btn.on(Node.EventType.TOUCH_END, () => showTab(i === 2));
   }
   for (const name of ["comment_btn", "share_btn", "skin_btn"]) node(name).on(Node.EventType.TOUCH_END, () => noticeFn("暂未开放"));
   const lockBtn = node("lock_btn");
@@ -198,10 +206,8 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   const attrNode = (name: string) => attrBuilt.byName.get(name)!;
   const dim = attrNode("background");
   dim.addComponent(BlockInputEvents);
-  const dg = dim.addComponent(Graphics);
-  dg.fillColor = new Color(0, 0, 0, 170);
-  dg.rect(-W, -H, W * 2, H * 2);
-  dg.fill();
+  solidSprite(dim, new Color(0, 0, 0, 170));
+  dim.getComponent(UITransform)!.setContentSize(W * 2, H * 2);
   dim.on(Node.EventType.TOUCH_END, () => { attrPopup.active = false; });
   const ATTR_KEYS = [["atk", "hp", "def", "speed"], ["crit_rate", "crit_ratio", "hit_magic", "dodge_magic"], ["tenacity", "hit_rate", "res", "dodge_rate"], ["cure", "be_cure", "dam", "dam_p", "dam_s", "res_p", "res_s"]];
   const ATTR_ICON: { [key: string]: string } = {
@@ -260,90 +266,6 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     bottomRows[3].key.string = "恶魔树增幅阶段"; bottomRows[3].value.string = "未解锁";
   };
 
-  // the skill page: a clipped viewport with one row per skill (picture, name, text), dragged up and down
-  const skillView = new Node("skills");
-  skillView.layer = container.layer;
-  skillView.addComponent(UITransform).setContentSize(680, 360);
-  skillView.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
-  const skillContent = new Node("content");
-  skillContent.layer = container.layer;
-  skillContent.addComponent(UITransform).setAnchorPoint(0.5, 1);
-  skillView.addChild(skillContent);
-  container.addChild(skillView);
-  const skillScroll = dragScroll(skillView, skillContent, "y");
-
-  const drawSkills = (bid: number, star: number) => {
-    skillContent.removeAllChildren();
-    // the hero's own star, else the highest star of it the table has below that
-    let key = `${bid}_${star}`;
-    while (skills && !skills.h[key] && star > 1) key = `${bid}_${--star}`;
-    const ids = skills?.h[key] ?? [];
-    let y = 0;
-    ids.forEach(id => {
-      const [name, text, icon, passive, note] = skills!.k[String(id)];
-      const lines = Math.max(1, Math.ceil(text.length / 24)); // about 24 characters of the 20 point text fit the 480 wide column
-      const h = Math.max(92, 44 + lines * 24 + (note ? 24 : 0));
-      const row = new Node("skill");
-      row.layer = container.layer;
-      row.addComponent(UITransform).setContentSize(680, h);
-      row.setPosition(0, -y - h / 2, 0);
-      const pic = new Node("icon");
-      pic.layer = container.layer;
-      pic.addComponent(UITransform).setContentSize(72, 72);
-      pic.setPosition(-290, h / 2 - 46, 0);
-      const sp = pic.addComponent(Sprite);
-      sp.sizeMode = Sprite.SizeMode.CUSTOM;
-      if (hasFile(`icons/skill/${icon}.webp`)) spriteFrame(`icons/skill/${icon}.webp`).then(sf => { if (sp.isValid) sp.spriteFrame = sf; }, () => {});
-      row.addChild(pic);
-      // the column starts at x = -250; a label with no wrap is as wide as its text, so anchor it by its left edge
-      const left = (l: Label, top: number) => { l.node.getComponent(UITransform)!.setAnchorPoint(0, top === 0 ? 0.5 : 1); l.node.setPosition(-250, h / 2 - (top || 22), 0); };
-      left(label(row, name + (passive ? "（被动）" : ""), 0, 0, HorizontalTextAlignment.LEFT, 24, 480), 0);
-      const body = label(row, text, 0, 0, HorizontalTextAlignment.LEFT, 20, 480);
-      body.overflow = Label.Overflow.RESIZE_HEIGHT;
-      body.lineHeight = 24;
-      left(body, 40);
-      if (note) {
-        const n = label(row, note, 0, 0, HorizontalTextAlignment.LEFT, 18, 480);
-        n.color = new Color(248, 194, 60, 255);
-        left(n, 40 + lines * 24 + 4);
-      }
-      skillContent.addChild(row);
-      y += h;
-    });
-    if (!ids.length) label(skillContent, "暂无技能资料", 0, -60, HorizontalTextAlignment.CENTER);
-    skillContent.getComponent(UITransform)!.setContentSize(680, Math.max(360, y));
-    skillScroll.range(180, 180 + Math.max(0, y - 360));
-    skillContent.setPosition(0, 180, 0);
-  };
-
-  let curBid = 0, curStar = 1;
-
-  // The original's page under the hero is the train panel (HeroMainTabTrainPanel), its layout hero/hero_main_tab_train_panel.csb: the break stars, the
-  // level and what the next levels cost with the level button, the four base attributes and a "?" that opens the full list (HeroTipsAttrPanel), the
-  // career and the position text, and the skill icons. It is centred in the window's tab_container; the tab buttons stay hidden.
-  const popup = (w: number, h: number, inner: Node) => {
-    const n = new Node("popup");
-    n.layer = root.layer;
-    n.addComponent(UITransform).setContentSize(W, H);
-    n.setPosition(W / 2, H / 2, 0);
-    const g = n.addComponent(Graphics);
-    g.fillColor = new Color(0, 0, 0, 170);
-    g.rect(-W / 2, -H / 2, W, H);
-    g.fill();
-    g.fillColor = new Color(52, 40, 32, 245);
-    g.roundRect(-w / 2, -h / 2, w, h, 12);
-    g.fill();
-    inner.removeFromParent();
-    inner.setPosition(0, 0, 0);
-    inner.active = true;
-    n.addChild(inner);
-    n.active = false;
-    n.on(Node.EventType.TOUCH_END, () => { n.active = false; });
-    root.addChild(n);
-    return n;
-  };
-  const skillPopup = popup(700, 400, skillView);
-
   const GOLD = new Color(223, 204, 146, 255);
   // the window's tab_container sits under the semi-transparent background of the layout, so the panel goes on the window's root (above everything the
   // layout drew) at the container's middle, as the Lua centres it there
@@ -353,8 +275,10 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   const mid = container.worldPosition.clone().add3f((0.5 - ct.anchorX) * ct.width, (0.5 - ct.anchorY) * ct.height, 0);
   const local = root.getComponent(UITransform)!.convertToNodeSpaceAR(mid);
   built2.root.setPosition(local.x - 340, local.y - 168, 0);
+  const starPanel = starView ? await buildHeroStarPanel(root, ...starView, table, items, skills,
+    (...args) => skillTap(...args), message => noticeFn(message)) : null;
+  starPanel?.root.setPosition(local.x - 340, local.y - 180, 0);
   attrPopup.setSiblingIndex(root.children.length); // the popups stay over the panel
-  skillPopup.setSiblingIndex(root.children.length);
   const lb = (name: string) => tp(name).getComponent(Label)!;
   for (const key of ["levelKey", "levelupKey", "advancedKey"]) { lb(key).color = GOLD; lb(key).enableOutline = false; }
   tp("box_2012").active = false; // the layout hides it too
@@ -376,21 +300,36 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   const btnLabel = lb("label");
   btnLabel.fontSize = 30; btnLabel.lineHeight = 34; btnLabel.overflow = Label.Overflow.NONE;
   btnLabel.color = new Color(255, 255, 255, 255); btnLabel.outlineColor = new Color(30, 90, 120, 255);
-  const redDot = new Node("red_point"); // addRedPointToNodeByStatus(btn, status, 5, 5): a red dot at the button's top right
-  redDot.layer = root.layer;
-  redDot.addComponent(UITransform).setContentSize(24, 24);
-  redDot.setPosition(160.39 / 2 - 5, 60.53 / 2 - 5, 0);
-  const rg = redDot.addComponent(Graphics);
-  rg.fillColor = new Color(230, 40, 30, 255);
-  rg.circle(0, 0, 11);
-  rg.fill();
-  btn.addChild(redDot);
+  const redDot = growthFrame(btn, "common_1014", 160.39 / 2 - 5, 60.53 / 2 - 5);
   let shownHero: HeroInfo | null = null;
+  let shownAttrs: Attrs | null = null, starHero: HeroInfo | null = null;
+  let starSelected = false;
   let advance: AdvanceOffer | undefined;
+  function showTab(showStar: boolean) {
+    if (showStar && (!shownHero?.partner_id || shownHero.resonating || shownHero.temporary)) return;
+    if (showStar && !starPanel) { noticeFn("当前资源包缺少升星界面"); return; }
+    starSelected = showStar;
+    built2.root.active = !showStar;
+    if (starPanel) {
+      starPanel.root.active = showStar;
+      if (showStar && shownHero && starHero !== shownHero) {
+        starHero = shownHero;
+        starPanel.show(shownHero);
+      }
+      starPanel.refresh();
+    }
+    for (const index of [1, 2]) {
+      const button = tabButton(index), selected = index === (showStar ? 2 : 1);
+      button.getChildByName("select_img")!.active = selected;
+      const title = button.getChildByName("label")!.getComponent(Label)!;
+      title.color = selected ? Color.WHITE : new Color(238, 209, 175);
+      title.fontSize = selected ? 24 : 22;
+    }
+  }
   btn.on(Node.EventType.TOUCH_END, () => {
     if (!shownHero?.partner_id) return;
     if (!advance) growthFn("level", shownHero);
-    else if (shownHero.star < advance.minStar && STAR_RECIPES[shownHero.bid]?.[shownHero.star + 1]) growthFn("star", shownHero);
+    else if (starPanel && shownHero.star < advance.minStar && STAR_RECIPES[shownHero.bid]?.[shownHero.star + 1]) showTab(true);
     else growthFn("advance", shownHero, advance);
   });
   tp("look_btn").on(Node.EventType.TOUCH_END, () => { attrPopup.active = true; attrPopup.setSiblingIndex(root.children.length); });
@@ -400,14 +339,10 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   const prevBtn = new Node("skill_preview");
   prevBtn.layer = root.layer;
   prevBtn.addComponent(UITransform).setContentSize(200, 56);
-  const pg = prevBtn.addComponent(Graphics);
-  pg.fillColor = new Color(74, 51, 34, 235);
-  pg.roundRect(-100, -28, 200, 56, 14);
-  pg.fill();
-  pg.strokeColor = new Color(248, 194, 60, 255);
-  pg.lineWidth = 3;
-  pg.roundRect(-100, -28, 200, 56, 14);
-  pg.stroke();
+  const previewArt = prevBtn.addComponent(Sprite);
+  previewArt.sizeMode = Sprite.SizeMode.CUSTOM;
+  previewArt.type = Sprite.Type.SLICED;
+  previewArt.spriteFrame = await atlasFrame(COMMON, "common_1017.png", [17, 20, 24, 21]);
   label(prevBtn, "技能预览", 0, 0, HorizontalTextAlignment.CENTER, 28, 200);
   prevBtn.on(Node.EventType.TOUCH_END, () => { if (shownHero) previewFn(shownHero); });
   tp("tab_panel").addChild(prevBtn);
@@ -509,7 +444,6 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
   // the slot 1 normal attack is not shown; the skill_container is 630 wide and the icons sit 116 apart, centred
   const skillRow = tp("skill_container");
   const skillNodes: Node[] = [];
-  let skillTap: SkillTap = () => {};
   const drawSkillIcons = (h: HeroInfo) => {
     skillNodes.forEach(n => n.destroy());
     skillNodes.length = 0;
@@ -560,40 +494,33 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     });
   };
 
-  const close = () => { shownHero = null; root.active = false; closeFn(); };
+  const close = () => {
+    shownHero = starHero = null;
+    shownAttrs = null;
+    starSelected = false;
+    root.active = false;
+    closeFn();
+  };
   node("close_btn").on(Node.EventType.TOUCH_END, close);
 
   function open(h: HeroInfo, attrs: Attrs | null) {
     attrPopup.active = false;
     current = h.partner_id;
     shownHero = h;
+    shownAttrs = attrs;
     const base = table.base[String(h.bid)];
     nameLabel.string = base?.[0] ?? String(h.bid);
     powerLabel.string = String(h.power);
     lockBtn.active = h.partner_id !== 0;
-    node("tab_btn").getChildByName("tab_btn_2")!.active = h.partner_id !== 0 && !h.resonating && !h.temporary;
+    const canOpenStar = !!starPanel && !!h.partner_id && !h.resonating && !h.temporary;
+    node("tab_btn").getChildByName("tab_btn_2")!.active = canOpenStar;
     if (lockIcon) lockFrames.then(frames => {
       if (shownHero === h && lockIcon.isValid) lockIcon.spriteFrame = frames[Number(!!h.locked)];
     }, () => {});
     for (const name of ["left_btn", "right_btn"]) node(name).active = h.partner_id !== 0; // a library card is not in a list of yours
     equipBuilt.root.active = h.partner_id !== 0; // and wears nothing
     atlasFrame(COMMON, `${CAMP[base?.[1] ?? 0] ?? "common_90071"}.png`).then(sf => { if (campIcon.isValid) campIcon.spriteFrame = sf; }, () => {});
-    // stars: 5 along a row, 30 apart, centred on star_node
-    for (const child of starNode.children.slice()) child.destroy();
-    if (h.star > 5) {
-      label(starNode, `${h.star} 星`, 0, 0, HorizontalTextAlignment.CENTER, 24, 100).color = GOLD_TITLE;
-    }
-    const n = Math.min(5, Math.max(1, h.star));
-    for (let i = 0; h.star <= 5 && i < n; i++) {
-      const s = new Node("star");
-      s.layer = starNode.layer;
-      s.addComponent(UITransform).setContentSize(28, 28);
-      s.setPosition((i - (n - 1) / 2) * 30, 0, 0);
-      const sp = s.addComponent(Sprite);
-      sp.sizeMode = Sprite.SizeMode.CUSTOM;
-      atlasFrame(COMMON, "common_90074.png").then(sf => { if (sp.isValid) sp.spriteFrame = sf; }, () => {});
-      starNode.addChild(s);
-    }
+    drawGrowthStars(starNode, h.star, 26);
     portrait.active = false;
     const model = models.p[`${h.bid}_${h.star}`];
     if (model) {
@@ -610,26 +537,36 @@ export async function buildHeroDetail(canvas: Node): Promise<HeroDetail> {
     drawBase(attrs);
     drawTrain(h);
     drawSkillIcons(h);
-    drawSkills(h.bid, h.star);
-    curBid = h.bid;
-    curStar = h.star;
     root.active = true;
+    showTab(starSelected && canOpenStar);
   }
 
+  const isShowing = (hero: HeroInfo) => root.isValid && root.activeInHierarchy && shownHero === hero;
   return {
-    root, open,
-    isShowing(h) { return root.isValid && root.activeInHierarchy && shownHero === h; },
+    root, open, isShowing,
+    isShowingStar(hero) { return starSelected && isShowing(hero); },
+    attrsFor(hero) { return isShowing(hero) ? shownAttrs ?? {} : {}; },
     openCatalog(bid, star) {
       const { hero, attrs } = catalogEntry(growth, bid, star);
       open(hero, attrs);
     },
-    setAttrs(partnerId, attrs) { if (partnerId === current) { drawAttrs(attrs, shownBid); drawBase(attrs); } },
+    setAttrs(partnerId, attrs) {
+      if (partnerId === current) {
+        shownAttrs = attrs;
+        drawAttrs(attrs, shownBid);
+        drawBase(attrs);
+      }
+    },
     setAssets(a) { wealth = a; if (root.active && shownHero) drawTrain(shownHero); },
     close,
     onClose(f) { closeFn = f; },
     onGrowth(f) { growthFn = f; },
+    onStar(actions) { starPanel?.bind(actions); },
+    setStarPending(pending) { starPanel?.setPending(pending); },
+    refreshStar() { starPanel?.refresh(); },
     onPreview(f) { previewFn = f; },
     onSkill(f) { skillTap = f; },
+    showSkill(...args) { skillTap(...args); },
     onSwitch(f) { switchFn = f; },
     onNotice(f) { noticeFn = f; },
   };
