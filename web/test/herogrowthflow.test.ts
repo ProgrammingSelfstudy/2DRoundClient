@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cocosFixture, findActive } from "./fixtures/cocos.mjs";
 import { decode, encode, type Msg } from "../src/proto/codec.ts";
-import { send } from "../src/proto/schema.ts";
+import { recv, send } from "../src/proto/schema.ts";
 
 const options = {
   engineDir: process.env.COCOS_JS_DIR,
@@ -10,18 +10,18 @@ const options = {
   releaseDir: process.env.HERO_GROWTH_RELEASE,
 };
 
-test("the original Cocos star tab submits both material groups, keeps picks on failure, and redraws on success", {
+test("the original Cocos star tab submits distinct copies of one hero, retains picks on failure, and rejects a short roster", {
   skip: !Object.values(options).some(Boolean) && "requires the Cocos 3.8.8 bundle, TypeScript, and dev54 growth release",
 }, async () => {
   assert.ok(Object.values(options).every(Boolean), "Set COCOS_JS_DIR, COCOS_TYPESCRIPT, and HERO_GROWTH_RELEASE");
   const { cc, canvas, load, tap, settle } = await cocosFixture(options);
   const windows = new (load("windows").Windows)(canvas);
-  const hero = (partner_id: number, bid: number, power = 10) => ({ partner_id, bid, lev: 1, star: 5, power });
-  const target = hero(10, 70501, 555), specific = hero(11, target.bid);
-  const camp = [21, 22, 23, 24, 25, 26].map(id => hero(id, 30501));
-  const keyed = (heroes: typeof camp) => heroes.map(({ partner_id }) => ({ partner_id }));
+  const target = { partner_id: 77, bid: 70501, lev: 11, star: 5, power: 555 };
+  const fodder = [85, 86, 87, 88, 89, 90, 91].map(partner_id => ({ ...target, partner_id, lev: 1, power: 10 }));
+  const [specific, ...camp] = fodder;
+  const keyed = (heroes: typeof fodder) => heroes.map(({ partner_id }) => ({ partner_id }));
   const payload = { partner_id: target.partner_id, expend1: keyed([specific]), expend2: keyed(camp), item_expend: [] };
-  let roster = [target, specific, ...camp];
+  let roster = [target, ...fodder];
   const starRequests: Msg[] = [], attrRequests: Msg[] = [], notices: string[] = [];
   const socket = {
     onFrame(_cmd: number, _msg: Msg | null) {},
@@ -32,7 +32,7 @@ test("the original Cocos star tab submits both material groups, keeps picks on f
         return;
       }
       let reply: Msg;
-      if (cmd === 11025) reply = { partners: roster, num: 100 };
+      if (cmd === 11025) reply = decode(recv[cmd], encode(recv[cmd], { partners: roster, num: 300 }));
       else if (cmd === 10500) reply = { item_list: [] };
       else if (cmd === 11063) {
         attrRequests.push(msg);
@@ -51,37 +51,44 @@ test("the original Cocos star tab submits both material groups, keeps picks on f
   heroPage.show(true);
   const full = windows.layer("full"), popup = windows.layer("popup");
   const text = (node, name: string) => node.getChildByName(name).getComponent(cc.Label).string;
-  const counts = () => findActive(full, "item_node").children.map(slot => text(slot, "count"));
+  const slots = () => findActive(full, "item_node").children;
+  const counts = () => slots().map(slot => text(slot, "count"));
   const cards = () => findActive(popup, "scroll_clip").getChildByName("content").children.filter(node => node.name.startsWith("hero_"));
   const marks = () => cards().map(card => card.getChildByName("selected").active);
   const compare = () => ["left", "right"].map(name => text(findActive(full, "param1"), name));
+  const openStarTab = async () => {
+    tap(findActive(heroPage.root, "hero_70501"));
+    await settle();
+    tap(findActive(full, "tab_btn_2"));
+    await settle();
+  };
+  const openPicker = async (index: number) => {
+    tap(slots()[index].getChildByName("name"));
+    await settle();
+  };
+  const confirmPick = async () => {
+    tap(findActive(popup, "right_btn"));
+    await settle();
+    assert.equal(findActive(popup, "hero_growth_dialog"), undefined);
+  };
 
-  tap(findActive(heroPage.root, "hero_70501"));
-  await settle();
-  tap(findActive(full, "tab_btn_2"));
-  await settle();
+  await openStarTab();
   assert.deepEqual(counts(), ["0/1", "0/6"]);
   assert.deepEqual(compare(), ["100", "145"]);
   assert.deepEqual(attrRequests, [{ partner_id: target.partner_id }]);
-  const slots = findActive(full, "item_node").children;
 
-  tap(slots[0].getChildByName("name"));
-  await settle();
-  assert.equal(cards().length, 1);
+  await openPicker(0);
+  assert.equal(cards().length, 7, "the target must not be offered as material");
   tap(cards()[0]);
-  assert.deepEqual(marks(), [true]);
-  tap(findActive(popup, "right_btn"));
-  await settle();
+  assert.deepEqual(marks(), [true, false, false, false, false, false, false]);
+  await confirmPick();
   assert.deepEqual(counts(), ["1/1", "0/6"]);
 
-  tap(slots[1].getChildByName("name"));
-  await settle();
-  assert.equal(cards().length, 6);
+  await openPicker(1);
+  assert.equal(cards().length, 6, "the exact copy already picked must not be offered again");
   tap(findActive(popup, "select_btn"));
   assert.deepEqual(marks(), Array(6).fill(true));
-  tap(findActive(popup, "right_btn"));
-  await settle();
-  assert.equal(findActive(popup, "hero_growth_dialog"), undefined);
+  await confirmPick();
   assert.deepEqual(counts(), ["1/1", "6/6"]);
   assert.deepEqual(starRequests, []);
 
@@ -92,6 +99,7 @@ test("the original Cocos star tab submits both material groups, keeps picks on f
   tap(button, textEdge - 1, textEdge + 1);
   await settle();
   assert.deepEqual(starRequests, [payload], "a tap within the button must submit even if it crosses the label edge");
+  assert.deepEqual(notices, []);
   tap(button);
   await settle();
   assert.equal(starRequests.length, 1, "only one request while pending");
@@ -100,6 +108,9 @@ test("the original Cocos star tab submits both material groups, keeps picks on f
   await settle();
   assert.equal(notices.at(-1), "所需材料不足");
   assert.deepEqual(counts(), ["1/1", "6/6"]);
+  await openPicker(1);
+  assert.deepEqual(marks(), Array(6).fill(true), "reopening a picker must retain the confirmed heroes");
+  await confirmPick();
 
   checkConnection = () => socket.onFrame(11002, { ...specific, is_lock: [{ lock_type: 1, is_lock: 1 }] });
   tap(button);
@@ -138,4 +149,25 @@ test("the original Cocos star tab submits both material groups, keeps picks on f
   assert.deepEqual(attrRequests, [{ partner_id: target.partner_id }, { partner_id: target.partner_id }]);
   tap(findActive(full, "tab_btn_1"));
   assert.equal(findActive(full, "attr_label1").getComponent(cc.Label).string, "48");
+
+  windows.hideLayer("full");
+  roster = [target, ...fodder.slice(0, 5)];
+  await store.refreshHeroes();
+  await openStarTab();
+  assert.deepEqual(counts(), ["0/1", "0/6"]);
+  await openPicker(0);
+  assert.equal(cards().length, 5);
+  tap(cards()[0]);
+  await confirmPick();
+  await openPicker(1);
+  assert.equal(cards().length, 4);
+  tap(findActive(popup, "select_btn"));
+  assert.deepEqual(marks(), Array(4).fill(true));
+  await confirmPick();
+  assert.deepEqual(counts(), ["1/1", "4/6"]);
+  const beforeShortage = notices.length;
+  tap(findActive(full, "up_btn"));
+  await settle();
+  assert.deepEqual(notices.slice(beforeShortage), ["所需材料不足"]);
+  assert.deepEqual(starRequests, [payload, payload, payload], "a short roster must not send 11005");
 });

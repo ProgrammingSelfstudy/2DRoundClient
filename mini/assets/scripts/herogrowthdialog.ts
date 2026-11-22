@@ -108,7 +108,7 @@ export async function buildHeroGrowthDialog(parent: Node, notice: (message: stri
         ...picker.heroes().map(candidate => ({ id: candidate.partner_id, hero: candidate, locked: !!candidate.locked })),
       ];
       const allowed = new Set(choices.filter(choice => !choice.locked).map(choice => choice.id));
-      ids = new Set([...ids].filter(id => allowed.has(id)));
+      ids = new Set(Array.from(ids).filter(id => allowed.has(id)));
       autoPick = () => {
         ids = fillPicker(ids, choices, slot.count);
         displaySelection();

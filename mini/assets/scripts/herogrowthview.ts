@@ -42,7 +42,7 @@ export function pickerIds(pick: MaterialPicks): Set<number> {
 }
 
 export function pickerResult(ids: ReadonlySet<number>): MaterialPicks {
-  const heroes = [...ids].filter(id => id > 0);
+  const heroes = Array.from(ids).filter(id => id > 0);
   return { heroes, souls: ids.size - heroes.length };
 }
 
