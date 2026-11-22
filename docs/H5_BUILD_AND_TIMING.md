@@ -7,7 +7,8 @@
 ```sh
 creator_app=/Applications/Cocos/Creator/3.8.8/CocosCreator.app
 asset_root=/Users/test0/Documents/code/2DRoundAssets
-capture_root="$(cd ../server/testdata/captures && pwd)"
+server_root=/Users/test0/Documents/code/2DRoundServer
+capture_root="$server_root/testdata/captures"
 
 (cd web && CAPTURES="$capture_root" ASSETS="$asset_root" npm test)
 python3 shared/sync_ts.py
@@ -24,10 +25,73 @@ printf 'Creator exit %s\n' "$creator_exit"
 
 ## 准备发布包
 
-从已验证、与当前客户端匹配的资源版本读取 `manifest.web.json` 和哈希文件。下列命令把 H5 构建与 CDN 资源复制到当前 worktree 的发布暂存目录，供服务端部署流程使用。执行前设置 `asset_release` 为要发布的资源版本。
+### 叠加本次 H5 资源
+
+以已经验证的竞技场叠加包作为底包。该底包同时包含升星、背包、商店、邮件福利、社交、公会和副本。使用 Python 3、Pillow 和 LuaJIT 导出原版 CSB、图集、骨骼和 Lua 表。召唤表读取同一后端版本的 `internal/game/data/summon.json`。
 
 ```sh
-release_source="$asset_root/build/$asset_release"
+original="$asset_root/source/restored-source"
+base=/tmp/arena-ui-release.snQr2O/dev54-arena
+work="$(mktemp -d /tmp/h5-polish-release.XXXXXX)"
+mkdir "$work/tables"
+
+python3 pipeline/build_campaign_ui.py "$original" "$base" "$work/campaign"
+python3 pipeline/build_star_tower_ui.py "$original" "$base" "$work/tower"
+python3 pipeline/build_summon_ui.py "$original" "$base" "$work/summon" "$server_root/internal/game/data/summon.json"
+python3 pipeline/build_polish_ui.py "$original" "$base" "$work/polish"
+
+for group in campaign tower summon; do
+  python3 pipeline/apply_release_overlay.py "$base" "$work/$group" "$work/tables" "$work/with-$group" --version dev54 --preserve-existing
+  base="$work/with-$group"
+done
+python3 pipeline/apply_release_overlay.py "$base" "$work/polish" "$work/tables" "$work/release/dev54" --version dev54
+```
+
+前三份叠加只填补缺失逻辑路径，保留已验证的共用窗口、任务列表和战斗结算布局。最后一份用带样式字段的导出更新主城 HUD、主线按钮和英雄包三个布局，补入原版收益宝箱和引导手势。使用 `$work/release/dev54` 作为发布资源目录。
+
+| 界面 | 原版 Lua | CSB 和图片 |
+|---|---|---|
+| 主城场景和建筑 | `scene/view/center_city_scene.lua`、`scene/element/build_item.lua`、`main_scene_data.lua` | 原版 Lua 定位。使用 `centerscene/centercity/1/{2,3}.png`、`4.jpg` 和 `centerscene.plist` 的 `scene_icon_bg_1`、`txt_cn_scene_*` |
+| 顶栏、底栏和功能入口 | `mainui/view/main_ui_view.lua`、`mainui/icon/function_icon.lua`、`function_data.lua` | `mainui/{mainui_view,function_icon_left,function_icon_right}.csb`，`mainui.plist`、`common.plist`、`functionicon/icon_*.png` 和底栏闯关特效 `E51130`。红点来自 CSB 的 `tips` 和 `tips_point` |
+| 首次主线指引 | `guide/view/guide_main_view.lua`、`guide/guide_controller.lua`、`drama_data.lua` 的 `10030` | 指引用 Lua 创建。手势使用 `effect_data.lua` 的 240（`E55000/action`），跳过使用 `common.plist` 的 `txt_cn_common_30011`。直接指向 `mainui_view.csb` 的 `mainui_tab_4` 和 `battle_button_list.csb` 的 `guildsign_battle_boss_btn` |
+| 闯关和奖励入口 | `battle_drama/view/battle_drama_top_view.lua` 及 `task/`、`hallows/`、`voyage/` 的对应窗口 | `battle/{battle_button_list,battle_resources_collect}.csb`、`battledrama/`、`task/` 等原版布局，`battledrama.plist`、`mainui.plist`、章节 `small_map.jpg` 和挂机箱 `E31324` |
+| 英雄包空态 | `hero/view/hero_bag_window.lua` | `hero/hero_bag_window.csb` 的 `no_vedio_label`、`no_vedio_image` 和 `bigbg_3.png` |
+| 海底监狱 | `startower/view/star_tower_{window,main_window,item,award_window,video_window}.lua` | `startower/star_tower_*.csb`、`startower.plist` 及原版大图 |
+| 高级召唤 | `newpartnersummon/view/newpartnersummon_window.lua`、`partnersummon/view/partnersummon_gain_window.lua`、`partnersummon/partnersummon_controller.lua` | `newpartnersummon/newpartnersummon_window.csb`、`partnersummon/partnersummon_hero_info.csb`、`seerpalace/seerpalace_preview_window.csb`、`common/common_explain_view.csb`，两套召唤图集和原版背景、Spine 特效 |
+| H5 召唤拒绝弹窗 | 原版召唤用 `CommonAlert.show` 显示确认和名单不足。`chat/chat_controller.lua` 接收 `12741`，`role/role_controller.lua` 接收 `12745` 并调用道具来源提示 | H5 统一使用 `common/common_alert.csb`，包括 `common_1039` 窗体、`common_1024` 标题底图和 `common_1017` 确定按钮。票券文案取道具名及服务端的 `need_num`、`num` |
+
+H5 指引在尚未通关的角色上显示，跳过按区服和角色保存。原版后续指定角色的布阵指令超出这两个指引入口。新号起始英雄由服务端发放索隆（和之国，`70501`）。H5 英雄名册和图鉴只列符合五星门槛的英雄，召唤转化的低星奖励以碎片显示。付费抽状态推送 `23204` 仍待接入。
+
+### WIP 评审
+
+| 文件 | 处理 |
+|---|---|
+| `backpackpage.ts`、`herocell.ts`、`boot.ts` | 采用已验收的背包滚动和交互、英雄装备及升星卡片、H5 登录入口。登录计时迁入 `h5login.ts` |
+| `battleflow.ts`、`campaign.ts`、`cdn.ts`、`app.ts` | 保留战斗场景就绪回调、共用导航和素材错误处理，合并录像、首回合结算、资源配置和缓存重试 |
+| `game.ts`、`iconbar.ts`、`mainpage.ts` | 保留统一入口、红点和换页保护，接回商店、竞技场、好友、邮件福利、公会与历练。功能图标使用原版 CSB，邮件和好友继续显示数量 |
+| `citybg.ts`、`campaignextras.ts`、`dramapage.ts`、`campaignhud.ts` | 继续使用原版背景、地图、首领头像和图集红点。主城固定原版绘制顺序，闯关页清除过期首领头像。删去自制图像缺失牌和额外的在线礼包红点 |
+| `heropage.ts`、`moduleui.ts`、`tasks.ts`、`milestones.ts` | 英雄包恢复原版空态节点，保留释放旧格子和失败后重载读取。任务空态沿用现有的原版窗口。有尺寸要求的滚动内容沿用集成偏移和裁剪 |
+| `campaignmodules.ts`、`hallows.ts`、`startower.ts` | 共用闯关入口状态、解锁提示和服务器回应。任务窗口、海底监狱和战斗切页继续使用现有生命周期 |
+
+### 离线回归
+
+将 `COCOS_JS_DIR` 指向一份 Creator 3.8.8 的 `web-mobile/cocos-js`，再设置以下环境变量运行 Web 测试。夹具用原版资源解析布局，通过 Cocos 命中测试触发点击，并以真实协议字段编解码回包。测试依赖本地文件。
+
+```sh
+test_release="$work/release/dev54"
+export COCOS_TYPESCRIPT="$creator_app/Contents/Resources/app.asar.unpacked/node_modules/typescript/lib/typescript.js"
+export ARENA_RELEASE="$test_release" BACKPACK_RELEASE="$test_release" DUNGEON_RELEASE="$test_release" GUILD_RELEASE="$test_release"
+export HERO_GROWTH_RELEASE="$test_release" MAIL_WELFARE_RELEASE="$test_release" SHOP_RELEASE="$test_release" SOCIAL_RELEASE="$test_release"
+export POLISH_RELEASE="$test_release"
+(cd web && CAPTURES="$capture_root" ASSETS="$asset_root" npm test)
+```
+
+### 打包 H5 构建
+
+下列命令把 H5 构建和新生成的 `dev54` CDN 资源复制到当前 worktree 的发布暂存目录，供服务端部署流程使用。
+
+```sh
+release_source="$work/release/dev54"
 stage_root="$(mktemp -d "$PWD/tmp/h5-release.XXXXXX")"
 test -s mini/build/web-mobile/index.html &&
   test -s "$release_source/manifest.web.json" &&

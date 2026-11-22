@@ -1,9 +1,8 @@
 // The main city's scene: four layers of the original (scene/centercity/{4,3,2}; layer 1 is hidden in the original) placed as
 // CenterCityScene.renderMapPic does, in scene coordinates (origin bottom-left, 1280 high): layer 2 at (0,60) and layer 3 at (0,502) with their
 // bottom-left corners, layer 4 hung from the top-left corner at (0,1280). Drag sideways to look around. Drawn bottom to top: 4, 3, 2.
-import { Color, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment, view } from "cc";
+import { Node, Sprite, UITransform, view } from "cc";
 import { atlasFrame, loadJson, spriteFrame } from "./cdn";
-import { bindIcon } from "./polishui";
 import { W, H } from "./design";
 
 const SCENE_H = 1280;
@@ -42,7 +41,7 @@ export async function buildCityScene(canvas: Node): Promise<CityScene> {
     scene.setScale(k, k, 1);
     scene.setPosition(-vs.width / 2 - offset * k, -vs.height / 2, 0);
   };
-  await Promise.all(LAYERS.map(async l => {
+  const layers = await Promise.all(LAYERS.map(async l => {
     const n = new Node(`layer${l.n}`);
     n.layer = root.layer;
     const ut = n.addComponent(UITransform);
@@ -51,9 +50,10 @@ export async function buildCityScene(canvas: Node): Promise<CityScene> {
     s.sizeMode = Sprite.SizeMode.RAW;
     try { s.spriteFrame = await spriteFrame(`scene/centercity/${l.n}.webp`); } catch (e) { console.warn(`scene layer ${l.n}:`, e); }
     n.setPosition(l.x, l.y, 0);
-    scene.addChild(n);
-    n.setSiblingIndex(LAYERS.indexOf(l)); // LAYERS is listed bottom to top: 4, 3, 2
+    return n;
   }));
+  // Publish the original paint order after the asynchronous downloads have settled.
+  for (const layer of layers) scene.addChild(layer);
 
   let dragged = 0; // a touch that moved is a scroll, not a tap on a building
   root.on(Node.EventType.TOUCH_START, () => { dragged = 0; });
@@ -74,18 +74,18 @@ export async function buildCityScene(canvas: Node): Promise<CityScene> {
       // The name and plate occupy a 100 by 100 original frame, including its touch margin.
       node.addComponent(UITransform).setContentSize(100, 100);
       node.setPosition(b.x, b.y, 0);
-      const part = async (name: string, frame: string, dy: number, fallback = "") => {
+      const part = async (name: string, frame: string, dy: number) => {
         const n = new Node(name);
         n.layer = root.layer;
-        n.addComponent(UITransform).setContentSize(100, 54);
+        n.addComponent(UITransform);
         n.setPosition(0, dy, 0);
         const sp = n.addComponent(Sprite);
         sp.sizeMode = Sprite.SizeMode.TRIMMED;
+        sp.spriteFrame = await atlasFrame(ATLAS, `${frame}.png`);
         node.addChild(n);
-        await bindIcon(sp, 100, 54, file => atlasFrame(ATLAS, file))([`${frame}.png`], fallback);
       };
       await part("bg", "scene_icon_bg_1", 0);
-      await part("name", `txt_cn_scene_${b.res}`, 6, b.name.replace(/图标$/, ""));
+      await part("name", `txt_cn_scene_${b.res}`, 6);
       node.on(Node.EventType.TOUCH_END, () => { if (dragged < 12) tapped(b); });
       scene.addChild(node);
     }

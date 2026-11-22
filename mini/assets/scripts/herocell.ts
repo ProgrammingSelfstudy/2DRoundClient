@@ -1,11 +1,13 @@
 // One hero cell of the original's HeroExhibitionItem (Lua-built, no layout of its own): a quality frame by star, the head picture, the camp badge,
 // level and stars. Shared by the hero list and the formation window's hero list.
 import { Color, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment } from "cc";
-import { atlasFrame } from "./cdn";
-import { bindIcon, existingIconPaths } from "./polishui";
+import { atlasFrame, spriteFrame } from "./cdn";
 import type { SpriteFrame } from "cc";
 
-export interface Hero { partner_id: number; bid: number; lev: number; star: number; power: number; break_lev?: number }
+export interface Hero {
+  partner_id: number; bid: number; lev: number; star: number; power: number; break_lev?: number;
+  locked?: boolean; resonating?: boolean; temporary?: boolean;
+}
 // base row: name, camp, initial star, career type, show order, rare flag, has a drawing (partners_table.py)
 export interface PartnerTable { base: { [bid: string]: [string, number, number, number, number, number, number] }; head: { [key: string]: number }; removed?: number[] }
 
@@ -27,7 +29,7 @@ const COMMON = "ui/common/common.json";
 // HeroConst.CampType -> the badge frame (PathTool.getHeroCampTypeIcon)
 const CAMP: { [camp: number]: string } = { 1: "common_90067", 2: "common_90068", 3: "common_90069", 4: "common_90070", 5: "common_90079", 7: "common_900072" };
 
-type HeroAppearance = { headId?: number; camp?: number };
+type HeroAppearance = { headId?: number; camp?: number; itemIcon?: number };
 
 export function heroCellMaker(table: PartnerTable, layer: number, onTap?: (h: Hero) => void, originalStars = false): (h: Hero, appearance?: HeroAppearance) => Node {
   const frames = new Map<string, Promise<SpriteFrame>>();
@@ -61,10 +63,8 @@ export function heroCellMaker(table: PartnerTable, layer: number, onTap?: (h: He
     setFrame(sprite(cell, "quality", 0, 0, CELL, CELL), common(`common_${1005 + Math.min(5, star - 1)}`));
     const headId = appearance?.headId ?? table.head[`${h.bid}_${h.star}`] ?? h.bid;
     const head = sprite(cell, "head", 0, 0, CELL, CELL);
-    head.sizeMode = Sprite.SizeMode.RAW; // Keep the portrait's own size within the quality frame.
-    const paths = existingIconPaths(`icons/head/${headId}.webp`);
-    if (headId !== h.bid) paths.push(...existingIconPaths(`icons/head/${h.bid}.webp`));
-    void bindIcon(head, 100, 78)(paths, table.base[String(h.bid)]?.[0] ?? `英雄 ${h.bid}`);
+    const portrait = appearance?.itemIcon ? `icons/item/${appearance.itemIcon}.webp` : `icons/head/${headId}.webp`;
+    spriteFrame(portrait).then(sf => { if (head.isValid) { head.spriteFrame = sf; head.sizeMode = Sprite.SizeMode.RAW; } }, () => {}); // RAW: the head keeps its own size, so the quality frame shows around it
     const camp = appearance?.camp ?? table.base[String(h.bid)]?.[1] ?? 0;
     if (camp) {
       const c = sprite(cell, "camp", 19 - CELL / 2, 100 - CELL / 2, 58, 58);

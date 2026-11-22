@@ -1,137 +1,96 @@
-import { Color, Graphics, Label, Node, Sprite, UITransform, view } from "cc";
-import { hasFile, spriteFrame } from "./cdn";
-import type { GuideStep } from "./polishguide";
-import { imageSlot } from "./polishstate";
+import { BlockInputEvents, Label, Node, UITransform, Vec3, view } from "cc";
+import { loadJson } from "./cdn";
+import { H, W } from "./design";
+import { plainText, uiImage, uiLabel, uiNode } from "./moduleui";
+import { spineNode } from "./spine";
+import { blockInput, buildLayout, type LNode } from "./ui";
 
-const CREAM = new Color(255, 244, 216);
-const BROWN = new Color(66, 40, 25, 248);
-
-function nodeAt(parent: Node, name: string, x: number, y: number, w: number, h: number): Node {
-  const node = new Node(name);
-  node.layer = parent.layer;
-  node.setPosition(x, y, 0);
-  node.addComponent(UITransform).setContentSize(w, h);
-  parent.addChild(node);
-  return node;
-}
-
-function labelAt(parent: Node, name: string, text: string, x: number, y: number, w: number, h: number, size: number, color = CREAM): Label {
-  const label = nodeAt(parent, name, x, y, w, h).addComponent(Label);
-  label.string = text;
-  label.fontSize = size;
-  label.lineHeight = size + 7;
-  label.color = color;
-  label.horizontalAlign = Label.HorizontalAlign.CENTER;
-  label.verticalAlign = Label.VerticalAlign.CENTER;
-  label.overflow = Label.Overflow.SHRINK;
-  return label;
-}
-
-function drawPlate(graphics: Graphics, w: number, h: number, fill: Color, edge: Color): void {
-  graphics.clear();
-  graphics.fillColor = fill;
-  graphics.strokeColor = edge;
-  graphics.lineWidth = 2;
-  graphics.roundRect(-w / 2, -h / 2, w, h, 13);
-  graphics.fill();
-  graphics.stroke();
-}
-
-export function emptyNotice(parent: Node, x: number, y: number, width: number) {
-  const root = nodeAt(parent, "empty_state", x, y, width, 110);
-  drawPlate(root.addComponent(Graphics), width, 110, new Color(246, 224, 178), new Color(160, 112, 62));
-  const title = labelAt(root, "title", "", 0, 19, width - 30, 40, 29, new Color(66, 40, 25));
-  const detail = labelAt(root, "detail", "", 0, -22, width - 36, 40, 23, new Color(98, 62, 33));
+export async function buildCommonAlert(parent: Node) {
+  const tree = await loadJson<LNode>("layouts/common/common_alert.json");
+  const { root, byName } = await buildLayout(tree, parent, { hide: ["line", "close_btn"], panelImages: true });
+  root.setPosition(-W / 2, -H / 2, 0);
   root.active = false;
-  return (message = "", hint = "") => {
-    root.active = !!message;
-    title.string = message;
-    detail.string = hint;
+  blockInput(root, W, H);
+  const background = byName.get("background_panel")!;
+  background.getComponent(UITransform)!.setContentSize(W * 3, H * 3);
+  byName.get("main_panel")!.addComponent(BlockInputEvents);
+  const message = byName.get("main_container")!;
+  const { width, height } = message.getComponent(UITransform)!;
+  const body = uiLabel(message, "message", "", 0, 0, width - 28, height, 25);
+  const title = byName.get("title_label")!.getComponent(Label)!;
+  const ok = byName.get("ok_btn")!, cancel = byName.get("cancel_btn")!;
+  const okX = ok.position.x;
+  ok.getChildByName("label")!.getComponent(Label)!.string = "确定";
+  cancel.getChildByName("label")!.getComponent(Label)!.string = "取消";
+  let accept: (() => void) | undefined;
+  const close = () => { accept = undefined; root.active = false; };
+  cancel.on(Node.EventType.TOUCH_END, close);
+  background.on(Node.EventType.TOUCH_END, close);
+  ok.on(Node.EventType.TOUCH_END, () => {
+    const chosen = accept;
+    close();
+    chosen?.();
+  });
+  return {
+    root, close,
+    open(heading: string, text: string, callback?: () => void) {
+      title.string = heading;
+      body.string = plainText(text);
+      cancel.active = !!callback;
+      ok.setPosition(callback ? okX : 0, ok.position.y, 0);
+      accept = callback;
+      root.active = true;
+    },
   };
 }
 
-export function redDot(parent: Node, x: number, y: number): Node {
-  const node = nodeAt(parent, "claimable_dot", x, y, 20, 20);
-  const g = node.addComponent(Graphics);
-  g.fillColor = new Color(255, 230, 183);
-  g.circle(0, 0, 10);
-  g.fill();
-  g.fillColor = new Color(190, 30, 27);
-  g.circle(0, 0, 8);
-  g.fill();
-  node.active = false;
-  return node;
-}
+// GuideMainView is Lua-built. The first campaign targets use a clear backdrop
+// and the original hand on the actual button, with no caption in drama_data.lua.
+export const GUIDE_HAND = "spine/fx/E55000/action";
 
-export function showCampaignTabFallback(icon: Node): void {
-  if (!icon.isValid) return;
-  const panel = nodeAt(icon, "campaign_tab_fallback", 0, 0, 88, 54);
-  drawPlate(panel.addComponent(Graphics), 88, 54, BROWN, new Color(213, 163, 91));
-  labelAt(panel, "title", "闯关", 0, 0, 80, 48, 24);
-}
-
-// A known item/portrait remains identifiable if both the preferred and alternate images are missing.
-export function bindIcon(sprite: Sprite, width: number, height: number, load = spriteFrame) {
-  const host = sprite.node;
-  let placeholder: Label | undefined;
-  const fallback = (text: string) => {
-    const ut = host.getComponent(UITransform)!;
-    const x = (0.5 - ut.anchorX) * ut.width, y = (0.5 - ut.anchorY) * ut.height;
-    const panel = nodeAt(host, "missing_image", x, y, width, height);
-    drawPlate(panel.addComponent(Graphics), width, height, BROWN, new Color(168, 122, 78));
-    return labelAt(panel, "image_name", text, 0, 0, width - 10, height - 8, width < 80 ? 18 : 23);
-  };
-  return imageSlot(load, (frame, text) => {
-    sprite.spriteFrame = frame;
-    if (text) {
-      placeholder ??= fallback(text);
-      placeholder.string = text;
-    }
-    if (placeholder) placeholder.node.parent!.active = !!text;
-  }, () => sprite.isValid && host.isValid);
-}
-
-export function mountGuide(parent: Node, openCampaign: () => void, skip: () => void) {
-  const root = nodeAt(parent, "first_campaign_guide", 0, 0, 0, 0);
-  const plate = root.addComponent(Graphics);
-  const copy = labelAt(root, "instructions", "", 0, 0, 300, 82, 25);
-  copy.horizontalAlign = Label.HorizontalAlign.LEFT;
-  const go = nodeAt(root, "open_campaign", 0, 0, 158, 84);
-  drawPlate(go.addComponent(Graphics), 150, 64, new Color(122, 74, 32), new Color(213, 163, 91));
-  labelAt(go, "label", "前往闯关", 0, 0, 148, 52, 24);
-  go.on(Node.EventType.TOUCH_END, openCampaign);
-  const dismiss = nodeAt(root, "skip_guide", 0, 0, 86, 84);
-  labelAt(dismiss, "label", "跳过", 0, 0, 80, 56, 23, new Color(245, 211, 170));
-  dismiss.on(Node.EventType.TOUCH_END, skip);
-  let step: GuideStep | undefined;
-  const fit = () => {
-    const bottom = -view.getVisibleSize().height / 2;
-    root.setPosition(step === "city" ? -24 : -72, bottom + (step === "city" ? 255 : 622), 0);
-  };
-  view.on("design-resolution-changed", fit);
-  root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
+export async function buildCampaignGuide(parent: Node, skip: () => void) {
+  const root = uiNode(parent, "campaign_guide", 0, 0, W, H);
   root.active = false;
-  return (next?: GuideStep) => {
-    if (!root.isValid) return;
-    root.active = !!next;
-    if (!next) { step = undefined; return; }
-    root.setSiblingIndex(parent.children.length - 1);
-    if (next === step) return;
-    step = next;
-    const city = next === "city";
-    const width = city ? 582 : 510;
-    drawPlate(plate, width, 104, BROWN, new Color(168, 122, 78));
-    const textWidth = width - (city ? 278 : 114);
-    copy.node.getComponent(UITransform)!.setContentSize(textWidth, 82);
-    copy.node.setPosition((textWidth - width) / 2 + 22, 0, 0);
-    copy.string = city ? "新手指引\n完成首次主线挑战" : "点「挑战 BOSS」，选好英雄后点「开战」。";
-    go.active = city;
-    go.setPosition(width / 2 - 164, 0, 0);
-    dismiss.setPosition(width / 2 - 45, 0, 0);
-    fit();
+  const space = root.getComponent(UITransform)!;
+  const blockers = Array.from({ length: 4 }, (_, index) => {
+    const node = uiNode(root, `guide_touch_${index}`, 0, 0, 0, 0);
+    node.addComponent(BlockInputEvents);
+    return node;
+  });
+  const place = (i: number, left: number, bottom: number, right: number, top: number) => {
+    const node = blockers[i];
+    node.active = right > left && top > bottom;
+    node.setPosition((left + right) / 2, (bottom + top) / 2, 0);
+    node.getComponent(UITransform)!.setContentSize(Math.max(0, right - left), Math.max(0, top - bottom));
   };
-}
-
-export function existingIconPaths(...paths: string[]): string[] {
-  return paths.filter(hasFile);
+  try {
+    const hand = await spineNode(GUIDE_HAND, "action1", root);
+    const dismiss = await uiImage(root, "skip_guide", "ui/common/common.json", "txt_cn_common_30011.png", 0, 0);
+    dismiss.on(Node.EventType.TOUCH_END, skip);
+    let target: Node | undefined;
+    const fit = () => {
+      if (!root.isValid) return;
+      if (!target?.activeInHierarchy) { root.active = false; return; }
+      const size = view.getVisibleSize(), x = size.width / 2, y = size.height / 2;
+      const t = target.getComponent(UITransform)!;
+      const corner = (px: number, py: number) => space.convertToNodeSpaceAR(t.convertToWorldSpaceAR(new Vec3(px, py, 0)));
+      const ll = corner(-t.width * t.anchorX, -t.height * t.anchorY);
+      const ur = corner(t.width * (1 - t.anchorX), t.height * (1 - t.anchorY));
+      hand.node.setPosition((ll.x + ur.x) / 2, (ll.y + ur.y) / 2, 0);
+      dismiss.setPosition(x - 90, y - 126, 0);
+      // Swallow touches outside the target while leaving the button's own hit area open.
+      place(0, -x, -y, ll.x, y);
+      place(1, ur.x, -y, x, y);
+      place(2, ll.x, -y, ur.x, ll.y);
+      place(3, ll.x, ur.y, ur.x, y);
+      root.active = true;
+    };
+    const resize = () => { void Promise.resolve().then(fit); };
+    view.on("design-resolution-changed", resize);
+    root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", resize));
+    return { root, show(next?: Node) { target = next; fit(); } };
+  } catch (error) {
+    root.destroy();
+    throw error;
+  }
 }

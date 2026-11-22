@@ -84,7 +84,8 @@ def tower_inputs(lua):
         "bigbg_26.png", "bigbg_36.jpg", "bigbg_71.png", "bigbg_97.png", "bigbg_98.png",
         "rank/rank_2.png", f"battle_bg/{map_id}/b_bg.jpg",
     )]
-    return layouts, resources, [], {"tables/star_tower_ui.json": config}
+    # This floor's original monster preview was omitted from the dev54 hero bundle.
+    return layouts, resources, [("H32063", "show")], {"tables/star_tower_ui.json": config}
 
 
 if __name__ == "__main__":

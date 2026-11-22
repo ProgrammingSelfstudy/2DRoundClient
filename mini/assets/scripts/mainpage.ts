@@ -6,7 +6,6 @@ import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout } from "./ui";
 import { W, H } from "./design";
 import { IconBar, buildIconBar } from "./iconbar";
-import { showCampaignTabFallback } from "./polishui";
 import { spineNode } from "./spine";
 import type { Assets, Role } from "./store";
 
@@ -31,10 +30,10 @@ function addSprite(parent: Node, name: string, frame?: SpriteFrame): Sprite {
   return sprite;
 }
 
-export async function buildPlayerHead(holder: Node): Promise<(faceId: number) => void> {
+export async function buildPlayerHead(holder: Node, withAvatarBorder = true): Promise<(faceId: number) => void> {
   const [matte, border] = await Promise.all([
     atlasFrame(COMMON_ATLAS, "common_1032.png"),
-    hasFile(DEFAULT_BORDER) ? spriteFrame(DEFAULT_BORDER).catch(() => null) : null,
+    withAvatarBorder && hasFile(DEFAULT_BORDER) ? spriteFrame(DEFAULT_BORDER).catch(() => null) : null,
   ]);
   const head = new Node("player_head");
   head.layer = holder.layer;
@@ -116,7 +115,16 @@ async function buildVipNumber(info: Node): Promise<(level: number) => void> {
   };
 }
 
-export interface MainPage { root: Node; icons: IconBar; setRole(r: Role): void; setAssets(a: Assets): void; select(tab: number): void; onTab(f: (tab: number) => void): void }
+export interface MainPage {
+  root: Node;
+  icons: IconBar;
+  tabButton(tab: number): Node;
+  setTabAttention(tab: number, on: boolean): void;
+  setRole(r: Role): void;
+  setAssets(a: Assets): void;
+  select(tab: number): void;
+  onTab(f: (tab: number) => void): void;
+}
 
 export async function buildMainPage(canvas: Node): Promise<MainPage> {
   const layout = await loadJson<LNode>("layouts/mainui/mainui_view.json");
@@ -143,7 +151,9 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
   const label = (n: string) => by.get(n)?.getComponent(Label);
   const tabs = [1, 2, 3, 4, 5, 6, 7].map(i => by.get(`mainui_tab_${i}`)!);
   const tabY = tabs.map(n => n.position.y);
-  const icons = await buildIconBar(built.root);
+  const icons = await buildIconBar(built.root, by.get("handle_btn")!);
+  // Keep the original bottom tabs above the city shortcuts for drawing and hit testing.
+  icons.root.setSiblingIndex(bottomBar.getSiblingIndex());
   let handler = (_t: number) => {};
   // the centre button's picture is a Spine effect (E51130) the original puts into its empty `icon` node: action1 idle, action2 selected
   let tabNow = 1;
@@ -153,7 +163,7 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     s.node.setPosition(0, 5, 0); // the original puts it at (5, 10) of the 10x10 icon node, whose own anchor is its centre
     s.node.setScale(1.3, 1.3, 1);
     s.setAnimation(0, tabNow === 4 ? "action2" : "action1", true);
-  }, e => { console.warn(`centre button: ${(e as Error).message}`); showCampaignTabFallback(by.get("mainui_tab_4")!.getChildByName("icon")!); });
+  }, e => console.warn(`centre button: ${(e as Error).message}`));
   const select = (t: number) => {
     tabNow = t;
     centre?.setAnimation(0, t === 4 ? "action2" : "action1", true);
@@ -185,6 +195,11 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     root: built.root,
     select,
     icons,
+    tabButton: t => tabs[t - 1],
+    setTabAttention(t, on) {
+      const dot = tabs[t - 1]?.getChildByName("tips_point");
+      if (dot?.getComponent(Sprite)?.spriteFrame) dot.active = on;
+    },
     onTab: f => { handler = f; },
     setRole(r) {
       if (label("name_label")) label("name_label")!.string = r.name;

@@ -5,8 +5,9 @@ import {
 } from "cc";
 import { atlasFrame, loadJson, spriteFrame } from "./cdn";
 import { H, W } from "./design";
-import { INK, plainText, uiImage, uiItem, uiLabel, uiNode, uiScroll, uiWindow } from "./moduleui";
+import { plainText, uiImage, uiItem, uiLabel, uiNode, uiScroll, uiWindow } from "./moduleui";
 import { playSpine, spineNode } from "./spine";
+import { buildCommonAlert } from "./polishui";
 import { toast } from "./toast";
 import { buildLayout, LNode, opaqueBase } from "./ui";
 
@@ -36,6 +37,8 @@ export interface SummonPage {
   render(state: SummonPageState): void;
   show(on: boolean): void;
   confirm(message: string, accept: () => void): void;
+  reject(message: string): void;
+  rejectItem(item: number, need: number, count: number): void;
   skipAnimation(): boolean;
 }
 
@@ -224,38 +227,6 @@ async function buildPreview(parent: Node, config: SummonConfig, items: ItemTable
   return w;
 }
 
-async function buildPrompt(parent: Node) {
-  const w = await uiWindow(parent, "common/common_alert", ["line", "close_btn"]);
-  fullBackdrop(w, "background_panel");
-  w.byName.get("main_panel")!.addComponent(BlockInputEvents);
-  const ok = w.byName.get("ok_btn")!, cancel = w.byName.get("cancel_btn")!;
-  const okX = ok.position.x;
-  const title = w.byName.get("title_label")!;
-  const body = uiLabel(w.byName.get("main_container")!, "message", "", 0, -5, 552, 148, 25, INK);
-  styleLabel(ok.getChildByName("label")!, "确定", 130, 36, 26, WHITE, new Color(108, 43, 0));
-  styleLabel(cancel.getChildByName("label")!, "取消", 130, 36, 26, WHITE, new Color(43, 97, 13));
-  let accept: (() => void) | undefined;
-  const close = () => { accept = undefined; w.close(); };
-  cancel.on(Node.EventType.TOUCH_END, close);
-  w.byName.get("background_panel")!.on(Node.EventType.TOUCH_END, close);
-  ok.on(Node.EventType.TOUCH_END, () => {
-    const chosen = accept;
-    close();
-    chosen?.();
-  });
-  return {
-    ...w, close,
-    open(heading: string, message: string, callback?: () => void) {
-      styleLabel(title, heading, 260, 42, 28, WHITE, TITLE_OUTLINE);
-      body.string = plainText(message);
-      cancel.active = !!callback;
-      ok.setPosition(callback ? okX : 0, ok.position.y, 0);
-      accept = callback;
-      w.show(true);
-    },
-  };
-}
-
 export async function buildSummonPage(parent: Node, actions: SummonPageActions): Promise<SummonPage> {
   const page = uiNode(parent, "summon_page", 0, 0, W, H);
   page.active = false;
@@ -334,7 +305,7 @@ export async function buildSummonPage(parent: Node, actions: SummonPageActions):
     const [skipAnimation, chest, prompt] = await Promise.all([
       buildAnimationToggle(place("btn_skip_ani", column - 75, optionsY)),
       spineNode("spine/fx/E51087/action", "action1", progress),
-      buildPrompt(dialogs),
+      buildCommonAlert(dialogs),
       spineNode("spine/fx/E24756/action", "action", one),
       spineNode("spine/fx/E24756/action", "action", ten),
     ]);
@@ -448,6 +419,8 @@ export async function buildSummonPage(parent: Node, actions: SummonPageActions):
       root: page,
       skipAnimation,
       confirm: (message, accept) => showPrompt("提示", message, accept),
+      reject: message => showPrompt("提示", message),
+      rejectItem: (item, need, count) => showPrompt("提示", `${items[item]?.[0] ?? "召唤券"}不足\n需要 ${need} 张，当前 ${count} 张`),
       render(next) {
         state = next;
         updateOne(next.single);
@@ -461,7 +434,7 @@ export async function buildSummonPage(parent: Node, actions: SummonPageActions):
           playSpine(chest, full ? "action2" : "action1", true);
         }
         pity.string = next.rareRemaining === 1 ? "下一抽必出珍稀五星" : next.rareRemaining > 1
-          ? `再招募 ${next.rareRemaining} 次必出珍稀五星` : "每次招募获得一名五星英雄";
+          ? `再招募 ${next.rareRemaining} 次必出珍稀五星` : "召唤可获得五星英雄或英雄碎片";
         clock();
       },
       show(on) {

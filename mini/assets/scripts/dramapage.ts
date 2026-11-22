@@ -8,14 +8,13 @@ import { buildHookCollect } from "./hookcollect";
 import { buildCampaignHud } from "./campaignhud";
 import { W, H, FIRST_STAGE } from "./design";
 import type { Msg } from "./shared/proto/codec";
-import { bindIcon, existingIconPaths } from "./polishui";
 
 // id -> [name, unit id, shown rewards [item, count], per-minute rewards [item, count], level limit, next stage], from tables/dungeons.json
 type StageTable = { [id: string]: [string, number, number[][], number[][], number, number, number[][]] };
 type ItemTable = { [id: string]: [string, number, number, number] };
 // what the boss button asks for: "next" goes to the next chapter (status 3), "fight" challenges the boss, "level" is short of the level limit
 export type BossAction = "next" | "fight" | "level";
-export interface DramaPage { root: Node; hud: Awaited<ReturnType<typeof buildCampaignHud>>; setDrama(d: Msg | undefined, roleLev: number): void; show(on: boolean): void; onShow(f: (on: boolean) => void): void; setHook(data: Msg): void; setIncome(seconds: number): void; onCollect(f: () => Promise<void>): void; onNotice(f: (message: string) => void): void; pauseHook(on: boolean): void; onBoss(f: (a: BossAction) => void): void; onQuick(f: () => void): void; onStronger(f: () => void): void; maxDunId(): number }
+export interface DramaPage { root: Node; bossButton: Node; hud: Awaited<ReturnType<typeof buildCampaignHud>>; setDrama(d: Msg | undefined, roleLev: number): void; show(on: boolean): void; onShow(f: (on: boolean) => void): void; setHook(data: Msg): void; setIncome(seconds: number): void; onCollect(f: () => Promise<void>): void; onNotice(f: (message: string) => void): void; pauseHook(on: boolean): void; onBoss(f: (a: BossAction) => void): void; onQuick(f: () => void): void; onStronger(f: () => void): void; maxDunId(): number }
 
 
 
@@ -120,20 +119,26 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
   };
 
   const bossPic = by.get("image_boss")!;
-  const bossSprite = bossPic.getComponent(Sprite) ?? bossPic.addComponent(Sprite);
-  bossSprite.sizeMode = Sprite.SizeMode.CUSTOM;
-  const drawBoss = bindIcon(bossSprite, 146, 96);
   const boss = by.get("guildsign_battle_boss_btn")!;
   const bossNotice = text("notice_label")!;
   const bossChallenge = by.get("challenge_item")!;
   by.get("guidesign_battle_quick_btn")!.getChildByName("tips")!.active = false;
 
+  let fillGeneration = 0;
   const fill = (stageId: number) => {
+    const mine = ++fillGeneration;
     const st = stages[String(stageId)] ?? stages[String(FIRST_STAGE)];
     text("title_pass")!.string = st[0];
     descLabel.string = "《ONE PIECE》";
     const head = models.b[String(st[1])];
-    void drawBoss(head === undefined ? [] : existingIconPaths(`icons/head/b${head}.webp`), "关卡首领");
+    const oldPortrait = bossPic.getComponent(Sprite);
+    if (oldPortrait) oldPortrait.spriteFrame = null;
+    if (head !== undefined) {
+      let sp = bossPic.getComponent(Sprite);
+      if (!sp) { sp = bossPic.addComponent(Sprite); sp.sizeMode = Sprite.SizeMode.CUSTOM; } // the layout's picture has no texture, so no Sprite was built
+      const pic = sp;
+      spriteFrame(`icons/head/b${head}.webp`).then(sf => { if (bossPic.isValid && mine === fillGeneration) pic.spriteFrame = sf; }, () => {});
+    }
     hook.forEach(n => n.destroy());
     hook.length = 0;
     // per-minute hook rewards, listed from the bottom up as "<icon> N/m"
@@ -178,6 +183,7 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
 
   return {
     root,
+    bossButton: boss,
     hud,
     show(on) {
       const changed = root.active !== on;

@@ -6,7 +6,6 @@ import { buildLayout, LNode } from "./ui";
 import { GREEN, INK, plainText, uiButton, uiImage, uiItem, uiLabel, uiNode, uiPanel, uiScroll } from "./moduleui";
 import { spineNode } from "./spine";
 import type { Msg } from "./shared/proto/codec";
-import { emptyNotice } from "./polishui";
 
 type Definition = { name: string; desc: string; lev: number; hide: number; type: number; cli_label: string; target_val: number; rewards: number[][] };
 type Box = { activity: number; rewards: number[][]; model: string };
@@ -178,10 +177,7 @@ export function taskFeature(app: App, navigate: (target: string) => void) {
           const height = selected === 1 ? 125 : selected === 2 ? 152 : 140;
           const width = scroll.content.getComponent(UITransform)!.width;
           scroll.resize(tasks.length * height);
-          if (!tasks.length) emptyNotice(scroll.content, width / 2, -110, width - 30)(
-            selected === 3 && app.store.role.lev < t.expOpen ? `${t.expOpen}级开启进阶历练` : "暂无任务",
-            "切换页签可查看其他任务",
-          );
+          if (!tasks.length) uiLabel(scroll.content, "empty", selected === 3 && app.store.role.lev < t.expOpen ? `${t.expOpen}级开启进阶历练` : "暂无任务", width / 2, -110, width - 30, 60);
           for (let i = 0; i < tasks.length; i++) {
             if (dirty || !w.root.isValid) break;
             const task = tasks[i], d = defs[String(task.id)];

@@ -107,19 +107,9 @@ export function summonFeature(app: App, onVisibility: (shown: boolean) => void, 
       }
     }, 1000);
   }
-  function available(times: DrawCount, cost: DrawOffer) {
-    if (store.heroes.length + times > store.heroCap) {
-      app.toast("英雄背包剩余位置不足，请先整理背包"); return false;
-    }
-    if (cost.kind !== 1 && balance(cost.itemId) < cost.amount) {
-      app.toast(cost.kind === 3 ? "钻石不足" : "召唤卷不足"); return false;
-    }
-    return true;
-  }
   async function choose(times: DrawCount) {
     if (!shown || busy) return;
     const cost = offer(times), mine = generation;
-    if (!available(times, cost)) return;
     if (cost.kind === 3) {
       const gain = (times === 1 ? config.group.exchange_once_gain : config.group.exchange_five_gain)[0];
       page.ready()!.confirm(`是否花费${cost.amount}钻石购买${gain[1]}英雄经验，获赠${times}次高级召唤？`, () => {
@@ -131,19 +121,30 @@ export function summonFeature(app: App, onVisibility: (shown: boolean) => void, 
     const resultAtStart = resultGeneration;
     const current = () => shown && mine === generation && resultGeneration === resultAtStart;
     if (!current() || busy) return;
-    const now = offer(times);
-    if (now.kind !== cost.kind || now.itemId !== cost.itemId || now.amount !== cost.amount) {
-      paint(); app.toast("召唤消耗已更新，请重新选择"); return;
-    }
-    if (!available(times, cost)) return;
     const skipAnimation = page.ready()!.skipAnimation();
     const beforeBids = new Set(store.heroes.map(h => h.bid));
-    const matches = (m: Msg) => Number(m.group_id) === ADVANCED && Number(m.times) === times && Number(m.flag) === 0 && rows(m.partner_bids).length === times;
+    const matches = (cmd: number, m: Msg) => {
+      if (cmd === 23201) return Number(m.group_id) === ADVANCED && Number(m.times) === times && Number(m.flag) === 0;
+      // These notices are also used by other features. A recharge notice, for
+      // example, is not a response to a summon request.
+      if (cmd === 12741) return /^(?:英雄背包.*召唤|召唤所需资源不足|该召唤奖励暂不可用)/.test(String(m.msg ?? ""));
+      return (cost.kind === 4 || cost.kind === 5) && Number(m.bid) === cost.itemId && Number(m.num) < Number(m.need_num);
+    };
     let received = false;
     busy = true; paint();
     try {
-      const reply = await session.request(23201, { group_id: ADVANCED, times, recruit_type: cost.kind }, 23201);
-      if (!matches(reply)) throw new Error("召唤回包与本次请求不符");
+      await app.ensureConnected();
+      if (!current()) return;
+      const { cmd, msg: reply } = await session.requestAny(23201, { group_id: ADVANCED, times, recruit_type: cost.kind },
+        [23201, 12741, 12745], matches);
+      if (cmd !== 23201) {
+        if (!current()) return;
+        const w = page.ready()!;
+        if (cmd === 12741) w.reject(String(reply.msg));
+        else w.rejectItem(Number(reply.bid), Number(reply.need_num), Number(reply.num));
+        return;
+      }
+      if (rows(reply.partner_bids).length + rows(reply.partner_chips).length !== times) throw new Error("召唤回包与本次请求不符");
       received = true;
       rareRemaining = Number(reply.must_five_num ?? 0);
       try {

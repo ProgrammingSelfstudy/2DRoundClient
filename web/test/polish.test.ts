@@ -1,9 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { PartnerTable } from "../../mini/assets/scripts/herocell.ts";
+import { listed, listedHeroes } from "../../mini/assets/scripts/herofilter.ts";
 import { beginnerGuide } from "../../mini/assets/scripts/polishguide.ts";
-import { campaignAttention, campaignEntry, entryId, entryLock, entryUnavailable, hasAttention, sideTabEntry } from "../../mini/assets/scripts/polishnav.ts";
-import { actionErrorMessage, imageSlot, PageAssetError } from "../../mini/assets/scripts/polishstate.ts";
+import { campaignAttention, campaignEntry, entryId, entryLock, entryUnavailable, hasAttention } from "../../mini/assets/scripts/polishnav.ts";
+import { actionErrorMessage, PageAssetError } from "../../mini/assets/scripts/polishstate.ts";
 import { playtestTimings } from "../../mini/assets/scripts/polishtiming.ts";
+
+test("the H5 catalog uses initial stars and the roster uses known heroes' current stars", () => {
+  const table: PartnerTable = { base: { 20405: ["索隆", 2, 4, 2, 5, 0, 1], 70501: ["索隆(和之国)", 7, 5, 3, 1, 1, 1] }, head: {}, removed: [] };
+  assert.equal(listed(table, 20405), false);
+  assert.equal(listed(table, 70501), true);
+  assert.deepEqual(listedHeroes(table, [
+    { partner_id: 1, bid: 70501, star: 5, power: 1000 },
+    { partner_id: 2, bid: 20405, star: 5, power: 800 },
+    { partner_id: 3, bid: 20405, star: 4, power: 1200 },
+    { partner_id: 4, bid: 0, star: 5, power: 1200 },
+  ]).map(hero => hero.partner_id), [1, 2]);
+});
 
 test("city, shortcut and campaign names resolve to the same destinations and lock messages", () => {
   for (const name of ["summon", "recruit", "召唤图标", "高级召唤"]) assert.equal(entryId(name), "summon");
@@ -12,7 +26,8 @@ test("city, shortcut and campaign names resolve to the same destinations and loc
   assert.equal(campaignEntry("constructor"), undefined);
   assert.equal(entryUnavailable("guild"), "公会暂未开放");
   assert.equal(entryUnavailable("unknown"), "该功能暂未开放");
-  assert.deepEqual([5, 6, 7].map(sideTabEntry), ["trials", "guild", "hallows"]);
+  assert.equal(entryId("历练"), "dungeons");
+  assert.equal(entryId("排行榜"), "rank");
 
   assert.equal(entryLock("世界等级", { level: 59, maxStage: 0 }), "60级开启世界等级");
   assert.equal(entryLock("world", { level: 60, maxStage: 0 }), undefined);
@@ -70,41 +85,6 @@ test("action errors provide player copy without URLs, protocol IDs or raw error 
   assert.equal(actionErrorMessage(new Error("no answer 13003 to 13003 within 8000 ms")), "服务器响应超时，请先查看操作结果");
   assert.equal(actionErrorMessage(new Error("https://example.test/internal")), "操作未完成，请稍后重试");
   assert.equal(actionErrorMessage(null), "操作未完成，请稍后重试");
-});
-
-test("a missing icon uses the same item's alternate image, then a named placeholder", async () => {
-  let drawing: [string | null, string] = [null, ""];
-  const draw = imageSlot(async path => {
-    if (path !== "base") throw new Error("missing");
-    return path;
-  }, (image, label) => { drawing = [image, label]; }, () => true);
-
-  await draw(["missing", "base"], "索隆");
-  assert.deepEqual(drawing, ["base", ""]);
-  await draw(["missing"], "破损的地图");
-  assert.deepEqual(drawing, [null, "破损的地图"]);
-  await draw([]);
-  assert.deepEqual(drawing, [null, ""]);
-});
-
-test("a late icon load cannot paint onto a recycled slot or a removed node", async () => {
-  let releaseOld: (image: string) => void = () => {};
-  let active = true;
-  const drawn: Array<[string | null, string]> = [];
-  const draw = imageSlot(path => path === "slow"
-    ? new Promise<string>(resolve => { releaseOld = resolve; })
-    : Promise.resolve(path), (image, label) => { drawn.push([image, label]); }, () => active);
-  const old = draw(["slow"], "旧物品");
-  await draw(["new"], "新物品");
-  releaseOld("old");
-  await old;
-  assert.deepEqual(drawn.at(-1), ["new", ""]);
-
-  const pending = draw(["slow"], "即将关闭");
-  active = false;
-  releaseOld("late");
-  await pending;
-  assert.deepEqual(drawn.at(-1), [null, ""]);
 });
 
 test("timing marks wait for a visible frame and use the first successful battle request", () => {

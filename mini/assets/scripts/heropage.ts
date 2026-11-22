@@ -7,7 +7,6 @@ import { listed } from "./herofilter";
 import { LNode, buildLayout, opaqueBase } from "./ui";
 import { dragScroll } from "./widgets";
 import { W, H } from "./design";
-import { emptyNotice } from "./polishui";
 
 // HeroBagWindow lays out 119-square cards in four 150-wide slots.
 const COLUMNS = 4, COLUMN_WIDTH = 150;
@@ -89,7 +88,13 @@ export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
   content.layer = view.layer;
   content.addComponent(UITransform).setContentSize(vt.width, 0);
   view.addChild(content);
-  const empty = emptyNotice(view, (.5 - vt.anchorX) * vt.width, (1 - vt.anchorY) * vt.height - 130, Math.min(520, vt.width - 24));
+  const emptyImage = built.byName.get("no_vedio_image")!;
+  const emptyLabel = built.byName.get("no_vedio_label")!.getComponent(Label)!;
+  emptyLabel.string = "一个英雄都没有哦，快去召唤吧";
+  emptyLabel.overflow = Label.Overflow.NONE;
+  const showEmpty = (on: boolean) => {
+    emptyImage.active = emptyLabel.node.active = on && !!emptyImage.getComponent(Sprite)?.spriteFrame;
+  };
   const scroll = dragScroll(view, content, "y");
 
   const makeCell = heroCellMaker(table, view.layer, h => tapHero(h));
@@ -128,17 +133,17 @@ export async function buildHeroPage(canvas: Node): Promise<HeroPage> {
         return c;
       });
     place(nodes, COLUMN_WIDTH);
-    empty(nodes.length ? "" : "该阵营暂无图鉴记录", "切换阵营可查看更多英雄");
+    showEmpty(false);
   };
   const render = () => {
     if (library) { renderLibrary(); return; }
     for (const child of content.children.slice()) child.destroy();
     const heroes = everyone
-      .filter(h => listed(table, h.bid))
+      .filter(h => listed(table, h.bid, h.star))
       .filter(h => campFilter === 0 || (table.base[String(h.bid)]?.[1] ?? 0) === campFilter)
       .sort((a, b) => b.star - a.star || b.power - a.power || a.partner_id - b.partner_id);
     place(heroes.map(h => makeCell(h)), HERO_ROW_HEIGHT, HERO_VERTICAL_INSET);
-    empty(heroes.length ? "" : "暂无可显示的英雄", campFilter ? "切换到全部阵营查看英雄" : "可从主城前往召唤获取英雄");
+    showEmpty(heroes.length === 0);
     if (count) count.string = cap ? `${everyone.length}/${cap}` : String(everyone.length);
   };
   renderHeroes = render;

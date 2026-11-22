@@ -7,7 +7,7 @@ import { Session } from "../src/session.ts";
 
 function fake() {
   const sent: number[] = [];
-  const sock = { onFrame: (_c: number, _m: Msg | null) => {}, onState: (_s: string) => {}, send: (cmd: number) => { sent.push(cmd); } };
+  const sock = { onFrame: (_c: number, _m: Msg | null) => {}, watchState: () => () => {}, send: (cmd: number) => { sent.push(cmd); } };
   return { sock, sent, session: new Session(sock as unknown as GameSocket) };
 }
 
@@ -27,6 +27,23 @@ test("a request that timed out does not take the frame of a later one", async ()
   const later = session.request(11025, {}, 11025);
   sock.onFrame(11025, { num: 7 });
   assert.equal((await later).num, 7);
+});
+
+test("an alternate response ends the request and releases the success and refusal waiters", async () => {
+  const { sock, sent, session } = fake();
+  let delivered = "";
+  session.on(12741, m => { delivered = String(m.msg); });
+  const matches = (cmd: number, m: Msg) => cmd !== 12741 || m.msg === "召唤所需资源不足";
+  const draw = session.requestAny(23201, {}, [23201, 12741, 12745], matches);
+  sock.onFrame(12741, { msg: "充值成功" });
+  assert.equal(delivered, "充值成功");
+  const shortage = { bid: 10403, need_num: 10, num: 1 };
+  sock.onFrame(12745, shortage);
+  assert.deepEqual(await draw, { cmd: 12745, msg: shortage });
+  const next = session.requestAny(23201, {}, [23201, 12741, 12745], matches);
+  sock.onFrame(23201, { group_id: 300, times: 10 });
+  assert.equal((await next).cmd, 23201);
+  assert.deepEqual(sent, [1197, 23201, 1197, 23201]);
 });
 
 test("on() returns a function that stops the calls", () => {

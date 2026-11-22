@@ -44,7 +44,8 @@ export function hallowsFeature(app: App, navigate: (target: string) => void) {
   };
   const readOwned = (m: Msg, replace: boolean) => {
     if (replace) owned.clear();
-    for (const raw of (replace ? (m.hallows ?? []) : [m]) as Msg[]) {
+    const list = replace ? (m.hallows as Msg[] | undefined) ?? [] : [m];
+    for (const raw of list) {
       const id = Number(raw.id), previous = owned.get(id);
       owned.set(id, { id, step: Number(raw.step ?? previous?.step ?? 1), lucky: Number(raw.lucky ?? previous?.lucky ?? 0),
         seal: Number(raw.seal ?? previous?.seal ?? 0), refine: Number(raw.refine_lev ?? previous?.refine ?? 0),
@@ -54,7 +55,8 @@ export function hallowsFeature(app: App, navigate: (target: string) => void) {
   };
   const readTasks = (m: Msg, replace: boolean) => {
     if (replace) tasks.clear();
-    for (const t of (m.list ?? []) as Msg[]) tasks.set(Number(t.id), { id: Number(t.id), finish: Number(t.finish), value: Number(t.value), target_val: Number(t.target_val) });
+    const list = (m.list as Msg[] | undefined) ?? [];
+    for (const t of list) tasks.set(Number(t.id), { id: Number(t.id), finish: Number(t.finish), value: Number(t.value), target_val: Number(t.target_val) });
     notify();
   };
   const refresh = (): Promise<void> => {

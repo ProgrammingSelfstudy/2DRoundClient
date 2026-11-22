@@ -1,8 +1,8 @@
-import { BlockInputEvents, Color, Graphics, Label, Mask, Node, Sprite, UITransform, type EventTouch } from "cc";
+import { BlockInputEvents, Color, Label, Mask, Node, Sprite, UITransform, type EventTouch } from "cc";
 import { hasFile, loadJson, spriteFrame } from "./cdn";
 import { H, W } from "./design";
 import { INK, WHITE, uiButton, uiImage, uiItem, uiLabel, uiNode, uiPanel, uiScroll } from "./moduleui";
-import { blockInput, buildLayout, type LNode } from "./ui";
+import { blockInput, buildLayout, solidSprite, type LNode } from "./ui";
 import { dragScroll } from "./widgets";
 
 export const FORM_ATLAS = "ui/form/form.json";
@@ -24,10 +24,7 @@ export async function formDialog(parent: Node, layout: string, alpha: number, hi
   root.active = false;
   blockInput(root, W, H);
   const shade = root.getChildByName("block")!;
-  const g = shade.addComponent(Graphics);
-  g.fillColor = new Color(0, 0, 0, alpha);
-  g.rect(-W * 1.5, -H * 1.5, W * 3, H * 3);
-  g.fill();
+  solidSprite(shade, new Color(0, 0, 0, alpha));
   byName.get(body)!.addComponent(BlockInputEvents);
   return { root, byName, shade };
 }

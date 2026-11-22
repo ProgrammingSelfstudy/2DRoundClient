@@ -5,8 +5,8 @@ const entries = [
   ["tasks", "日常任务", "日常", "daily"], ["milestones", "通关奖励"], ["online", "在线礼包"],
   ["hallows", "神技"], ["voyage", "远航"], ["stronger", "我要变强"], ["map", "章节地图"],
   ["world", "世界等级"], ["quick", "快速作战", "快速挂机"],
-  ["arena", "竞技场"], ["guild", "公会"], ["trials", "历练"], ["forge", "锻造"],
-  ["friends", "好友"], ["shop", "商城"], ["stone", "材料副本"], ["endless", "无尽试炼"],
+  ["arena", "竞技场"], ["rank", "排行榜"], ["guild", "公会"], ["dungeons", "历练", "trials"], ["forge", "锻造"],
+  ["friends", "好友"], ["chat", "聊天"], ["shop", "商城", "商店"], ["stone", "材料副本"], ["endless", "无尽试炼"],
   ["expedition", "英雄远征"], ["mystery", "神秘商店"],
 ] as const;
 const names = new Map<string, string>(entries.map(([id, title]) => [id, title]));
@@ -17,11 +17,6 @@ export const WORLD_LEVEL = 60;
 export function entryId(target: string): string {
   const name = target.trim().replace(/图标$/, "");
   return aliases.get(name) ?? name;
-}
-
-const sideTabs = new Map([[5, "trials"], [6, "guild"], [7, "hallows"]]);
-export function sideTabEntry(tab: number): string {
-  return sideTabs.get(tab) ?? "";
 }
 
 export type EntryRequirement = { level: number } | { stage: number; stageName: string };
@@ -41,7 +36,9 @@ export function entryLock(target: string, progress: { level: number; maxStage: n
 }
 
 export function entryUnavailable(target: string): string {
-  return `${names.get(entryId(target)) ?? "该功能"}暂未开放`;
+  const entry = entryId(target);
+  const title = names.get(entry);
+  return title ? `${title}暂未开放` : /[\u3400-\u9fff]/.test(entry) ? `${entry}：暂未开放` : "该功能暂未开放";
 }
 
 const campaignEntries = ["tasks", "milestones", "online", "hallows", "voyage", "stronger", "map", "world"] as const;

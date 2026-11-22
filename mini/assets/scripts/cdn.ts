@@ -2,18 +2,7 @@
 // manifest maps a logical path ("boot/loading_bg.webp") to a file named by its content hash. See docs/PATHS.md.
 import { ImageAsset, Rect, Size, SpriteFrame, Texture2D, Vec2, assetManager } from "cc";
 import { PageAssetError } from "./polishstate";
-
-interface ClientConfig {
-  cdn_base: string;
-  ws_url?: string; // the gateway's WebSocket address; missing or "" on a LAN set-up, where the page's own host serves it on 8802
-  force_update: boolean;
-  notice: string;
-  release: { version: string; manifest_url: string } | null;
-}
-interface Manifest {
-  version: string;
-  files: { [logical: string]: { hash: string; ext: string; bytes: number; w: number; h: number } };
-}
+import { fetchRelease, type Manifest } from "./shared/release";
 
 const LOGIN_API = "/loginapi"; // the page's own server forwards this to the login service
 export const PLATFORM = "h5";
@@ -24,15 +13,10 @@ let manifest: Manifest | null = null;
 const frames = new Map<string, Promise<SpriteFrame>>();
 
 export async function loadRelease(): Promise<{ version: string; notice: string; forceUpdate: boolean; wsUrl: string }> {
-  const res = await fetch(`${LOGIN_API}/client/config?platform=${PLATFORM}&ver=${CLIENT_VERSION}`);
-  if (!res.ok) throw new Error(`/client/config ${res.status}`);
-  const cfg = (await res.json()) as ClientConfig;
-  if (!cfg.release) throw new Error("服务器没有已发布的资源版本");
-  cdnBase = cfg.cdn_base.replace(/\/$/, "");
-  const mres = await fetch(cfg.release.manifest_url, { cache: "no-cache" });
-  if (!mres.ok) throw new Error(`manifest ${mres.status}`);
-  manifest = (await mres.json()) as Manifest;
-  return { version: manifest.version, notice: cfg.notice, forceUpdate: cfg.force_update, wsUrl: cfg.ws_url ?? "" };
+  const next = await fetchRelease(`${LOGIN_API}/client/config?platform=${PLATFORM}&ver=${CLIENT_VERSION}`, location);
+  cdnBase = next.cdnBase;
+  manifest = next.manifest;
+  return { version: manifest.version, notice: next.notice, forceUpdate: next.forceUpdate, wsUrl: next.wsUrl };
 }
 
 export function fileUrl(logical: string): string {

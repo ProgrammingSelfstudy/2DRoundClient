@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Create a new immutable release from a verified base, recovered assets and regenerated tables.
 
-Usage: apply_release_overlay.py BASE FRAGMENT TABLES OUTPUT
+Usage: apply_release_overlay.py BASE FRAGMENT TABLES OUTPUT [--version VERSION]
 The original release is never edited; existing content-addressed blobs are hard-linked.
 """
+from argparse import ArgumentParser
 import hashlib
 import json
 import os
 from pathlib import Path
-import sys
 
 
-def build(base, fragment, tables, output):
+def build(base, fragment, tables, output, *, version=None, preserve_existing=False):
     assert not output.exists(), f"Release already exists: {output}"
     manifest = json.loads((base / "manifest.web.json").read_text())
     overlay = json.loads((fragment / "manifest.web.json").read_text())
@@ -28,9 +28,13 @@ def build(base, fragment, tables, output):
 
     for entry in manifest["files"].values():
         install(base, entry)
+    additions = 0
     for logical, entry in overlay["files"].items():
+        if preserve_existing and logical in manifest["files"]:
+            continue
         install(fragment, entry)
         manifest["files"][logical] = entry
+        additions += 1
     for path in sorted(tables.glob("*.json")):
         logical = "tables/" + path.name
         assert logical in manifest["files"], logical
@@ -41,11 +45,18 @@ def build(base, fragment, tables, output):
         if not dest.exists():
             dest.write_bytes(data)
         manifest["files"][logical] = {**manifest["files"][logical], "hash": digest, "bytes": len(data)}
-    manifest["version"] = output.name
+    manifest["version"] = version or output.name
     body = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode()
     (output / "manifest.web.json").write_bytes(body)
-    print(json.dumps({"version": output.name, "logicalFiles": len(manifest["files"]), "recoveredOrCorrectedFiles": len(overlay["files"]), "manifestHash": hashlib.sha256(body).hexdigest()}))
+    print(json.dumps({"version": manifest["version"], "logicalFiles": len(manifest["files"]), "recoveredOrCorrectedFiles": additions, "manifestHash": hashlib.sha256(body).hexdigest()}))
 
 
 if __name__ == "__main__":
-    build(*(Path(arg).resolve() for arg in sys.argv[1:5]))
+    parser = ArgumentParser(description=__doc__.splitlines()[0])
+    for name in ("base", "fragment", "tables", "output"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--version", help="manifest version (defaults to the output directory name)")
+    parser.add_argument("--preserve-existing", action="store_true", help="only apply overlay files absent from the base")
+    args = parser.parse_args()
+    build(args.base.resolve(), args.fragment.resolve(), args.tables.resolve(), args.output.resolve(),
+          version=args.version, preserve_existing=args.preserve_existing)

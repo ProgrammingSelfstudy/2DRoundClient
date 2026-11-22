@@ -44,19 +44,22 @@ export class Feed {
 const MAX_ROUNDS = 15; // the round limit of a campaign fight (maxFightRounds of the server)
 
 // The caller subscribes before asking for the fight. Resolve with the result command for the current mode.
-export async function runFight(session: Session, feed: Feed, scene: BattleScene, opening: Msg, mapId: number, resultCmd = 13016, onSceneShown?: () => void): Promise<Msg> {
+export async function runFight(session: Session, feed: Feed, scene: BattleScene, opening: Msg, mapId: number, resultCmd = 13016,
+  replay = resultCmd === 20006, onSceneShown?: () => void): Promise<Msg> {
   await scene.start(opening, mapId);
   scene.show(true);
   onSceneShown?.();
   session.send(20001, {});
-  let next = await feed.take([20002]);
+  let next = await feed.take([20002, resultCmd]);
   for (let round = 0; round < 60; round++) { // the server's script never runs this long
+    if (next.cmd === resultCmd) return next.msg;
     const roundNumber = Number(next.msg.action_count) || round + 1;
-    if (resultCmd === 20006) scene.caption(`录像回放 · 第${roundNumber}/${MAX_ROUNDS}回合`);
+    if (replay) scene.caption(`录像回放 · 第${roundNumber}/${MAX_ROUNDS}回合`);
     else scene.round(roundNumber, MAX_ROUNDS);
-    if (Number(opening.combat_type) === 7) await scene.playRoundStart((next.msg.skill_plays as Msg[] | undefined) ?? []);
+    if ([2, 7].includes(Number(opening.combat_type))) await scene.playRoundStart((next.msg.skill_plays as Msg[] | undefined) ?? []);
     session.send(20019, {});
-    const plays = await feed.take([20004]);
+    const plays = await feed.take([20004, resultCmd]);
+    if (plays.cmd === resultCmd) return plays.msg;
     await scene.play((plays.msg.skill_plays as Msg[] | undefined) ?? []);
     session.send(20005, {});
     next = await feed.take([20002, resultCmd]);

@@ -6,7 +6,6 @@ import { spineNode } from "./spine";
 import { W } from "./design";
 import { buildLayout, LNode } from "./ui";
 import { campaignAttention, WORLD_LEVEL, type CampaignEntry } from "./polishnav";
-import { redDot } from "./polishui";
 
 export interface CampaignMapTable { chapters: { chapter_id: number; map_id: number; name: string }[]; stages: Record<string, { name: string; chapter: number; pos: number[]; id: number }>; world: Record<string, { val: number; desc: string }> }
 export interface CampaignHudState {
@@ -26,13 +25,17 @@ export async function buildCampaignHud(parent: Node) {
     l.enableOutline = true; l.outlineColor = new Color(45, 27, 14, 255); l.outlineWidth = 2;
     return l;
   };
+  const dot = async (n: Node, x = 24, y = 24) => {
+    const d = await uiImage(n, "red", "ui/mainui/mainui.json", "mainui_1009.png", x, y, 20, 20);
+    d.active = false; return d;
+  };
   const circle = async (name: CampaignEntry, frame: string, title: string, x: number) => {
     const n = uiNode(root, name, x, 0, 82, 94);
     await uiImage(n, "base", "ui/battledrama/battledrama.json", "battledrama_1020.png", 0, 0);
     await uiImage(n, "icon", "ui/battledrama/battledrama.json", frame, 0, 0);
     caption(n, "title", title, 0, -36);
     click(n, name);
-    return { node: n, red: redDot(n, 24, 24) };
+    return { node: n, red: await dot(n) };
   };
   const tasks = await circle("tasks", "battledrama_1016.png", "日常任务", W / 2 - 200);
   const reward = await circle("milestones", "battledrama_1018.png", "通关奖励", W / 2 - 294);
@@ -44,7 +47,6 @@ export async function buildCampaignHud(parent: Node) {
   clip.addComponent(Mask).type = Mask.Type.GRAPHICS_ELLIPSE;
   const picture = uiNode(clip, "map_image", 0, 0, 512, 512);
   const mapSprite = picture.addComponent(Sprite); mapSprite.sizeMode = Sprite.SizeMode.CUSTOM;
-  const mapFallback = caption(clip, "missing_map", "章节地图", 0, 0, 114);
   const pin = await uiImage(picture, "flag", "ui/battledrama/battledrama.json", "battledrama_1013.png", 0, 0);
   await uiImage(map, "ring", "ui/battledrama/battledrama.json", "battledrama_1001.png", 0, 0);
   const stageName = caption(map, "stage", "", 0, -84, 168);
@@ -60,7 +62,7 @@ export async function buildCampaignHud(parent: Node) {
   const progressHost = built.byName.get("progress_container");
   const ring = await uiImage(progressHost ?? voyage, "energy_ring", "ui/battledrama/battledrama.json", "battledrama_1021.png", progressHost ? 0 : 0, 0, 80, 80);
   const fill = ring.getComponent(Sprite)!; fill.type = Sprite.Type.FILLED; fill.fillType = Sprite.FillType.RADIAL; fill.fillStart = 0; fill.fillRange = 0;
-  const voyageRed = built.byName.get("tips") ?? redDot(voyage, 24, 24);
+  const voyageRed = built.byName.get("tips") ?? await dot(voyage);
   click(voyage, "voyage");
 
   const gift = uiNode(root, "online", -W / 2 + 81, 0, 86, 115);
@@ -68,18 +70,16 @@ export async function buildCampaignHud(parent: Node) {
   const giftItem = uiNode(gift, "reward", 0, 10, 64, 64);
   const giftTime = caption(gift, "time", "", 0, -54, 130);
   giftTime.color = new Color(77, 255, 38, 255);
-  const giftRed = redDot(gift, 28, 28);
   click(gift, "online");
 
   const hallows = uiNode(root, "hallows", -W / 2 + 80, 300, 150, 180);
   const modelHost = uiNode(hallows, "model", 0, 20, 130, 130);
-  const modelFallback = caption(hallows, "missing_model", "神技", 0, 4);
   await uiImage(hallows, "progress_bg", "ui/battledrama/battledrama.json", "battledrama_1036.png", 0, -54, 130, 22);
   const progressImage = await uiImage(hallows, "progress", "ui/battledrama/battledrama.json", "battledrama_1037.png", 0, -57, 125, 15);
   const bar = progressImage.getComponent(Sprite)!; bar.type = Sprite.Type.FILLED; bar.fillType = Sprite.FillType.HORIZONTAL; bar.fillStart = 0;
   await uiImage(hallows, "frame", "ui/battledrama/battledrama.json", "battledrama_1035.png", 0, -54);
   const hallowsCount = caption(hallows, "count", "", 0, -54);
-  const hallowsRed = redDot(hallows, 62, -31);
+  const hallowsRed = await dot(hallows, 62, -31);
   click(hallows, "hallows");
   let lastModel = "", lastGift = "", generation = 0, modelGeneration = 0, mapGeneration = 0;
 
@@ -94,25 +94,20 @@ export async function buildCampaignHud(parent: Node) {
   root.on(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
   let mapKey = "";
   const setMap = async (id: number) => {
-    const mine = ++mapGeneration;
-    picture.active = false;
-    mapFallback.node.active = true;
-    const st = mapTable.stages[String(id)];
-    stageName.string = st?.name ?? "";
-    if (!st) return;
+    const st = mapTable.stages[String(id)]; if (!st) return;
+    stageName.string = st.name;
     const ch = mapTable.chapters.find(x => x.chapter_id === st.chapter);
     const path = `bg/battle/${ch?.map_id}/small_map.webp`;
     if (!hasFile(path)) return;
-    const sf = await spriteFrame(path).catch(() => null);
-    if (!sf || !root.isValid || mine !== mapGeneration) return;
+    const mine = ++mapGeneration;
+    const sf = await spriteFrame(path);
+    if (!root.isValid || mine !== mapGeneration) return;
     mapSprite.spriteFrame = sf;
     const w = sf.originalSize.width, h = sf.originalSize.height;
     picture.getComponent(UITransform)!.setContentSize(w, h);
     const px = st.pos[0] / 1024 * w, py = st.pos[1] / 1024 * h;
     pin.setPosition(px - w / 2, py - h / 2, 0);
     picture.setPosition(Math.max(65 - w / 2, Math.min(w / 2 - 65, w / 2 - px)), Math.max(65 - h / 2, Math.min(h / 2 - 65, h / 2 - py)), 0);
-    mapFallback.node.active = false;
-    picture.active = true;
   };
   return {
     root,
@@ -128,7 +123,6 @@ export async function buildCampaignHud(parent: Node) {
       fill.fillRange = Math.min(1, state.voyage.energy / Math.max(1, state.voyage.max));
       voyageRed.active = !!attention.voyage;
       gift.active = state.online.visible;
-      giftRed.active = !!attention.online;
       const seconds = Math.max(0, Math.ceil(state.online.remaining));
       giftTime.string = state.online.claimable ? "可领取" : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
       const key = `${state.online.item}:${state.online.count}`;
@@ -145,16 +139,15 @@ export async function buildCampaignHud(parent: Node) {
       hallowsCount.string = `${state.hallows.finished}/${state.hallows.total}`;
       bar.fillRange = state.hallows.finished / Math.max(1, state.hallows.total);
       hallowsRed.active = !!attention.hallows;
-      if (state.hallows.model !== lastModel) {
+      if (state.hallows.model && state.hallows.model !== lastModel) {
         lastModel = state.hallows.model;
-        for (const old of modelHost.children.slice()) old.destroy();
-        modelFallback.node.active = true;
         const name = lastModel, mine = ++modelGeneration;
-        if (name) updates.push(spineNode(`spine/hero/${name}/action`, "action2", modelHost).then(sk => {
+        updates.push((async () => {
+          const sk = await spineNode(`spine/hero/${name}/action`, "action2", modelHost);
           if (!root.isValid || mine !== modelGeneration) { sk.node.destroy(); return; }
+          for (const old of modelHost.children.slice()) if (old !== sk.node) old.destroy();
           sk.node.setScale(.4, .4, 1);
-          modelFallback.node.active = false;
-        }, e => console.warn("hallows model:", e)));
+        })().catch(e => { if (mine === modelGeneration) lastModel = ""; throw e; }));
       }
       if (mapKey !== String(state.stage)) {
         const key = mapKey = String(state.stage);
