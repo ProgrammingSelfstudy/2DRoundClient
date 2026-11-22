@@ -246,10 +246,9 @@ export async function cocosFixture({ engineDir, typescriptPath, releaseDir, desi
   }
   function bounds(node) {
     const ut = node.getComponent(cc.UITransform);
-    const x = -ut.width * ut.anchorX, y = -ut.height * ut.anchorY;
-    const lower = ut.convertToWorldSpaceAR(new cc.Vec3(x, y));
-    const upper = ut.convertToWorldSpaceAR(new cc.Vec3(x + ut.width, y + ut.height));
-    return { left: lower.x, bottom: lower.y, right: upper.x, top: upper.y };
+    const rect = new cc.Rect(-ut.width * ut.anchorX, -ut.height * ut.anchorY, ut.width, ut.height);
+    rect.transformMat4(node.worldMatrix);
+    return { left: rect.xMin, bottom: rect.yMin, right: rect.xMax, top: rect.yMax };
   }
   return { cc, canvas, load, tap, tapAt, tapCenter, swipe, wheel, settle, bounds, setVisibleHeight };
 }

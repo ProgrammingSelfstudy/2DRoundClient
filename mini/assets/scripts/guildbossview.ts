@@ -238,7 +238,7 @@ export async function buildGuildBossResult(parent: Node, close: () => void, api:
       api.dialog((host, dismiss) => buildGuildBossResult(host, dismiss, api, guildArt, reply, swept, roster));
     });
     await guildRows(part(rank, "list_container"), "guildboss/guildboss_result_dpsrank_item", hurts, 135, [4, 0], async (row, { hero, dps }, i) => {
-      text(part(row, "rank_value"), i + 1);
+      text(part(row, "rank_value"), i + 1, 82, 42);
       text(part(row, "role_name"), table.base[hero.bid]?.[0] ?? "", 230);
       text(part(row, "dps"), "伤害量：" + numberText(dps));
       gauge(part(row, "progress_bar"), dps, int(reply.all_dps));

@@ -69,6 +69,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   store.follow("icons", () => main.icons.setPushed(store.icons));
   const iconModules: Record<string, CampaignEntry> = { "日常": "tasks", "日常任务": "tasks", "远航": "voyage", "在线礼包": "online", "神技": "hallows", "我要变强": "stronger", "通关奖励": "milestones" };
   main.icons.onIcon((id, name) => {
+    if (tab !== 1 || !main.icons.root.activeInHierarchy) return;
     if (welfare.openIcon(id)) return;
     if (id === 1) { navigate("friends"); return; }
     if (name === "召唤" || name === "高级召唤" || name === "招募") { navigate("summon"); return; }
@@ -80,7 +81,8 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   // Guild and Hallows manage their own windows.
   const pages: { [tab: number]: Win<{ root: Node; show(on: boolean): void }> } = { 2: heroes.page, 3: bag, 4: campaign.page };
   const selectTab = (t: number) => {
-    if (tower.fighting() || guild.fighting()) { main.select(tab); return; }
+    if (tower.fighting() || guild.fighting()) return;
+    tab = t;
     guild.close();
     campaign.modules.cancel();
     socialPanel.close();
@@ -88,16 +90,15 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     summon.close();
     tower.close();
     shop.close();
-    main.select(t);
     if (t === 1) log.record("city");
     else if (t === 2) log.record("heroes");
     else if (t === 3) log.record("backpack");
     else if (t === 4) log.record("campaign");
     else log.record("otherTab", t);
-    tab = t;
     windows.hideLayer("full");
     windows.hideLayer("page");
     windows.hideLayer("popup");
+    main.select(t);
     if (t === 6) { attempt(app, guild.open); return; }
     if (t === 7) { attempt(app, () => campaign.modules.open("hallows")); return; }
     const page = pages[t];

@@ -143,6 +143,8 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
   const tabs = [1, 2, 3, 4, 5, 6, 7].map(i => by.get(`mainui_tab_${i}`)!);
   const tabY = tabs.map(n => n.position.y);
   const icons = await buildIconBar(built.root);
+  // Keep the original bottom tabs above the city shortcuts for drawing and hit testing.
+  icons.root.setSiblingIndex(bottomBar.getSiblingIndex());
   let handler = (_t: number) => {};
   // the centre button's picture is a Spine effect (E51130) the original puts into its empty `icon` node: action1 idle, action2 selected
   let tabNow = 1;
@@ -166,7 +168,7 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     });
   };
   tabs.forEach((n, i) => {
-    n.on(Node.EventType.TOUCH_END, () => { select(i + 1); handler(i + 1); });
+    n.on(Node.EventType.TOUCH_END, () => handler(i + 1));
   });
   select(1); // the first tab is the main city; the centre one is the stage page
 

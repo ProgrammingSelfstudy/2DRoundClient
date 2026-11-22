@@ -1,4 +1,4 @@
-import { Color, Node } from "cc";
+import { Color, Mask, Node } from "cc";
 import { hasFile } from "./cdn";
 import { itemIcon, place, sizeOf } from "./inventorydialog";
 import { GREEN, plainText, WHITE } from "./moduleui";
@@ -56,9 +56,11 @@ function selectConditions(scene: Built, rules: GuildRules, initial: Msg = {}) {
 async function createGuild(scene: Built, ctx: GuildContext, api: GuildPageApi) {
   const { player, rules } = ctx;
   const panel = part(scene, "container"), submit = part(scene, "create_btn");
+  const title = part(scene, "Sprite_4");
+  title.setPosition(title.position.x, title.position.y - 10, 0); // GuildCreatePanel.ctor
   const [name, sign, items] = await Promise.all([
     guildInput(panel, "guild_name_input", 185, 554, 403, 50, 12, "请输入公会名字"),
-    guildInput(panel, "guild_sign_input", 185, 471, 403, 130, 120, "请输入公会宣言内容", "", true),
+    guildInput(panel, "guild_sign_input", 185, 471, 403, 146, 120, "请输入公会宣言内容", "", true),
     listItems(),
   ]);
   const conditions = selectConditions(scene, rules);
@@ -163,6 +165,10 @@ export async function buildGuildEntry(parent: Node, section: GuildEntry, ctx: Gu
   search.active = !state.keyword;
   list.active = !!state.keyword && rows(state.list?.guilds).length > 0;
   empty.active = !!state.keyword && !list.active;
+  if (state.keyword) {
+    const paper = sizeOf(part(scene, "background"));
+    paper.setContentSize(paper.width, sizeOf(list).height);
+  }
   const input = await guildInput(search, "guild_search_input", 147.5, 113, 327, 50, 24, "请输入需要查找的内容");
   button(part(scene, "search_btn"), undefined, () => {
     const keyword = input.string.trim();
@@ -178,7 +184,7 @@ export async function buildGuildHome(parent: Node, ctx: GuildContext, api: Guild
   const scene = await guildWindow(parent, "guild/guild_new_main_window", () => {}, ["rank_btn"], true);
   const backdrop = part(scene, "bg");
   await image(backdrop, "bg/guild/guild_bg_1.webp", "", true);
-  const drag = dragScroll(scene.root, backdrop, "x");
+  const drag = dragScroll(backdrop, backdrop, "x");
   const top = part(scene, "top_bg"), bottom = part(scene, "bottom_bg");
   fitGuildBackdrop(scene.root, backdrop, (scale, extraY) => {
     const reach = Math.max(0, (sizeOf(backdrop).width * scale - W) / 2);
@@ -188,6 +194,9 @@ export async function buildGuildHome(parent: Node, ctx: GuildContext, api: Guild
     place(bottom, W / 2, -extraY);
   });
   const panel = part(scene, "info_panel"), arrow = part(scene, "arrow_img"), mask = part(scene, "mask_panel");
+  // Align the mask's left edge to the design area so the expanded panel is fully visible.
+  mask.setPosition(0, mask.position.y, 0);
+  mask.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
   place(panel, 0, 100);
   mask.active = panel.active = true;
   arrow.setScale(1, -1, 1);
@@ -225,7 +234,7 @@ async function editGuildText(parent: Node, close: () => void, ctx: GuildContext,
   const scene = await guildWindow(parent, rename ? "guild/guild_change_name_window" : "guild/guild_change_sign_window", close);
   const panel = part(scene, "container");
   const input = rename
-    ? await guildInput(panel, "guild_name_input", 220.5, 232, 307, 50, 12, "公会名字最多六个字", str(info.name))
+    ? await guildInput(panel, "guild_name_input", 220, 232, 307, 50, 12, "公会名字最多六个字", str(info.name))
     : await guildInput(panel, "guild_sign_input", 174, 271, 390, 130, 120, "请输入公会宣言内容", str(info.sign), true);
   if (rename) {
     await image(part(scene, "item_img"), itemIcon(await listItems(), 3), "", true);
@@ -282,7 +291,9 @@ export async function buildGuildMembers(parent: Node, ctx: GuildContext, api: Gu
   button(part(scene, "exit_btn"), leader ? "解散公会" : "退出公会", () =>
     api.confirm(leader ? "解散公会" : "退出公会", leader ? "确定解散公会？" : "确定退出公会？", { cmd: leader ? 13516 : 13514 }));
   button(part(scene, "explain_btn"), undefined, () => api.confirm("成员列表", "会长和副会长可以处理申请及管理成员。"));
-  await guildRows(part(scene, "background"), "guild/guild_member_item", people, 132, [4, 0], async (row, person, _, tapped) => {
+  const paper = part(scene, "background");
+  const list = viewport(paper, 7, sizeOf(paper).height - 12); // GuildMemberWindow.updateMemberList
+  await guildRows(list, "guild/guild_member_item", people, 132, [4, 0], async (row, person, _, tapped) => {
     row.root.name = "member_" + int(person.rid);
     text(part(row, "role_name"), str(person.name), 320);
     text(part(row, "role_position"), postName(int(person.post)));
@@ -304,7 +315,8 @@ export async function buildGuildApplications(parent: Node, api: GuildPageApi, pe
   part(scene, "Text_1").active = false;
   part(scene, "empty_tips").active = !people.length;
   text(part(scene, "desc"), "暂无入会申请");
-  await guildRows(part(scene, "item_gods"), "guild/guild_apply_item", people, 132, [4, 0], async (row, person, _, tapped) => {
+  const list = part(scene, "item_gods");
+  await guildRows(viewport(list, 5, sizeOf(list).height), "guild/guild_apply_item", people, 132, [4, 0], async (row, person, _, tapped) => {
     row.root.name = "application_" + int(person.rid);
     text(part(row, "role_name"), str(person.name), 340);
     text(part(row, "role_online"), int(person.is_online) ? "在线" : "离线");
@@ -318,7 +330,7 @@ export async function buildGuildApplications(parent: Node, api: GuildPageApi, pe
 
 export async function buildGuildNotice(parent: Node, api: GuildPageApi, log: Msg[]) {
   const scene = await guildShell(parent, "公会日志", "guild_notice_window", () => api.open("home"));
-  scene.root.setPosition(0, 10, 0);
+  place(scene.root, 0, 10);
   part(scene, "btn_guild_1").active = false;
   part(scene, "btn_check_detail").active = false;
   const scroll = socialScroll(viewport(scene.root.getChildByName("background")!, 5));
@@ -382,7 +394,7 @@ export async function buildGuildDonate(parent: Node, ctx: GuildContext, api: Gui
     const [currency, cost] = offer.cost[0];
     await image(part(row, "img"), "txt_cn_guild_100" + offer.id, GUILD, true);
     await image(part(row, "item_img"), itemIcon(items, currency));
-    text(part(row, "title_desc"), ctx.art.donations[offer.id - 1] ?? offer.name, 360);
+    text(part(row, "title_desc"), ctx.art.donations[offer.id - 1] ?? offer.name, 345);
     text(part(row, "donate_value"), numberText(cost), 93);
     await Promise.all(offer.rewards.map((amount, index) =>
       amountAt(row.root, "award_" + index, items, amount, 284, 96 - index * 50, 42)));

@@ -62,13 +62,14 @@ export async function guildLayout(parent: Node, layout: string, hide: string[] =
   const tree = await loadJson<LNode>("layouts/" + layout + ".json");
   const built = await buildLayout(tree, parent, { panelImages: true, hide });
   built.root.name = layout.slice(layout.lastIndexOf("/") + 1);
+  // Lua attaches these CSB roots at (0, 0) from the parent's lower left.
+  place(built.root, 0, 0);
   return built;
 }
 
 export async function guildWindow(parent: Node, layout: string, close: () => void, hide: string[] = [], full = false) {
   const built = await guildLayout(parent, layout, hide);
   const { root } = built;
-  root.setPosition(-W / 2, -H / 2, 0);
   blockInput(root, W, H);
   const shade = root.getChildByName("background_panel") ?? root.getChildByName("background");
   if (shade && !full) {
@@ -118,10 +119,8 @@ export async function guildRows<T>(viewport: Node, layout: string, items: readon
   return scroll;
 }
 
-export function viewport(node: Node, insetY: number) {
-  const size = sizeOf(node);
-  const clip = at(node, "list_viewport", 0, insetY, size.width, size.height - insetY * 2, 0, 0);
-  return clip;
+export function viewport(node: Node, bottom: number, height = sizeOf(node).height - bottom * 2) {
+  return at(node, "list_viewport", 0, bottom, sizeOf(node).width, height, 0, 0);
 }
 
 export async function guildInput(parent: Node, name: string, x: number, y: number, w: number, h: number, max: number,

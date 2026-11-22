@@ -11,6 +11,7 @@ const options = {
 };
 
 const SERVER = "symlf_1", GUILD_ID = 19, FIRST_BOSS = 101, ZORO = 70501;
+const OWNER = 28, GUEST = 2, OWNER_COIN = 51_070_000;
 const BOSS_UNIT = 501011, DAMAGE = 3600;
 const rules = {
   minimumLevel: 18, creationVip: 2, creationGold: 100, dayExpMax: 3000, transferHours: 48, joinCooldownHours: 12,
@@ -29,15 +30,15 @@ const rules = {
 const featureTime = Math.floor(Date.now() / 1000);
 const resetAt = featureTime + 1200;
 const rosterHero = (rid: number, trained: number) => ({ partner_id: rid * 100, bid: ZORO, lev: 1, star: 5, power: 555 + trained * 10 });
-const roleName = (rid: number) => rid === 1 ? "罗宾" : "娜美";
+const roleName = (rid: number) => rid === OWNER ? "罗宾" : "娜美";
 
 test("the original city guild entry drives creation, membership, donations, career training and Boss settlement", {
   skip: !options.releaseDir && "requires the Cocos 3.8.8 bundle, TypeScript, and the guild release",
 }, async t => {
   assert.ok(options.engineDir && options.typescriptPath, "Set COCOS_JS_DIR and COCOS_TYPESCRIPT");
   const playback: string[] = [];
-  const { cc, canvas, load, tap, tapAt, tapCenter, settle, bounds, setVisibleHeight } = await cocosFixture({
-    ...options,
+  const { cc, canvas, load, tapAt, tapCenter, settle, bounds, setVisibleHeight, swipe, wheel } = await cocosFixture({
+    ...options, designOrigin: true,
     battleScene(engine, layer, mode, units) {
       assert.equal(mode, "battle");
       assert.deepEqual(Array.from(units[BOSS_UNIT]), ["H30012", 1200]);
@@ -66,7 +67,7 @@ test("the original city guild entry drives creation, membership, donations, care
   const { Store } = load("store"), { Session } = load("shared/session"), { Windows } = load("windows");
   const { enterCity } = load("game");
   const requests: { rid: number; cmd: number; payload: Msg }[] = [];
-  const balances = new Map([[1, { coin: 50000, gold: 500, guild: 0 }], [2, { coin: 50000, gold: 0, guild: 0 }]]);
+  const balances = new Map([[OWNER, { coin: OWNER_COIN, gold: 500, guild: 0 }], [GUEST, { coin: 50000, gold: 0, guild: 0 }]]);
   const posts = new Map<number, number>();
   const applications = new Set<number>();
   const forms = new Map<number, Msg>();
@@ -75,14 +76,17 @@ test("the original city guild entry drives creation, membership, donations, care
   let donated = false, trained = 0, attempts = 2, hp = 1000000, buy = 0, buff = 0, damage = 0;
 
   const leaderInfo = () => ({ ...guild!, members_num: posts.size, members_max: 15, exp: donated ? 50 : 0, day_exp: donated ? 50 : 0 });
-  const portrait = (id: number) => ({ rid: id, srv_id: SERVER, name: roleName(id), lev: 20, face: ZORO, power: 52000, vip_lev: id === 1 ? 2 : 0 });
+  const portrait = (id: number) => ({ rid: id, srv_id: SERVER, name: roleName(id), lev: id === OWNER ? 40 : 20,
+    face: ZORO, power: 52000, vip_lev: id === OWNER ? 2 : 0 });
   const bossState = () => ({
     fid: 1, max_id: 0, count: attempts, buy_count: buy, ref_time: resetAt, worship: 0, coldtime: 0, buff_lev: buff, buff_end_time: buff ? resetAt : 0,
     info: [{ boss_id: FIRST_BOSS, hp }], combat_info: [{ boss_id: FIRST_BOSS, dps: damage ? DAMAGE : 0 }],
   });
   const result = () => ({
-    bossid: FIRST_BOSS, all_dps: DAMAGE, best_partner: 100, target_role_name: "海贼1号", award_list: [{ bid: 10, num: 1 }, { bid: 1, num: 150 }],
-    hurt_statistics: [{ type: 1, partner_hurts: [{ rid: 1, srvid: SERVER, id: 100, bid: ZORO, star: 5, lev: 1, camp_type: 7, dps: DAMAGE }] }],
+    bossid: FIRST_BOSS, all_dps: DAMAGE, best_partner: OWNER * 100, target_role_name: "海贼1号",
+    award_list: [{ bid: 10, num: 1 }, { bid: 1, num: 150 }],
+    hurt_statistics: [{ type: 1, partner_hurts: [{ rid: OWNER, srvid: SERVER, id: OWNER * 100, bid: ZORO,
+      star: 5, lev: 1, camp_type: 7, dps: DAMAGE }] }],
   });
 
   function skills(career: number) {
@@ -104,19 +108,19 @@ test("the original city guild entry drives creation, membership, donations, care
     holder.layer = canvas.layer;
     canvas.addChild(holder);
     const windows = new Windows(holder);
-    const coins = balances.get(rid)!;
+    const coins = balances.get(rid)!, player = portrait(rid);
     const socket = {
       watchState() { return () => {}; },
       onFrame(_cmd: number, _msg: Msg | null) {},
       push(cmd: number, payload: Msg) { this.onFrame(cmd, decode(recv[cmd], encode(recv[cmd], payload))); },
-      assets() { this.push(10302, { lev: 20, coin: String(coins.coin), gold: String(coins.gold), guild: coins.guild }); },
-      identity() {
-        this.push(10301, { ...portrait(rid), face_id: ZORO, gid: posts.has(rid) ? GUILD_ID : 0,
+      assets() { this.push(10302, { lev: player.lev, coin: String(coins.coin), gold: String(coins.gold), guild: coins.guild }); },
+      identity(vip = player.vip_lev) {
+        this.push(10301, { ...player, face_id: ZORO, vip_lev: vip, gid: posts.has(rid) ? GUILD_ID : 0,
           position: posts.get(rid) ?? 0, gname: posts.has(rid) ? guild!.name : "" });
       },
       heroes() {
         this.push(11025, { num: 50, partners: [
-          rosterHero(rid, rid === 1 ? trained : 0),
+          rosterHero(rid, rid === OWNER ? trained : 0),
           { partner_id: rid * 100 + 1, bid: 10101, lev: 20, star: 5, power: 499 },
         ] });
       },
@@ -128,6 +132,9 @@ test("the original city guild entry drives creation, membership, donations, care
           const push = (reply: Msg) => this.push(cmd, reply);
           const success = (msg: string, rest: Msg = {}) => push({ code: 1, msg, ...rest });
           switch (cmd) {
+            case 13300: push({ friend_list: [] }); break;
+            case 13311: push({ friend_req_list: [] }); break;
+            case 13330: push({ black_list: [] }); break;
             case 13550: {
               const view = Number(payload.view);
               const data = view === 0 ? rules : view === 1 ? skills(Number(payload.career)) : {
@@ -145,21 +152,19 @@ test("the original city guild entry drives creation, membership, donations, care
               break;
             }
             case 13500:
-              assert.equal(rid, 1);
+              assert.equal(rid, OWNER);
               assert.deepEqual(payload, { name: "远航协会", sign: "共同远航", apply_type: 1, apply_lev: 1, apply_power: 0 });
               assert.equal(coins.gold, 500);
               coins.gold -= 100;
-              guild = { ...payload, gid: GUILD_ID, gsrv_id: SERVER, lev: 1, leader_name: roleName(1), rid: 1, srv_id: SERVER };
+              guild = { ...payload, gid: GUILD_ID, gsrv_id: SERVER, lev: 1, leader_name: roleName(OWNER), rid: OWNER, srv_id: SERVER };
               posts.set(rid, 1);
               this.assets();
               success("创建成功");
-              this.identity();
-              this.push(13518, leaderInfo());
               break;
             case 13518: push(leaderInfo()); break;
             case 13519:
               push({ members: Array.from(posts, ([id, post]) => ({ ...portrait(id), post, online: 1, join_time: featureTime,
-                login_time: featureTime, donate: id === 1 && donated ? 100 : 0, day_donate: id === 1 && donated ? 100 : 0 })) });
+                login_time: featureTime, donate: id === OWNER && donated ? 100 : 0, day_donate: id === OWNER && donated ? 100 : 0 })) });
               break;
             case 13523:
               push({ donate_list: donated ? [{ type: 1, num: 1 }] : [], boxes: [], donate_exp: donated ? 50 : 0 });
@@ -179,13 +184,17 @@ test("the original city guild entry drives creation, membership, donations, care
               success("修改成功");
               this.push(13518, leaderInfo());
               break;
+            case 13522:
+              Object.assign(guild!, payload);
+              success("设置成功");
+              break;
             case 13577: push({ guild_log_info_list: journal }); break;
             case 13503:
-              assert.equal(rid, 2);
+              assert.equal(rid, GUEST);
               assert.deepEqual(payload, { gid: GUILD_ID, gsrv_id: SERVER, type: 1 });
               applications.add(rid);
               success("已提交申请", { gid: GUILD_ID, gsrv_id: SERVER, is_apply: 1 });
-              users.get(1)!.socket.push(13573, { code: 1 });
+              users.get(OWNER)!.socket.push(13573, { code: 1 });
               break;
             case 13573: push({ code: Number(applications.size > 0) }); break;
             case 13507:
@@ -193,13 +202,13 @@ test("the original city guild entry drives creation, membership, donations, care
                 guids: Array.from(applications, id => ({ ...portrait(id), is_online: 1 })) });
               break;
             case 13505:
-              assert.equal(rid, 1);
-              assert.deepEqual(payload, { type: 1, rid: 2, srv_id: SERVER });
-              assert.ok(applications.delete(2));
-              posts.set(2, 3);
+              assert.equal(rid, OWNER);
+              assert.deepEqual(payload, { type: 1, rid: GUEST, srv_id: SERVER });
+              assert.ok(applications.delete(GUEST));
+              posts.set(GUEST, 3);
               success("操作成功");
-              this.push(13542, { type: 1, members: [{ ...portrait(2), post: 3, online: 1 }] });
-              users.get(2)!.socket.identity();
+              this.push(13542, { type: 1, members: [{ ...portrait(GUEST), post: 3, online: 1 }] });
+              users.get(GUEST)!.socket.identity();
               break;
             case 23701:
               assert.deepEqual(payload, { skill_id: 10011 });
@@ -219,8 +228,8 @@ test("the original city guild entry drives creation, membership, donations, care
             case 21319:
               assert.equal(payload.boss_id, FIRST_BOSS);
               push({ rank: damage ? 1 : 0, mydps: damage, worship: 0, day_worship: 0, rank_list: damage ? [{
-                rank: 1, r_rid: 1, r_srvid: SERVER, name: roleName(1), family_name: guild!.name,
-                all_dps: damage, face_id: ZORO, lev: 20, power: 52010,
+                rank: 1, r_rid: OWNER, r_srvid: SERVER, name: roleName(OWNER), family_name: guild!.name,
+                all_dps: damage, face_id: ZORO, lev: player.lev, power: 52010,
               }] : [] });
               break;
             case 21308: {
@@ -278,12 +287,12 @@ test("the original city guild entry drives creation, membership, donations, care
     return { rid, holder, windows, store, socket, app, messages };
   }
 
-  const owner = user(1), guest = user(2);
+  const owner = user(OWNER), guest = user(GUEST);
   t.after(async () => {
     owner.windows.destroy(); guest.windows.destroy();
     await settle();
   });
-  users.set(1, owner); users.set(2, guest);
+  users.set(OWNER, owner); users.set(GUEST, guest);
   guest.holder.active = false;
   await enterCity(owner.app);
   await enterCity(guest.app);
@@ -294,62 +303,207 @@ test("the original city guild entry drives creation, membership, donations, care
   };
   const ownerScreen = (name: string) => visible(owner.holder, name);
   const label = (root, name: string) => visible(root, name).getComponent(cc.Label).string;
-  const click = async node => { tapCenter(node); await settle(); };
-  const enter = account => click(visible(account.windows.layer("bar"), "mainui_tab_6"));
-  const input = (root, name: string, value: string) => { visible(root, name).getComponent(cc.EditBox).string = value; };
   const payloads = (cmd: number) => requests.filter(row => row.cmd === cmd).map(row => row.payload);
-  function enclosed(clip, cells) {
-    const view = bounds(visible(clip, "scroll_clip"));
+  const gameArea = { left: 0, bottom: 0, right: 720, top: 1280 };
+  const epsilon = .02;
+  function enclosed(node, region, boundary: string) {
+    const rect = bounds(node);
+    assert.ok(rect.left >= region.left - epsilon && rect.right <= region.right + epsilon &&
+      rect.bottom >= region.bottom - epsilon && rect.top <= region.top + epsilon,
+    `${node.name} is clipped by ${boundary}: ${JSON.stringify({ rect, region })}`);
+  }
+  function onScreen(node) {
+    const rect = bounds(node);
+    assert.ok(rect.right > rect.left && rect.top > rect.bottom, `${node.name} must have a nonempty bounding box`);
+    enclosed(node, gameArea, "canvas (720 × 1280)");
+    for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+      if (ancestor.getComponent(cc.Mask)?.enabledInHierarchy) enclosed(node, bounds(ancestor), ancestor.name);
+    }
+    return node;
+  }
+  function check(root, ...names: string[]) {
+    return names.map(name => onScreen(visible(root, name)));
+  }
+  function scrollRows(view, cells, width: number, height: number) {
+    const clip = onScreen(visible(view, "scroll_clip"));
+    assert.ok(clip.getComponent(cc.Mask)?.enabledInHierarchy);
+    const { left, right, top, bottom } = bounds(clip);
+    assert.ok(Math.abs(right - left - width) < epsilon && Math.abs(top - bottom - height) < epsilon,
+      `${view.name} must have a ${width} × ${height} scroll viewport`);
     for (const cell of cells) {
-      const rect = bounds(cell);
-      assert.ok(rect.left >= view.left - .01 && rect.right <= view.right + .01, JSON.stringify({ view, rect, cell: cell.name }));
-      assert.ok(rect.bottom >= view.bottom - .01 && rect.top <= view.top + .01, JSON.stringify({ view, rect, cell: cell.name }));
+      assert.ok(cell.isChildOf(clip));
+      onScreen(cell);
     }
   }
+  const click = async node => { tapCenter(onScreen(node)); await settle(); };
+  const tapGuildTab = async () => { tapAt(570, 66); await settle(); };
+  const backToCity = () => click(ownerScreen("mainui_tab_1"));
+  async function input(root, name: string, value: string) {
+    const node = onScreen(visible(root, name));
+    await click(node);
+    const element = document.activeElement as HTMLInputElement;
+    assert.ok(element, `Tapping ${name} must focus its H5 text field`);
+    element.value = value;
+    element.dispatchEvent(new Event("input"));
+    assert.equal(node.getComponent(cc.EditBox).string, value);
+    element.blur();
+  }
 
-  await enter(owner);
+  await tapGuildTab(); // First tap on the design coordinates of the Guild tab after entering the city.
   assert.ok(ownerScreen("guild_list_panel"));
+  assert.ok(!findActive(owner.holder, "social_friends"), "The first Guild tap stays out of Friends");
+  assert.equal(payloads(13300).length, 0);
+  await backToCity();
+
+  await click(ownerScreen("好友"));
+  const friends = ownerScreen("social_friends");
+  assert.equal(label(friends, "friend_count"), "好友数：0/100");
+  await click(visible(friends, "close_btn"));
+  assert.ok(!findActive(owner.holder, "social_friends"), "Returning from Friends closes its window");
+  await tapGuildTab();
+  assert.ok(ownerScreen("guild_list_panel"));
+  await backToCity();
+
+  tapCenter(ownerScreen("好友")); // Switch tabs before the pending Friends window can open.
+  await tapGuildTab();
+  assert.ok(!findActive(owner.holder, "social_friends"), "Tab navigation cancels the pending Friends window");
+  assert.ok(ownerScreen("guild_list_panel"));
+  await backToCity();
+
+  const friendIcon = ownerScreen("好友"), friendPosition = friendIcon.position.clone();
+  friendIcon.setWorldPosition(570, 66, 0); // Force overlap to exercise the HUD's input order.
+  await tapGuildTab();
+  friendIcon.setPosition(friendPosition);
+  assert.ok(!findActive(owner.holder, "social_friends"), "The Guild tab wins when its hit area overlaps Friends");
+  const browse = ownerScreen("guild_list_panel");
+  assert.deepEqual(bounds(browse), { left: 40, bottom: 231, right: 680, top: 1031 });
+  check(browse, "background", "checkbox", "name", "empty_tips", "desc");
+  check(ownerScreen("common_window_tab"), "win_title", "tab_btn_1", "tab_btn_2", "tab_btn_3");
+
+  assert.equal(owner.store.role.lev, 40);
+  assert.equal(owner.store.assets.coin, OWNER_COIN);
+  assert.equal(owner.store.assets.gold, 500);
+  owner.socket.identity(1);
   await click(ownerScreen("tab_btn_2"));
-  const create = ownerScreen("guild_create_panel");
-  input(create, "guild_name_input", "远航协会");
-  input(create, "guild_sign_input", "共同远航");
+  const vipLocked = ownerScreen("guild_create_panel");
+  await input(vipLocked, "guild_name_input", "远航协会");
+  await click(visible(vipLocked, "create_btn"));
+  assert.match(owner.messages.at(-1)!, /需达VIP2/);
+  assert.equal(findActive(owner.holder, "common_alert"), undefined);
+  assert.equal(payloads(13500).length, 0);
+  await backToCity();
+  owner.socket.identity();
+  assert.equal(owner.store.role.vipLev, 2);
+
+  await tapGuildTab();
+  await click(ownerScreen("tab_btn_2"));
+  const create = onScreen(ownerScreen("guild_create_panel"));
+  check(create, "Sprite_4", "Image_3", "Image_4", "name_title", "name_desc", "declaration_title", "guild_name_input", "guild_sign_input",
+    "set_title", "set_value", "set_left", "set_right", "condition_title", "condition_value", "condition_left", "condition_right",
+    "condition_title_2", "condition_value_2", "condition_left_2", "condition_right_2", "create_btn", "creation_gold");
+  assert.match(label(visible(create, "create_btn"), "label"), /100.*创建/);
+  for (const value of ["", "航", "远航者的公会名", "远航!"]) {
+    await input(create, "guild_name_input", value);
+    await click(visible(create, "create_btn"));
+    assert.match(owner.messages.at(-1)!, value ? /2–6/ : /请输入公会名字/);
+    assert.equal(findActive(owner.holder, "common_alert"), undefined);
+  }
+  assert.equal(payloads(13500).length, 0);
+  assert.equal(owner.store.assets.gold, 500);
+  await input(create, "guild_name_input", "远航协会");
+  await input(create, "guild_sign_input", "共同远航");
   await click(visible(create, "set_right"));
   assert.equal(label(create, "set_value"), "需要验证");
-  tap(visible(create, "create_btn"), 23, 110); // Move off the caption and release on the original button.
-  await settle();
+  await click(visible(create, "create_btn"));
+  check(ownerScreen("common_alert"), "title_label", "alert_message", "ok_btn", "cancel_btn");
   await click(ownerScreen("ok_btn"));
+  assert.match(owner.messages.at(-1)!, /创建成功/);
+  assert.equal(payloads(13500).length, 1);
   assert.equal(owner.store.assets.gold, 400);
-  assert.equal(label(ownerScreen("guild_new_main_window"), "guild_name_value"), "远航协会");
+  assert.equal(owner.store.assets.coin, OWNER_COIN);
+  owner.socket.identity(); // The membership push can arrive separately from the create reply.
+  await settle();
+  assert.equal(findActive(owner.holder, "guild_create_panel"), undefined);
+  const home = ownerScreen("guild_new_main_window");
+  assert.equal(label(home, "guild_name_value"), "远航协会");
   assert.equal(label(owner.holder, "guild_sign_value"), "共同远航");
+  check(home, "top_bg", "bottom_bg", "guild_panel", "mask_panel", "info_panel", "guild_name_value", "guild_leader_value",
+    "guild_sign_value", "progress", "check_member_btn", "notice_btn", "sign_btn", "change_name_btn");
+  assert.ok(visible(home, "mask_panel").getComponent(cc.Mask)?.enabledInHierarchy);
+  for (const entrance of check(home, "guild_icon_2", "guild_icon_4", "guild_icon_8")) check(entrance, "entrance", "name_plate", "label");
+  await click(visible(home, "guild_panel"));
+  assert.ok(!findActive(home, "info_panel"));
+  setVisibleHeight(1440);
+  const map = visible(home, "bg"), start = map.position.x;
+  swipe(map, -35, 0);
+  assert.ok(map.position.x < start, "The fullscreen blocker leaves the original map draggable");
+  setVisibleHeight(1280);
+  await click(visible(home, "guild_panel"));
+  check(home, "info_panel", "sign_btn");
 
   await click(ownerScreen("sign_btn"));
-  input(ownerScreen("guild_change_sign_window"), "guild_sign_input", "先看公会公告");
+  const sign = ownerScreen("guild_change_sign_window");
+  check(sign, "container", "guild_sign_input", "confirm_btn", "close_btn");
+  await input(sign, "guild_sign_input", "先看公会公告");
   await click(ownerScreen("confirm_btn"));
   assert.equal(label(owner.holder, "guild_sign_value"), "先看公会公告");
   await click(ownerScreen("guild_icon_8"));
   const donate = ownerScreen("guild_donate_window");
+  check(donate, "donate_container", "lev_title", "next_lev_title", "progress_bar", "exp_value", "donation_box_1", "donation_box_2", "donation_box_3");
   const donationRows = [1, 2, 3].map(id => visible(donate, "donation_" + id));
-  enclosed(visible(donate, "donate_container"), donationRows);
+  scrollRows(visible(donate, "donate_container"), donationRows, 622, 571);
+  donationRows.forEach(row => check(row, "img", "title_desc", "award_0_icon", "award_1_icon", "donate_btn", "donate_value"));
   assert.equal(new Set(donationRows.map(node => bounds(node).left)).size, 1);
   await click(visible(donationRows[0], "donate_btn"));
-  assert.equal(owner.store.assets.coin, 30000);
+  assert.equal(owner.store.assets.coin, OWNER_COIN - 20000);
   assert.equal(label(ownerScreen("guild_donate_window"), "exp_value"), "50/3000");
   assert.ok(visible(ownerScreen("donation_1"), "pass_donate"));
   assert.deepEqual(payloads(13524), [{ type: 1 }]);
   await click(visible(owner.windows.layer("popup"), "close_btn"));
   await click(ownerScreen("notice_btn"));
-  assert.match(label(ownerScreen("guild_notice_window"), "log_line"), /罗宾进行了贝里捐献/);
+  const notice = ownerScreen("guild_notice_window");
+  check(notice, "background", "img_day_bg", "txt_cur_day", "log_line", "btn_guild_2", "btn_guild_3");
+  assert.match(label(notice, "log_line"), /罗宾进行了贝里捐献/);
+  await click(visible(owner.windows.layer("popup"), "close_btn"));
+
+  await click(ownerScreen("change_name_btn"));
+  const rename = ownerScreen("guild_change_name_window");
+  check(rename, "container", "guild_name_input", "item_img", "cost_value", "confirm_btn", "close_btn");
+  await click(visible(rename, "close_btn"));
+
+  await click(ownerScreen("check_member_btn"));
+  const recruit = ownerScreen("guild_member_window");
+  check(recruit, "background", "desc", "explain_btn", "checkapply_btn", "recruit_btn", "exit_btn");
+  await click(visible(recruit, "recruit_btn"));
+  const settings = ownerScreen("guild_apply_set_window");
+  check(settings, "win_title", "set_value", "set_left", "set_right", "condition_value", "condition_left", "condition_right",
+    "condition_value_2", "condition_left_2", "condition_right_2", "confirm_btn", "close_btn");
+  await click(visible(settings, "condition_right"));
+  await click(visible(settings, "condition_right_2"));
+  await click(visible(settings, "confirm_btn"));
+  assert.deepEqual(payloads(13522), [{ apply_type: 1, apply_lev: 10, apply_power: 50000 }]);
   await click(visible(owner.windows.layer("popup"), "close_btn"));
 
   owner.holder.active = false; guest.holder.active = true;
-  await enter(guest);
+  await tapGuildTab();
   const guestList = visible(guest.holder, "guild_list_panel");
-  enclosed(guestList, [visible(guestList, "guild_19")]);
+  const listed = visible(guestList, "guild_19");
+  scrollRows(visible(guestList, "list_viewport"), [listed], 622, 740);
+  check(listed, "guild_name", "guild_lev", "leader_value", "limit_level", "limit_power", "request_btn");
   await click(visible(guest.holder, "tab_btn_3"));
   const search = visible(guest.holder, "guild_search_panel");
-  input(search, "guild_search_input", "远航协会");
+  check(search, "background", "search_container", "desc", "guild_search_input", "search_btn");
+  await input(search, "guild_search_input", "不存在的公会");
   await click(visible(search, "search_btn"));
-  const row = visible(guest.holder, "guild_19");
+  const empty = visible(guest.holder, "notice_container");
+  check(empty, "Sprite_1", "desc", "notice_btn");
+  await click(visible(empty, "notice_btn"));
+  const searchAgain = visible(guest.holder, "search_container");
+  await input(searchAgain, "guild_search_input", "远航协会");
+  await click(visible(searchAgain, "search_btn"));
+  const results = visible(guest.holder, "list_container"), row = visible(results, "guild_19");
+  check(results, "return_btn");
+  scrollRows(results, [row], 622, 702);
   assert.equal(label(row, "guild_name"), "远航协会");
   await click(visible(row, "request_btn"));
   assert.equal(label(visible(guest.holder, "request_btn"), "label"), "撤回");
@@ -359,45 +513,73 @@ test("the original city guild entry drives creation, membership, donations, care
   assert.equal(label(ownerScreen("guild_member_window"), "desc"), "人数：1/15");
   await click(ownerScreen("checkapply_btn"));
   const apply = ownerScreen("application_2");
-  enclosed(ownerScreen("item_gods"), [apply]);
+  check(ownerScreen("guild_apply_window"), "background", "item_gods");
+  scrollRows(ownerScreen("item_gods"), [apply], 608, 743);
+  check(apply, "applicant_head", "role_name", "confirm_btn", "cancel_btn");
   await click(visible(apply, "confirm_btn"));
   assert.equal(findActive(owner.holder, "application_2"), undefined);
-  assert.ok(ownerScreen("empty_tips"));
+  check(ownerScreen("guild_apply_window"), "empty_tips", "desc");
   await click(visible(owner.windows.layer("popup"), "close_btn"));
   const members = ownerScreen("guild_member_window");
-  enclosed(members, [visible(members, "member_1"), visible(members, "member_2")]);
+  const memberRows = [visible(members, "member_" + OWNER), visible(members, "member_" + GUEST)];
+  scrollRows(visible(members, "background"), memberRows, 608, 617);
+  memberRows.forEach(row => check(row, "member_head", "role_name", "role_position", "role_donate", "role_day_donate", "role_online"));
   assert.equal(label(members, "desc"), "人数：2/15");
+  await click(visible(memberRows[1], "set_post_btn"));
+  const operations = ownerScreen("guild_operation_post_window");
+  check(operations, "notice", "setleader_btn", "setmember_btn", "kickout_btn", "close_btn");
+  await click(visible(operations, "close_btn"));
   await click(visible(owner.windows.layer("popup"), "close_btn"));
   guest.holder.active = true; owner.holder.active = false;
   assert.equal(label(guest.holder, "guild_name_value"), "远航协会");
   guest.holder.active = false; owner.holder.active = true;
 
-  setVisibleHeight(1440);
   await click(ownerScreen("guild_icon_2"));
   const skillPane = ownerScreen("guildskill_main_window");
+  check(skillPane, "title_name", "tab_container", "career_desc", "lev_upgrade_model", "single_item_attr_container", "box_bg",
+    "scroll_view", "attr_hp_max_per", "attr_dam", "cost_bg_1", "cost_bg_2", "handle_btn", "reset_btn", "close_btn");
+  scrollRows(visible(skillPane, "scroll_view"), [visible(skillPane, "attr_hp_max_per"), visible(skillPane, "attr_dam")], 620, 110);
+  check(skillPane, ...Array.from({ length: 6 }, (_, i) => "item_" + (i + 1)));
   assert.equal(label(skillPane, "item_lev_1"), "0");
+  setVisibleHeight(1440);
   await click(visible(skillPane, "tab_btn_2"));
   assert.match(label(ownerScreen("guildskill_main_window"), "career_desc"), /法师职业/);
   await click(visible(ownerScreen("guildskill_main_window"), "tab_btn_1"));
   await click(ownerScreen("handle_btn"));
   assert.deepEqual(payloads(23701), [{ skill_id: 10011 }]);
   assert.equal(label(ownerScreen("guildskill_main_window"), "item_lev_1"), "1");
-  assert.equal(owner.store.assets.coin, 24000);
+  assert.equal(owner.store.assets.coin, OWNER_COIN - 20000 - 6000);
   assert.equal(owner.store.heroes[0].power, 565);
-  await click(visible(ownerScreen("guildskill_main_window"), "close_btn"));
   setVisibleHeight(1280);
+  await click(ownerScreen("reset_btn"));
+  const reset = ownerScreen("hero_reset_offer_panel");
+  check(reset, "win_title", "reset_desc", "list_view", "item_1", "item_10", "cancel_btn", "confirm_btn");
+  await click(visible(reset, "cancel_btn"));
+  await click(visible(ownerScreen("guildskill_main_window"), "close_btn"));
 
   await click(ownerScreen("guild_icon_4"));
-  assert.equal(label(ownerScreen("guildboss_main_window"), "challenge_times_value"), "2");
-  const strip = ownerScreen("scroll_container");
+  const boss = ownerScreen("guildboss_main_window");
+  assert.equal(label(boss, "challenge_times_value"), "2");
+  check(boss, "main_panel", "win_title", "chapter_name", "chapter_boss_container", "monster_container_1", "boss_face", "monster_model", "hp_value",
+    "buff_activate_btn", "buff_name", "add_btn", "challenge_btn", "mopup_btn", "rank_container", "mail_notice", "item_10", "close_btn");
+  const preview = onScreen(visible(boss, "guildboss_preview_window"));
+  const strip = visible(preview, "scroll_container");
   const chapters = [1, 2, 3, 4, 5, 6].map(id => visible(strip, "boss_chapter_" + id));
-  enclosed(strip, chapters);
+  scrollRows(strip, chapters, 625, 100);
+  chapters.forEach(tile => check(tile, "chapter_face", "chapter_value"));
+  check(chapters[0], "chapter_selected");
   assert.equal(new Set(chapters.map(node => bounds(node).bottom)).size, 1);
+  wheel(strip, -1000);
+  await settle();
+  scrollRows(strip, [visible(strip, "boss_chapter_7")], 625, 100);
   const challenge = ownerScreen("challenge_btn");
   await click(challenge);
   const form = ownerScreen("formation_panel"), heroes = visible(form, "lay_scrollview");
+  check(form, "main_container", "win_title", "lay_scrollview", "slot_1", "fight_btn", "close_btn");
+  assert.deepEqual([heroes.getComponent(cc.UITransform).width, heroes.getComponent(cc.UITransform).height], [640, 270]);
+  assert.ok(heroes.getComponent(cc.Mask)?.enabledInHierarchy);
   assert.equal(findActive(heroes, "hero_10101"), undefined, "an evolved hero whose initial star is below five stays out of the H5 formation");
-  const starter = rosterHero(1, trained);
+  const starter = rosterHero(OWNER, trained);
   const summoned = Array.from({ length: 5 }, (_, index) => ({ ...starter, partner_id: 901 + index, power: starter.power - index - 1 }));
   owner.socket.push(11025, { num: 50, partners: [starter, ...summoned] });
   await settle();
@@ -406,11 +588,7 @@ test("the original city guild entry drives creation, membership, donations, care
   const topRow = cells.filter(node => Math.abs(node.worldPosition.y - cells[0].worldPosition.y) < .01);
   assert.equal(topRow.length, 5);
   assert.equal(new Set(topRow.map(node => node.worldPosition.x)).size, 5);
-  const view = bounds(heroes);
-  for (const cell of topRow) {
-    const rect = bounds(cell);
-    assert.ok(rect.left >= view.left && rect.right <= view.right && rect.bottom >= view.bottom && rect.top <= view.top);
-  }
+  for (const cell of cells) onScreen(cell);
   const hero = cells[0];
   await click(hero);
   await click(hero);
@@ -420,18 +598,22 @@ test("the original city guild entry drives creation, membership, donations, care
   assert.deepEqual(playback, ["start", "round", "actions"], JSON.stringify(owner.messages));
   const resultWindow = ownerScreen("guildboss_result_window");
   assert.equal(label(resultWindow, "dps_value"), "总伤害：3,600");
-  assert.ok(visible(resultWindow, "hero_70501"));
+  check(resultWindow, "container", "title_container", "dps_value", "fight_text", "hero_70501", "harm_btn", "harm_lab",
+    "result_reward_0_icon", "result_reward_0", "result_reward_1_icon", "result_reward_1");
   await click(visible(resultWindow, "harm_btn"));
-  assert.match(label(ownerScreen("guildboss_result_dpsrank_window"), "role_name"), /索隆/);
-  await click(visible(ownerScreen("guildboss_result_dpsrank_window"), "close_btn"));
-  tapAt(0, -480);
+  const breakdown = ownerScreen("guildboss_result_dpsrank_window");
+  assert.match(label(breakdown, "role_name"), /索隆/);
+  scrollRows(visible(breakdown, "list_container"), [visible(breakdown, "guildboss_result_dpsrank_item")], 566, 676);
+  check(breakdown, "win_title", "list_container", "rank_value", "role_name", "hero_70501", "dps", "progress_bar", "best_img", "close_btn");
+  await click(visible(breakdown, "close_btn"));
+  tapAt(360, 160);
   await settle();
   assert.equal(label(ownerScreen("guildboss_main_window"), "challenge_times_value"), "1");
 
   await click(ownerScreen("mopup_btn"));
   await click(ownerScreen("ok_btn"));
   assert.match(label(ownerScreen("guildboss_result_window"), "fight_text"), /扫荡结算/);
-  tapAt(0, -480);
+  tapAt(360, 160);
   await settle();
   assert.equal(label(ownerScreen("guildboss_main_window"), "challenge_times_value"), "0");
   await click(ownerScreen("add_btn"));
@@ -444,6 +626,10 @@ test("the original city guild entry drives creation, membership, donations, care
   assert.equal(owner.store.assets.gold, 360);
   await click(visible(ownerScreen("rank_container"), "rank_btn"));
   const ladder = ownerScreen("rank_window");
+  check(ladder, "title_label", "top_bg", "rank_panel", "rank_header", "name_header", "damage_header", "my_rank", "my_avatar", "my_name", "my_damage", "close_btn");
+  const rankingRow = visible(ladder, "boss_rank_1");
+  scrollRows(visible(ladder, "rank_viewport"), [rankingRow], 640, 430);
+  check(rankingRow, "rank_medal", "rank_face", "rank_role", "rank_damage");
   assert.equal(label(ladder, "my_damage"), "7,200");
   assert.equal(label(visible(ladder, "boss_rank_1"), "rank_role"), "罗宾");
   assert.deepEqual(payloads(21312), [{ type: 1 }]);
@@ -455,8 +641,12 @@ test("the original city guild entry drives creation, membership, donations, care
   await click(visible(ownerScreen("guildboss_main_window"), "main_panel").getChildByName("rank_btn")!);
   const rankRewards = ownerScreen("guildboss_rank_window");
   assert.match(label(rankRewards, "rewards_notice"), /通过邮件发放/);
-  assert.ok(visible(rankRewards, "rank_award_0_icon"));
-  tapAt(0, -540);
+  check(rankRewards, "win_title", "scroll_view", "rank_title", "award_title", "rewards_notice", "close_notice");
+  const scroll = visible(rankRewards, "scroll_view");
+  const rewardRow = visible(scroll, "item");
+  scrollRows(scroll, [rewardRow], 596, 748);
+  check(rewardRow, "rank_img", "rank_award_0_icon", "rank_award_0", "rank_award_1_icon", "rank_award_1");
+  tapAt(360, 100);
   await settle();
   await click(visible(ownerScreen("guildboss_main_window"), "close_btn"));
   await click(visible(owner.windows.layer("bar"), "mainui_tab_1"));
