@@ -1,4 +1,4 @@
-import { BlockInputEvents, Color, EditBox, HorizontalTextAlignment, Label, Node, VerticalTextAlignment, view } from "cc";
+import { BlockInputEvents, Color, EditBox, HorizontalTextAlignment, Label, Mask, Node, VerticalTextAlignment, view } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { H, W } from "./design";
 import {
@@ -7,6 +7,7 @@ import {
 import { uiLabel, uiNode, uiScroll, WHITE } from "./moduleui";
 import { spineNode } from "./spine";
 import { blockInput, buildLayout, setRawSprite } from "./ui";
+import { dragScroll } from "./widgets";
 import type { Checkin, WelfareArt } from "./mailwelfaredata";
 
 interface SignInActions {
@@ -19,7 +20,7 @@ interface SignInActions {
 
 const READY_EFFECT = "spine/fx/E31314/action"; // EffectData 262 in SignItem.
 
-export async function buildSignInView(parent: Node, actions: SignInActions) {
+export async function buildSignInView(parent: Node, popup: Node, actions: SignInActions) {
   const [mainTree, tabTree, signTree, cellTree, config, items, background, paper, strip, banner, selected] = await Promise.all([
     loadInventoryLayout("welfare/welfare_main_view"), loadInventoryLayout("welfare/welfare_tab"),
     loadInventoryLayout("welfare/sign_panel"), loadInventoryLayout("welfare/sign_item"),
@@ -42,12 +43,13 @@ export async function buildSignInView(parent: Node, actions: SignInActions) {
     const body = page.getChildByName("main_container")!, close = byName.get("close_btn")!;
     const tabs = byName.get("scroll_container")!;
     const fitScreen = () => {
-      const height = Math.max(H, view.getVisibleSize().height);
+      const height = view.getVisibleSize().height;
       const extra = (height - H) / 2;
       place(tabs, W / 2, H + extra);
       place(body, W / 2, H + extra - 196);
-      place(close, 89, 108 + 25 - extra); // WelfareMainWindow uses the bottom bar height + 25.
-      backdrop.setScale(height / H, height / H, 1);
+      place(close, 89, 108 + 20 + 25 - extra); // MainUiView.getBottomHeight adds 20 to the 108 px bar.
+      const scale = Math.max(1, height / H);
+      backdrop.setScale(scale, scale, 1);
     };
     fitScreen();
     view.on("design-resolution-changed", fitScreen);
@@ -67,23 +69,40 @@ export async function buildSignInView(parent: Node, actions: SignInActions) {
     let failed = false;
     touch(empty, () => { if (failed) actions.retry(); });
 
-    const redeem = await buildRedeemDialog(root, actions.redeem);
+    const redeem = await buildRedeemDialog(popup, actions.redeem);
+    root.once(Node.EventType.NODE_DESTROYED, () => redeem.root.destroy());
     const tabInfo = [
       { title: "签到", icon: 3, tap: redeem.hide },
       { title: "礼包兑换", icon: 83, tap: redeem.open },
     ];
-    const tabScroll = uiScroll(tabs, "x");
+    const { width, height } = sizeOf(tabs);
+    const inset = 50, step = 78 + inset, centerY = 79; // WelfareMainWindow.createSubType.
+    const innerWidth = Math.max(width, tabInfo.length * step + inset);
+    // Like the Lua createScrollView, both the mask and inner container start at the viewport's lower left.
+    const tabClip = uiNode(tabs, "scroll_clip", 0, 0, width, height);
+    sizeOf(tabClip).setAnchorPoint(0, 0);
+    place(tabClip, 0, 0);
+    tabClip.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
+    const inner = uiNode(tabClip, "tab_inner", 0, 0, innerWidth, height);
+    sizeOf(inner).setAnchorPoint(0, 0);
+    const tabScroll = dragScroll(tabClip, inner, "x");
+    tabScroll.range(width - innerWidth, 0);
+    const [tabWidth, tabHeight] = tabTree.size!;
     await Promise.all(tabInfo.map(async (tab, i) => {
-      const { root: button, byName: parts } = await buildLayout(tabTree, tabScroll.content, { panelImages: true });
-      button.name = i === 0 ? "sign_tab" : "redeem_tab";
-      // WelfareTab is anchored at (0, .5) at y=79 in the original bottom-left viewport.
-      button.setPosition(50 + i * 128, 79 - sizeOf(button).height / 2 - sizeOf(tabs).height, 0);
-      button.setSiblingIndex(i);
+      const button = uiNode(inner, i === 0 ? "sign_tab" : "redeem_tab", 0, 0, tabWidth, tabHeight);
+      sizeOf(button).setAnchorPoint(0, .5); // WelfareTab.ctor wraps the CSB at its lower left.
+      place(button, inset + i * step, centerY);
+      const { root: art, byName: parts } = await buildLayout(tabTree, button, { panelImages: true });
+      place(art, 0, 0);
       parts.get("name")!.getComponent(Label)!.string = tab.title;
       parts.get("red_point")!.active = false;
       const frame = await spriteFrame(`ui/welfare/action_icon/welfare_icon_${tab.icon}.webp`);
       setRawSprite(parts.get("icon")!, frame);
-      setRawSprite(parts.get("select")!, selected).node.active = i === 0;
+      const glow = setRawSprite(parts.get("select")!, selected).node;
+      const glowTop = centerY - tabHeight / 2 + glow.position.y + sizeOf(glow).height;
+      // The raw frame is 211 px tall and extends 3 px beyond the viewport at the CSB position.
+      glow.setPosition(glow.position.x, glow.position.y - Math.max(0, glowTop - height), 0);
+      glow.active = i === 0;
       touch(button, tab.tap);
     }));
     for (const name of ["top_sprite1", "top_sprite2"]) {
@@ -186,7 +205,7 @@ async function buildRedeemDialog(parent: Node, submit: (code: string) => void) {
   edit.returnType = EditBox.KeyboardReturnType.DONE;
   touch(ok, () => submit(edit.string));
   return {
-    hide, open() {
+    root, hide, open() {
       root.setSiblingIndex(parent.children.length - 1);
       root.active = true;
     },

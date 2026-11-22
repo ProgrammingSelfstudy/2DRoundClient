@@ -9,7 +9,8 @@ import { buildSignInView } from "./signinview";
 type Detail = { mail: MailSummary; body: MailDetail } | { noticeId: number };
 
 export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: Node) => Promise<void>,
-  setMailAttention: (count: number) => void) {
+  setMailAttention: (count: number) => void, onFullWindow: (shown: boolean) => void) {
+  const popup = app.windows.layer("popup");
   let surface: WelfareEntry | undefined;
   let tab: InboxTab = "mail";
   let detail: Detail | undefined;
@@ -42,12 +43,14 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
 
   function close() {
     generation++;
+    const wasFull = surface === "mail" || surface === "checkin";
     surface = undefined;
     detail = undefined;
     if (clock !== undefined) { clearInterval(clock); clock = undefined; }
     inbox.hide();
     login.hide();
     sign.hide();
+    if (wasFull) onFullWindow(false);
   }
 
   function run(task: (isCurrent: () => boolean) => Promise<void>) {
@@ -186,7 +189,8 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
     }
   }
 
-  const inbox = app.windows.define("popup", parent => buildMailWelfareView(parent, {
+  // WinType.Full sits below the persistent HUD. Big dialogs stay above it on the popup layer.
+  const inbox = app.windows.define("full", parent => buildMailWelfareView(parent, popup, {
     close, back, notice: app.toast,
     select(next) {
       if (tab === next && !failed) return;
@@ -221,14 +225,14 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
       const count = await reconcile(data.deleteReadMail, data.loadMail);
       if (isCurrent()) app.toast(`已删除 ${count} 封邮件`);
     }),
-  }), view => { view.root.active = false; });
+  }), view => view.hide());
 
   const login = app.windows.define("popup", parent => buildLoginDayView(parent, {
     close, select: selectDay, retry: () => void refresh(),
     inspectHero: (bid, source) => attempt(app, () => inspectHero(bid, source)),
   }), view => view.hide());
 
-  const sign = app.windows.define("popup", parent => buildSignInView(parent, {
+  const sign = app.windows.define("full", parent => buildSignInView(parent, popup, {
     close, retry: () => void refresh(), notice: app.toast,
     sign: () => run(async isCurrent => {
       const value = await reconcile(data.signIn, () => readCheckin(isCurrent));
@@ -239,7 +243,7 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
       if (isCurrent()) { sign.ready()?.redeemed(); app.toast("兑换成功"); }
     }),
   }), view => view.hide());
-  app.windows.layer("popup").once(Node.EventType.NODE_DESTROYED, () => { data.dispose(); stopClock(); close(); });
+  popup.once(Node.EventType.NODE_DESTROYED, () => { data.dispose(); stopClock(); close(); });
 
   return {
     close,
@@ -258,6 +262,7 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
         days = [];
         selected = 1;
         view.root.active = true;
+        if (next !== "loginDay") onFullWindow(true);
         if (next !== "mail") clock = setInterval(tick, 1000);
         await refresh();
       });

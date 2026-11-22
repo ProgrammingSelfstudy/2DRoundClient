@@ -225,7 +225,7 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   socket.push(10922, { act_list: [{ id: 508, status: 1, int_args: [], ext_args: [] }] });
   socket.push(10924, { act_list: [{ id: 508, status: 1, int_args: [], ext_args: [] }] });
   socket.pushLedgers();
-  const popup = windows.layer("popup");
+  const full = windows.layer("full"), bar = windows.layer("bar"), popup = windows.layer("popup");
   const notices: string[] = [];
   const log: string[] = [];
   const app = {
@@ -246,7 +246,17 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   const sprite = (node, name: string) => active(node, name).getComponent(cc.Sprite).spriteFrame;
   const requests = (cmd: number) => socket.requests.filter(entry => entry.cmd === cmd).map(entry => entry.payload);
   const cdn = load("cdn");
+  const city = active(canvas, "city_scene");
+  const icons = active(bar, "icon_bar");
+  const bottomMenu = active(bar, "bottom_container");
+  function assertCityVisible(visible: boolean) {
+    assert.equal(city.activeInHierarchy, visible);
+    assert.equal(icons.activeInHierarchy, visible);
+    assert.equal(bottomMenu.activeInHierarchy, true);
+  }
   const cityMail = active(canvas, "邮件");
+  const mailBadge = active(cityMail, "num").getComponent(cc.Label);
+  const mailBadgeArt = active(cityMail, "tips");
   assert.equal(label(cityMail, "name"), "邮件");
   assert.equal(cityMail.parent.name, "row");
   assert.deepEqual([cityMail.worldPosition.x, cityMail.worldPosition.y], [487, 168]);
@@ -286,22 +296,35 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
 
   tapCenter(cityMail);
   await settle();
-  const inbox = active(popup, "mail_window");
+  const inbox = active(full, "mail_window");
+  assertCityVisible(false);
+  assert.ok(full.getSiblingIndex() < bar.getSiblingIndex());
   assert.equal(label(inbox, "win_title"), "邮箱");
   assert.deepEqual(requests(10800), [{}]);
   const viewport = active(inbox, "good_cons");
   const clip = active(viewport, "scroll_clip");
   const viewportBounds = bounds(viewport);
   const mailRow = (id: number) => active(viewport, `mail_${SERVER}_${id}`);
+  const paper = active(inbox, "scrollCon");
+  const [rowWidth, rowHeight] = (await cdn.loadJson("layouts/mail/mail_item.json")).size;
+  assert.deepEqual([rowWidth, rowHeight], [616, 124]);
+  assert.deepEqual(bounds(paper), { left: 49, right: 671, bottom: 313, top: 1024 });
+  assert.deepEqual(viewportBounds, { left: 52, right: 668, bottom: 322, top: 1018 });
   assert.deepEqual(bounds(clip), viewportBounds);
-  assert.equal(viewportBounds.right - viewportBounds.left, 615);
-  assert.equal(viewportBounds.top - viewportBounds.bottom, 696);
   assert.equal(active(clip, "content").children[0].children.length, 2);
   for (const [i, id] of [ITEM_MAIL_ID, MAIL_ID].entries()) {
     const row = bounds(mailRow(id));
-    assert.deepEqual(row, { left: viewportBounds.left, right: viewportBounds.left + 616,
-      top: viewportBounds.top - i * 124, bottom: viewportBounds.top - (i + 1) * 124 });
-    assert.ok(clip.getComponent(cc.Mask).isHit(new cc.Vec2((row.left + row.right) / 2, (row.bottom + row.top) / 2)));
+    assert.deepEqual(row, { left: viewportBounds.left, right: viewportBounds.right,
+      top: viewportBounds.top - i * rowHeight, bottom: viewportBounds.top - (i + 1) * rowHeight });
+    assert.equal(row.right - row.left, rowWidth);
+    assert.ok(row.bottom >= viewportBounds.bottom);
+    const y = (row.bottom + row.top) / 2;
+    for (const x of [row.left + .5, row.right - .5]) assert.ok(clip.getComponent(cc.Mask).isHit(new cc.Vec2(x, y)));
+  }
+  for (const [name, x] of [["del_btn", 138.42], ["get_btn", 582.5]] as const) {
+    const node = active(inbox, name);
+    assert.deepEqual([node.worldPosition.x, node.worldPosition.y].map(v => Math.round(v * 100) / 100), [x, 276.49]);
+    assert.ok(bounds(node).top <= bounds(paper).bottom);
   }
   const unread = await cdn.atlasFrame("ui/mail/mail.json", "mail_icon2.png");
   for (const id of [MAIL_ID, ITEM_MAIL_ID]) {
@@ -310,14 +333,21 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
     assert.equal(label(mailRow(id), "title"), `测试邮件 ${id}`);
   }
 
-  tapCenter(mailRow(MAIL_ID));
-  await settle();
   const detail = () => active(popup, "mail_info_window");
   const button = () => active(detail(), "btn");
-  assert.deepEqual(requests(10805), [address(MAIL_ID)]);
-  assert.deepEqual(requests(10806), [address(MAIL_ID)]);
+  const tapMail = (index: number) => tapAt(viewportBounds.left + 15, viewportBounds.top - (index + .5) * rowHeight);
+  tapMail(0);
+  await settle();
+  assert.deepEqual(requests(10805), [address(ITEM_MAIL_ID)]);
+  assert.deepEqual(requests(10806), [address(ITEM_MAIL_ID)]);
+  assert.equal(label(detail(), "title"), "测试邮件 102");
+  tapCenter(active(detail(), "close_btn"));
+  tapMail(1);
+  await settle();
+  assert.deepEqual(requests(10805), [address(ITEM_MAIL_ID), address(MAIL_ID)]);
+  assert.deepEqual(requests(10806), [address(ITEM_MAIL_ID), address(MAIL_ID)]);
   assert.equal(label(detail(), "title"), "测试邮件 101");
-  assert.equal(label(cityMail, "num"), "2"); // Read, with attachments still available.
+  assert.equal(mailBadge.string, "2"); // Read, with attachments still available.
   assert.match(label(detail(), "youxiao"), /有效期/);
   const content = active(detail(), "description").getComponent(cc.RichText);
   assert.match(content.string, /感谢船长/);
@@ -360,7 +390,7 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   assert.equal(notices.at(-1), "没有可领取的附件");
   assert.equal(findActive(detail(), "goods_scroll"), undefined);
   assert.equal(label(button(), "text"), "删除");
-  assert.equal(label(cityMail, "num"), "1");
+  assert.equal(mailBadge.string, "1");
 
   tapCenter(button());
   await settle();
@@ -368,10 +398,11 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   assert.equal(findActive(inbox, `mail_${SERVER}_${MAIL_ID}`), undefined);
   assert.equal(findActive(popup, "mail_info_window"), undefined);
 
-  tapCenter(mailRow(ITEM_MAIL_ID));
+  tapMail(0);
   await settle();
-  assert.deepEqual(requests(10805), [address(MAIL_ID), address(ITEM_MAIL_ID)]);
-  assert.deepEqual(requests(10806), [address(MAIL_ID), address(ITEM_MAIL_ID)]);
+  const opened = [address(ITEM_MAIL_ID), address(MAIL_ID), address(ITEM_MAIL_ID)];
+  assert.deepEqual(requests(10805), opened);
+  assert.deepEqual(requests(10806), opened);
   assert.equal(label(detail(), "title"), "测试邮件 102");
   const itemMail = active(detail(), "attachment_1");
   assert.equal(sprite(itemMail, "icon"), await cdn.spriteFrame("icons/item/10429.webp"));
@@ -382,7 +413,7 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   assert.deepEqual(requests(10801).at(-1), address(ITEM_MAIL_ID));
   assert.equal(store.items.find(i => i.base_id === 10428)?.quantity, 10);
   assert.equal(label(button(), "text"), "删除");
-  assert.equal(findActive(cityMail, "tips"), undefined);
+  assert.equal(mailBadgeArt.active, false);
   tapCenter(button());
   await settle();
   assert.deepEqual(requests(10804), [{ ids: [address(MAIL_ID)] }, { ids: [address(ITEM_MAIL_ID)] }]);
@@ -394,10 +425,10 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   }));
   socket.deliver(later);
   await settle();
-  assert.equal(label(cityMail, "num"), "1");
+  assert.equal(mailBadge.string, "1");
   swipe(mailRow(206), 0, 124);
   await settle();
-  assert.deepEqual(requests(10805), [address(MAIL_ID), address(ITEM_MAIL_ID)]);
+  assert.deepEqual(requests(10805), opened);
   wheel(viewport, -1000);
   assert.equal(bounds(mailRow(200)).bottom, viewportBounds.bottom);
   wheel(viewport, 1000);
@@ -405,16 +436,23 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   await settle();
   assert.deepEqual(requests(10802), [{}]);
   assert.equal(socket.bag.get(10403), 3);
-  assert.equal(findActive(cityMail, "tips"), undefined);
+  assert.equal(mailBadgeArt.active, false);
   tapCenter(active(inbox, "del_btn"));
   await settle();
   assert.deepEqual(requests(10804).at(-1), { ids: later.map(row => address(row.summary.id)) });
   tapCenter(active(inbox, "tab_btn_2"));
   await settle();
   const noticeRow = active(inbox, "notice_27");
+  assert.deepEqual(bounds(paper), { left: 49, right: 671, bottom: 249, top: 1024 });
+  const noticeBounds = { ...viewportBounds, bottom: 257 };
+  assert.deepEqual(bounds(viewport), noticeBounds);
+  assert.deepEqual(bounds(clip), noticeBounds);
+  assert.deepEqual(bounds(noticeRow), { ...noticeBounds, bottom: noticeBounds.top - rowHeight });
+  assert.equal(findActive(inbox, "del_btn"), undefined);
+  assert.equal(findActive(inbox, "get_btn"), undefined);
   assert.deepEqual(requests(10950), [{}]);
   assert.equal(label(noticeRow, "title"), "维护公告");
-  tapCenter(noticeRow);
+  tapAt(noticeBounds.right - 15, noticeBounds.top - rowHeight / 2);
   await settle();
   assert.deepEqual(requests(10952), [{ id: 27 }]);
   assert.equal(label(detail(), "win_title"), "公告");
@@ -422,12 +460,20 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   tapCenter(active(detail(), "close_btn"));
   tapCenter(active(inbox, "close_btn"));
   await settle();
-  assert.equal(findActive(popup, "mail_window"), undefined);
+  assert.equal(findActive(full, "mail_window"), undefined);
+  assertCityVisible(true);
 
   t.mock.timers.setTime(FIRST_MIDNIGHT - 2000 + DEVICE_SKEW);
   tapCenter(active(canvas, "八天登陆"));
   await settle();
   const login = active(popup, "action_eight_login_window");
+  assertCityVisible(true);
+  assert.ok(bar.getSiblingIndex() < popup.getSiblingIndex());
+  assert.equal(active(login, "background").getComponent(cc.Sprite).color.a, 178);
+  tapCenter(cityMail); // The dialog intercepts touches to the city while leaving it visible behind the shade.
+  await settle();
+  assert.equal(findActive(full, "mail_window"), undefined);
+  assert.equal(findActive(popup, "action_eight_login_window"), login);
   const tile = (day: number) => active(login, `login_reward_${day}`);
   const grid = bounds(active(login, "seven_con"));
   const coords = Array.from({ length: 8 }, (_, i) => {
@@ -513,20 +559,39 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
 
   tapCenter(active(canvas, "福利"));
   await settle();
-  const sign = active(popup, "welfare_main_view");
+  const sign = active(full, "welfare_main_view");
+  assertCityVisible(false);
   assert.equal(requests(14100).length, 1);
   const signDay = (day: number) => active(sign, `sign_day_${day}`);
   const signCell = signDay(1), signViewport = active(sign, "goods_con");
   const signGrid = bounds(signViewport);
   const tabViewport = active(sign, "scroll_container");
   assert.deepEqual(bounds(tabViewport), { left: 0, right: 720, bottom: 998, top: 1280 });
-  assert.deepEqual(bounds(active(tabViewport, "scroll_clip")), bounds(tabViewport));
-  for (const [name, title] of [["sign_tab", "签到"], ["redeem_tab", "礼包兑换"]]) {
-    const tab = active(tabViewport, name);
-    assert.equal(label(tab, "name"), title);
-    const stage = bounds(active(tab, "stage"));
-    assert.ok(stage.bottom >= 998 && stage.top <= 1280);
+  function assertTabsVisible(bottom: number, top: number) {
+    const outer = bounds(tabViewport);
+    const tabClip = active(tabViewport, "scroll_clip");
+    assert.deepEqual(bounds(tabClip), outer);
+    assert.deepEqual([tabClip.worldPosition.x, tabClip.worldPosition.y], [outer.left, outer.bottom]);
+    assert.equal(outer.top, top);
+    for (const [name, title, x] of [["sign_tab", "签到", 50], ["redeem_tab", "礼包兑换", 178]] as const) {
+      const tab = active(tabViewport, name);
+      const transform = tab.getComponent(cc.UITransform);
+      assert.deepEqual([transform.anchorX, transform.anchorY], [0, .5]);
+      assert.deepEqual([tab.worldPosition.x, tab.worldPosition.y], [x, outer.bottom + 79]);
+      const box = transform.getBoundingBoxToWorld();
+      assert.ok(box.yMin >= bottom && box.yMax <= top, `${title} is inside the game canvas`);
+      assert.equal(label(tab, "name"), title);
+      const parts = name === "sign_tab" ? ["stage", "icon", "name", "select"] : ["stage", "icon", "name"];
+      for (const part of parts) {
+        const art = bounds(active(tab, part));
+        assert.ok(art.left >= outer.left && art.right <= outer.right && art.bottom >= outer.bottom && art.top <= outer.top,
+          `${title} ${part} fits inside the tab viewport`);
+      }
+    }
   }
+  assertTabsVisible(0, 1280);
+  assert.equal(active(sign, "close_btn").worldPosition.y, 153);
+  assert.ok(bounds(active(sign, "close_btn")).bottom >= bounds(bottomMenu).top);
   assert.equal(sprite(sign, "title_img"), await cdn.spriteFrame("ui/welfare/welfare_banner/txt_cn_welfare_banner2.webp"));
   assert.deepEqual(signGrid, { left: 13, right: 707, bottom: 208.5, top: 854.5 });
   assert.deepEqual(bounds(active(signViewport, "scroll_clip")), signGrid);
@@ -540,11 +605,12 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   const visible = cc.view.getVisibleSize;
   cc.view.getVisibleSize = () => new cc.Size(720, 1440);
   cc.view.emit("design-resolution-changed");
-  assert.equal(bounds(tabViewport).top, 1360);
+  assertTabsVisible(-80, 1360);
   assert.equal(bounds(signViewport).top, signGrid.top + 80);
-  assert.equal(active(sign, "close_btn").worldPosition.y, 53);
+  assert.equal(active(sign, "close_btn").worldPosition.y, 73);
   cc.view.getVisibleSize = visible;
   cc.view.emit("design-resolution-changed");
+  assertTabsVisible(0, 1280);
 
   assert.equal(label(signCell, "sign_day_label"), "第1天 开始签到");
   assert.equal(label(signDay(2), "sign_day_label"), "第2天 未到");
@@ -574,6 +640,7 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   assert.deepEqual(requests(14101), [{}]);
   assert.equal(notices.at(-1), "今天已经签到过了");
   tapCenter(active(sign, "close_btn"));
+  assertCityVisible(true);
   tapCenter(active(canvas, "福利"));
   await settle();
   assert.equal(requests(14100).length, 2);
@@ -588,6 +655,8 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   await settle();
   assert.deepEqual(requests(10945), [{ card_id: "TEST2026" }]);
   assert.equal(findActive(popup, "redeem_dialog"), undefined);
-  tapCenter(active(sign, "close_btn"));
-  assert.equal(findActive(popup, "welfare_main_view"), undefined);
+  tapCenter(active(bottomMenu, "mainui_tab_1"));
+  assert.equal(log.at(-1), "city");
+  assert.equal(findActive(full, "welfare_main_view"), undefined);
+  assertCityVisible(true);
 });

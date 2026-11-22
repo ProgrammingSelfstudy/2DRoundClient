@@ -76,7 +76,7 @@ function wheel(view: Node, scroll: ReturnType<typeof uiScroll>) {
   view.on(Node.EventType.MOUSE_WHEEL, (e: { getScrollY(): number }) => scroll.scrollTo(scroll.offset() - e.getScrollY()));
 }
 
-export async function buildMailWelfareView(parent: Node, actions: InboxActions) {
+export async function buildMailWelfareView(parent: Node, popup: Node, actions: InboxActions) {
   const root = uiNode(parent, "mail_welfare_inbox", 0, 0, W, H);
   root.active = false;
   try {
@@ -101,8 +101,11 @@ export async function buildMailWelfareView(parent: Node, actions: InboxActions) 
         count: node.getChildByName("red_num")! };
     });
     const contents = await buildLayout(inboxTree, inbox.byName.get("container")!, { panelImages: true });
-    contents.root.setPosition(10, 30, 0); // MailWindow.open_callback.
+    place(contents.root, 10, 30); // MailWindow.open_callback measures from the container's lower left.
     const viewport = contents.byName.get("good_cons")!, paper = contents.byName.get("scrollCon")!;
+    const [rowWidth, rowHeight] = rowTree.size!;
+    // The CSB viewport is 615 px wide. The 616 px cell fits between the paper's 3 px margins.
+    const listWidth = Math.max(sizeOf(viewport).width, rowWidth);
     const get = contents.byName.get("get_btn")!, del = contents.byName.get("del_btn")!;
     buttonCaption(get, "一键领取", CLAIM_OUTLINE);
     buttonCaption(del, "删除已读", DELETE_OUTLINE);
@@ -143,8 +146,7 @@ export async function buildMailWelfareView(parent: Node, actions: InboxActions) 
         fitText(notice.getChildByName("title")!, row.title, 550, HorizontalTextAlignment.LEFT);
         fitText(notice.getChildByName("content")!, row.summary, 550, HorizontalTextAlignment.LEFT);
       }
-      const height = sizeOf(rowRoot).height;
-      rowRoot.setPosition(0, -(index + 1) * height, 0); // The CSB cell origin is at its bottom left.
+      rowRoot.setPosition(0, -(index + 1) * rowHeight, 0); // The CSB cell origin is at its bottom left.
       touch(rowRoot, () => {
         if (scroll.moved() > 20) return;
         if (isMail) actions.readMail(row);
@@ -153,7 +155,10 @@ export async function buildMailWelfareView(parent: Node, actions: InboxActions) 
       return rowRoot;
     }
 
-    const detail = await buildMailDetail(root, frames, actions);
+    const detailLayer = uiNode(popup, "mail_detail_layer", 0, 0, W, H);
+    detailLayer.active = false;
+    root.once(Node.EventType.NODE_DESTROYED, () => detailLayer.destroy());
+    const detail = await buildMailDetail(detailLayer, frames, actions);
     function draw(state: InboxState) {
       for (const tab of tabs) {
         const selected = tab.key === state.tab;
@@ -176,8 +181,8 @@ export async function buildMailWelfareView(parent: Node, actions: InboxActions) 
         for (const child of scroll.content.children) child.active = false;
         scroll.clear();
         sizeOf(paper).setContentSize(622, isMail ? 711 : 775);
-        sizeOf(viewport).setContentSize(615, isMail ? 696 : 761);
-        scroll.resize(rows.length * rowTree.size![1]);
+        sizeOf(viewport).setContentSize(listWidth, isMail ? 696 : 761);
+        scroll.resize(rows.length * rowHeight);
         scroll.scrollTo(offset);
         if (rows.length) {
           const staging = new Node("mail_rows");
@@ -196,10 +201,16 @@ export async function buildMailWelfareView(parent: Node, actions: InboxActions) 
       empty.node.active = !rows.length;
       emptyText.string = state.loading ? "正在加载…" : state.failed ? "加载失败，点击重试"
         : isMail ? "暂时没有邮件" : "暂时没有公告";
+      if (state.detail && !detailLayer.active) detailLayer.setSiblingIndex(popup.children.length - 1);
+      detailLayer.active = !!state.detail;
       detail.draw(state.detail);
     }
 
-    return { root, draw };
+    return { root, draw, hide() {
+      detailLayer.active = false;
+      detail.draw();
+      root.active = false;
+    } };
   } catch (error) { root.destroy(); throw error; }
 }
 

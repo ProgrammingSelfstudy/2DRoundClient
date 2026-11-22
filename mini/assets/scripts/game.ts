@@ -30,8 +30,12 @@ export async function enterCity(app: App): Promise<void> {
   const bag = inventory.page;
 
   const main = await buildMainPage(windows.layer("bar"));
-  const welfare = mailWelfareFeature(app, heroes.inspectRewardHero, main.icons.setMailAttention);
   let tab = 1;
+  const welfare = mailWelfareFeature(app, heroes.inspectRewardHero, main.icons.setMailAttention, shown => {
+    if (!city.root.isValid) return;
+    city.root.active = !shown;
+    main.icons.show(!shown && tab === 1);
+  });
   const tower = starTowerFeature(app, formation, shown => main.icons.show(!shown && tab === 1));
   const summon = summonFeature(app, shown => main.icons.show(!shown && tab === 1),
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
