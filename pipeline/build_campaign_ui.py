@@ -110,6 +110,8 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
             return "icons/item/" + Path(source).stem + ".webp"
         if source.startswith("resource/headicon/"):
             return "icons/head/" + Path(source).stem + ".webp"
+        if source.startswith("resource/functionicon/"):
+            return "icons/function/" + Path(source).stem + ".webp"
         if source.startswith("resource/skillicon/"):
             return "icons/skill/" + Path(source).stem + ".webp"
         return "ui/" + source.removeprefix("resource/").rsplit(".", 1)[0] + ".webp"

@@ -1,10 +1,11 @@
-import { BlockInputEvents, Color, EditBox, HorizontalTextAlignment, Label, Node, VerticalTextAlignment } from "cc";
-import { atlasFrame, loadJson, spriteFrame } from "./cdn";
+import { BlockInputEvents, Color, EditBox, HorizontalTextAlignment, Label, Node, VerticalTextAlignment, view } from "cc";
+import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { H, W } from "./design";
 import {
   buildGoodsCell, caption, COMMON, loadInventoryArt, loadInventoryLayout, picture, place, sizeOf, touch,
 } from "./inventorydialog";
-import { uiLabel, uiNode, uiScroll } from "./moduleui";
+import { uiLabel, uiNode, uiScroll, WHITE } from "./moduleui";
+import { spineNode } from "./spine";
 import { blockInput, buildLayout, setRawSprite } from "./ui";
 import type { Checkin, WelfareArt } from "./mailwelfaredata";
 
@@ -15,6 +16,8 @@ interface SignInActions {
   redeem(code: string): void;
   notice(text: string): void;
 }
+
+const READY_EFFECT = "spine/fx/E31314/action"; // EffectData 262 in SignItem.
 
 export async function buildSignInView(parent: Node, actions: SignInActions) {
   const [mainTree, tabTree, signTree, cellTree, config, items, background, paper, strip, banner, selected] = await Promise.all([
@@ -32,12 +35,24 @@ export async function buildSignInView(parent: Node, actions: SignInActions) {
     page.name = "welfare_main_view";
     page.setPosition(-W / 2, -H / 2, 0);
     blockInput(page, W, H);
-    setRawSprite(byName.get("background")!, background);
+    const backdrop = byName.get("background")!;
+    setRawSprite(backdrop, background);
     setRawSprite(byName.get("tab_sprite_bg")!, paper);
     setRawSprite(byName.get("sprite_tab")!, strip);
-    place(page.getChildByName("main_container")!, W / 2, H - 196);
-    touch(byName.get("close_btn")!, actions.close);
+    const body = page.getChildByName("main_container")!, close = byName.get("close_btn")!;
     const tabs = byName.get("scroll_container")!;
+    const fitScreen = () => {
+      const height = Math.max(H, view.getVisibleSize().height);
+      const extra = (height - H) / 2;
+      place(tabs, W / 2, H + extra);
+      place(body, W / 2, H + extra - 196);
+      place(close, 89, 108 + 25 - extra); // WelfareMainWindow uses the bottom bar height + 25.
+      backdrop.setScale(height / H, height / H, 1);
+    };
+    fitScreen();
+    view.on("design-resolution-changed", fitScreen);
+    page.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fitScreen));
+    touch(close, actions.close);
     const panel = await buildLayout(signTree, byName.get("container")!, { panelImages: true });
     place(panel.root, -40, -40); // SignPanel.configUI.
     setRawSprite(panel.byName.get("title_img")!, banner);
@@ -48,6 +63,7 @@ export async function buildSignInView(parent: Node, actions: SignInActions) {
     const scroll = uiScroll(viewport);
     viewport.on(Node.EventType.MOUSE_WHEEL, (e: { getScrollY(): number }) => scroll.scrollTo(scroll.offset() - e.getScrollY()));
     let state: Checkin | undefined;
+    let activeMonth = -1;
     let failed = false;
     touch(empty, () => { if (failed) actions.retry(); });
 
@@ -56,17 +72,20 @@ export async function buildSignInView(parent: Node, actions: SignInActions) {
       { title: "签到", icon: 3, tap: redeem.hide },
       { title: "礼包兑换", icon: 83, tap: redeem.open },
     ];
-    for (const [i, tab] of tabInfo.entries()) {
-      const { root: button, byName: parts } = await buildLayout(tabTree, tabs, { panelImages: true });
+    const tabScroll = uiScroll(tabs, "x");
+    await Promise.all(tabInfo.map(async (tab, i) => {
+      const { root: button, byName: parts } = await buildLayout(tabTree, tabScroll.content, { panelImages: true });
       button.name = i === 0 ? "sign_tab" : "redeem_tab";
-      place(button, 50 + i * 128, 79 - 166 / 2);
+      // WelfareTab is anchored at (0, .5) at y=79 in the original bottom-left viewport.
+      button.setPosition(50 + i * 128, 79 - sizeOf(button).height / 2 - sizeOf(tabs).height, 0);
+      button.setSiblingIndex(i);
       parts.get("name")!.getComponent(Label)!.string = tab.title;
       parts.get("red_point")!.active = false;
       const frame = await spriteFrame(`ui/welfare/action_icon/welfare_icon_${tab.icon}.webp`);
       setRawSprite(parts.get("icon")!, frame);
       setRawSprite(parts.get("select")!, selected).node.active = i === 0;
       touch(button, tab.tap);
-    }
+    }));
     for (const name of ["top_sprite1", "top_sprite2"]) {
       const node = byName.get(name)!;
       node.setSiblingIndex(tabs.children.length - 1);
@@ -80,29 +99,46 @@ export async function buildSignInView(parent: Node, actions: SignInActions) {
       const item = await buildGoodsCell(holder, items, .9);
       item.move(53.5, 53.5);
       stamp.setSiblingIndex(holder.children.length - 1);
+      const day = uiLabel(cell, "sign_day_label", "", 53.5, 117, 130, 20, 16, WHITE);
+      day.enableWrapText = false;
+      day.enableOutline = true;
+      day.outlineColor = new Color(60, 30, 10);
+      day.outlineWidth = 2;
       // SignPanel uses five columns, 107 px tiles and 28/30 px gutters.
       cell.setPosition(25 + i % 5 * 135, -21 - Math.floor(i / 5) * 137 - 107, 0);
       cell.setSiblingIndex(i);
       touch(cell, () => {
         if (!state || scroll.moved() > 20) return;
         if (i === state.count && !state.signedToday) actions.sign();
-        else actions.notice(i < state.count ? "今天已经签到过了" : "未达到签到天数");
+        else if (i >= state.count) actions.notice("未达到签到天数");
+        else actions.notice(state.signedToday && i === state.count - 1 ? "今天已经签到过了" : "该档签到奖励已领取");
       });
-      return { cell, item, stamp };
+      return { cell, holder, item, stamp, day };
     }));
+    const ready = hasFile(`${READY_EFFECT}.json`)
+      ? (await spineNode(READY_EFFECT, "action", scroll.content)).node : undefined;
+    if (ready) ready.name = "sign_available";
 
     function draw(checkin: Checkin | undefined, loadFailed: boolean, now: number) {
       state = checkin;
       failed = loadFailed;
       const month = new Date(now + 8 * 3_600_000).getUTCMonth();
       const days = config.checkin[month];
-      cells.forEach(({ cell, item, stamp }, i) => {
+      const available = checkin && !checkin.signedToday ? checkin.count : -1;
+      if (ready) ready.active = available >= 0 && available < days.length;
+      cells.forEach(({ cell, holder, item, stamp, day }, i) => {
         cell.active = !!checkin && i < days.length;
         if (!cell.active) return;
         const [bid, count] = days[i][0];
-        item.show({ base_id: bid, quantity: count }, { count: true });
+        if (activeMonth !== month) item.show({ base_id: bid, quantity: count }, { count: true });
         stamp.active = i < checkin.count;
+        day.string = `第${i + 1}天${stamp.active ? "" : i === available ? " 开始签到" : " 未到"}`;
+        if (ready && i === available) {
+          holder.addChild(ready);
+          place(ready, 53.5, 53.5);
+        }
       });
+      if (checkin) activeMonth = month;
       scroll.resize(21 + (Math.ceil(days.length / 5) - 1) * 137 + 107);
       empty.active = !checkin;
       emptyText.string = loadFailed ? "加载失败，点击重试" : "正在加载…";

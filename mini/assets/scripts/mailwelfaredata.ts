@@ -29,12 +29,16 @@ const DAY_MS = 86_400_000, CHINA_OFFSET_MS = 8 * 3_600_000;
 export const chinaDay = (ms: number) => Math.floor((ms + CHINA_OFFSET_MS) / DAY_MS);
 export const chinaMidnightAfter = (ms: number) => (chinaDay(ms) + 1) * DAY_MS - CHINA_OFFSET_MS;
 
-export function welfareTabForIcon(name: string): WelfareEntry | undefined {
-  switch (name) {
-    case "邮件": return "mail";
-    case "福利": return "checkin";
-    case "八天登陆": return "loginDay";
+export function welfareTabForIcon(id: number): WelfareEntry | undefined {
+  switch (id) {
+    case 2: return "mail";
+    case 12: return "checkin";
+    case 508: return "loginDay";
   }
+}
+
+export function mailNeedsAttention(mail: MailSummary): boolean {
+  return mail.status === 0 || mail.hasItems;
 }
 
 export function canDeleteMail(mail: MailSummary): boolean {
@@ -51,7 +55,7 @@ const brief = (m: Msg): MailSummary => ({
   sentAt: Number(m.send_time), expiresAt: Number(m.time_out),
   status: Number(m.status), hasItems: Number(m.has_items) === 1,
 });
-const checkin = (m: Msg): Checkin => ({ count: Number(m.day), signedToday: Number(m.status) === 1 });
+const checkin = (m: Msg): Checkin => ({ count: Number(m.day), signedToday: Number(m.status) > 0 });
 
 function requireSuccess(m: Msg, fallback: string): void {
   if (Number(m.code) !== 1) throw new WelfareReplyError(String(m.msg || fallback));
@@ -61,13 +65,24 @@ function requireMail(m: Msg, mail: MailAddress): void {
   if (key(address(m)) !== key(mail)) throw new WelfareReplyError("邮件状态已变化，请重新打开");
 }
 
-export function mailWelfareData(session: Pick<Session, "on" | "request">, changed: (tab: "mail" | "notice") => void) {
+export function mailWelfareData(
+  session: Pick<Session, "on" | "request"> & Partial<Pick<Session, "last">>,
+  changed: (tab: "mail" | "notice") => void,
+) {
   const mails = new Map<string, MailSummary>();
   const notices = new Map<number, Notice>();
   let pushedDuringList: Msg[] | undefined;
   const mergeMails = (list: Msg[]) => {
     for (const row of list) mails.set(key(address(row)), brief(row));
   };
+  const replaceMails = (m: Msg) => {
+    mails.clear();
+    if (pushedDuringList) mergeMails(pushedDuringList);
+    mergeMails(rows(m.mail));
+  };
+  const earlyPush = session.last?.get(10803), initial = session.last?.get(10800);
+  if (earlyPush) mergeMails(rows(earlyPush.mail));
+  if (initial) mergeMails(rows(initial.mail));
   const setMail = (addr: MailAddress, status: number, hasItems?: boolean) => {
     const existing = mails.get(key(addr));
     if (existing) mails.set(key(addr), { ...existing, status, hasItems: hasItems ?? existing.hasItems });
@@ -77,9 +92,14 @@ export function mailWelfareData(session: Pick<Session, "on" | "request">, change
     const m = await session.request(10804, { ids: list.map(({ id, srv_id }) => ({ id, srv_id })) }, 10804);
     const deleted = rows(m.ids).map(row => key(address(row)));
     for (const id of deleted) mails.delete(id);
+    changed("mail");
     return { deleted, msg: String(m.msg) };
   };
   const stops = [
+    session.on(10800, m => {
+      replaceMails(m);
+      changed("mail");
+    }),
     session.on(10803, m => {
       const list = rows(m.mail);
       pushedDuringList?.push(...list);
@@ -102,18 +122,14 @@ export function mailWelfareData(session: Pick<Session, "on" | "request">, change
     dispose() { for (const stop of stops) stop(); },
     mails: () => Array.from(mails.values()).sort((a, b) => b.sentAt - a.sentAt || b.id - a.id).slice(0, 50),
     mail: (mail: MailAddress) => mails.get(key(mail)),
+    mailAttention: () => Array.from(mails.values()).filter(mailNeedsAttention).length,
     notices: () => Array.from(notices.values()).sort((a, b) => b.startAt - a.startAt || b.id - a.id),
     notice: (id: number) => notices.get(id),
 
     async loadMail() {
-      const pushed: Msg[] = [];
-      pushedDuringList = pushed;
-      try {
-        const m = await session.request(10800, {}, 10800);
-        mails.clear();
-        mergeMails(pushed);
-        mergeMails(rows(m.mail));
-      } finally { pushedDuringList = undefined; }
+      pushedDuringList = [];
+      try { await session.request(10800, {}, 10800); }
+      finally { pushedDuringList = undefined; }
     },
     async readMail(mail: MailAddress): Promise<MailDetail> {
       const req = { id: mail.id, srv_id: mail.srv_id };
@@ -121,12 +137,16 @@ export function mailWelfareData(session: Pick<Session, "on" | "request">, change
       requireMail(ack, mail);
       requireSuccess(ack, "无法阅读邮件");
       const entry = mails.get(key(mail));
-      if (entry?.status === 0) setMail(mail, 1);
+      if (entry?.status === 0) {
+        setMail(mail, 1);
+        changed("mail");
+      }
       const m = await session.request(10806, req, 10806);
       requireMail(m, mail);
       const rewards = rows(m.assets).map(a => ({ id: Number(a.label), quantity: Number(a.val), asset: true } as Reward))
         .concat(rows(m.items).map(i => ({ id: Number(i.base_id), quantity: Number(i.quantity) })));
       mails.set(key(mail), { ...brief(m), hasItems: rewards.length > 0 });
+      changed("mail");
       return { body: String(m.content), rewards };
     },
     async claimMail(mail: MailAddress) {
@@ -134,12 +154,14 @@ export function mailWelfareData(session: Pick<Session, "on" | "request">, change
       requireMail(m, mail);
       requireSuccess(m, "领取失败");
       setMail(mail, 2, false);
+      changed("mail");
     },
     async claimAllMail() {
       const m = await session.request(10802, {}, 10802);
       const claimed = rows(m.ids);
       if (!claimed.length) throw new WelfareReplyError(String(m.msg || "没有可领取的附件"));
       for (const row of claimed) setMail(address(row), 2, false);
+      changed("mail");
       return claimed.length;
     },
     async deleteMail(mail: MailAddress) {

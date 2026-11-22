@@ -8,7 +8,7 @@ import {
 import { plainText, uiLabel, uiNode, uiScroll } from "./moduleui";
 import { buildRewardTip } from "./inventorytips";
 import { buildLayout, setRawSprite } from "./ui";
-import { canDeleteMail, type MailDetail, type MailSummary, type Notice } from "./mailwelfaredata";
+import { canDeleteMail, mailNeedsAttention, type MailDetail, type MailSummary, type Notice } from "./mailwelfaredata";
 
 export type InboxTab = "mail" | "notice";
 export type InboxDetail = { mail: MailSummary; detail: MailDetail } | { notice: Notice };
@@ -159,7 +159,7 @@ export async function buildMailWelfareView(parent: Node, actions: InboxActions) 
         const selected = tab.key === state.tab;
         tab.selected.active = selected;
         label(tab.title).color = selected ? Color.WHITE : TAB_INK;
-        const count = tab.key === "mail" ? state.mails.filter(m => m.status === 0 || m.hasItems).length
+        const count = tab.key === "mail" ? state.mails.filter(mailNeedsAttention).length
           : state.notices.filter(n => !n.read).length;
         tab.badge.active = tab.count.active = count > 0;
         text(tab.count, String(count));

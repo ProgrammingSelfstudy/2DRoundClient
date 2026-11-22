@@ -8,7 +8,8 @@ import { buildSignInView } from "./signinview";
 
 type Detail = { mail: MailSummary; body: MailDetail } | { noticeId: number };
 
-export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: Node) => Promise<void>) {
+export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: Node) => Promise<void>,
+  setMailAttention: (count: number) => void) {
   let surface: WelfareEntry | undefined;
   let tab: InboxTab = "mail";
   let detail: Detail | undefined;
@@ -23,11 +24,17 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
   let generation = 0;
   let pending: Promise<void> | undefined;
 
-  const data = mailWelfareData(app.session, () => { if (surface === "mail" && !pending) paint(); });
-  const stopClock = app.session.on(1169, frame => {
-    const seconds = Number(frame.time);
-    if (seconds > 0) serverClockOffset = (seconds - Math.floor(Date.now() / 1000)) * 1000;
+  const data = mailWelfareData(app.session, tab => {
+    if (tab === "mail") setMailAttention(data.mailAttention());
+    if (surface === "mail" && !pending) paint();
   });
+  setMailAttention(data.mailAttention());
+  const syncClock = (frame?: { time?: unknown }) => {
+    const seconds = Number(frame?.time);
+    if (seconds > 0) serverClockOffset = (seconds - Math.floor(Date.now() / 1000)) * 1000;
+  };
+  syncClock(app.session.last.get(1169));
+  const stopClock = app.session.on(1169, syncClock);
   const now = () => Date.now() + serverClockOffset;
   const openWindow = () => surface === "mail" ? inbox.ready() : surface === "loginDay" ? login.ready() : sign.ready();
   const current = (id: number) => generation === id && !!surface && !!openWindow()?.root.activeInHierarchy;
@@ -89,6 +96,13 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
       ?? days.find(row => row.status === "locked")?.day ?? 8;
   }
 
+  async function readCheckin(isCurrent: () => boolean) {
+    if (!isCurrent()) return;
+    requestedOn = chinaDay(now());
+    const value = await data.loadCheckin();
+    if (isCurrent()) checkin = value;
+  }
+
   async function refresh() {
     const id = ++generation;
     loading = true;
@@ -102,8 +116,7 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
         if (tab === "mail") await data.loadMail();
         else await data.loadNotices();
       } else if (surface === "checkin") {
-        const value = await data.loadCheckin();
-        if (isCurrent()) checkin = value;
+        await readCheckin(isCurrent);
       } else {
         await readDays(isCurrent);
       }
@@ -111,12 +124,12 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
   }
 
   function tick() {
-    if (!current(generation) || surface !== "loginDay") return;
+    if (!current(generation)) return;
     const time = now();
-    login.ready()?.clock(time);
-    if (!pending && days.some(row => row.status === "locked") && chinaDay(time) !== requestedOn) {
-      void run(readDays);
-    }
+    if (surface === "loginDay") login.ready()?.clock(time);
+    if (pending || chinaDay(time) === requestedOn) return;
+    if (surface === "checkin") void refresh();
+    if (surface === "loginDay" && days.some(row => row.status === "locked")) void run(readDays);
   }
 
   function selectDay(day: number) {
@@ -218,7 +231,7 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
   const sign = app.windows.define("popup", parent => buildSignInView(parent, {
     close, retry: () => void refresh(), notice: app.toast,
     sign: () => run(async isCurrent => {
-      const value = await data.signIn();
+      const value = await reconcile(data.signIn, () => readCheckin(isCurrent));
       if (isCurrent()) { checkin = value; app.toast("签到成功，礼包已发到背包"); }
     }),
     redeem: code => run(async isCurrent => {
@@ -230,8 +243,8 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
 
   return {
     close,
-    openIcon(name: string) {
-      const next = welfareTabForIcon(name);
+    openIcon(iconId: number) {
+      const next = welfareTabForIcon(iconId);
       if (!next) return false;
       close();
       const id = generation;
@@ -245,7 +258,7 @@ export function mailWelfareFeature(app: App, inspectHero: (bid: number, source: 
         days = [];
         selected = 1;
         view.root.active = true;
-        if (next === "loginDay") clock = setInterval(tick, 1000);
+        if (next !== "mail") clock = setInterval(tick, 1000);
         await refresh();
       });
       return true;

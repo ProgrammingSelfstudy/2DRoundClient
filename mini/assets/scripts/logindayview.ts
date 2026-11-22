@@ -55,6 +55,10 @@ export async function buildLoginDayView(parent: Node, actions: LoginDayActions) 
       Promise.all([1, 2, 3].map(i => spriteFrame(`${ART}txt_cn_action_eight_login_title${i}.webp`))),
     ]);
     window.root.name = "action_eight_login_window";
+    const close = window.byName.get("close_btn")!;
+    close.setSiblingIndex(close.parent!.children.length - 1);
+    sizeOf(close).setContentSize(56, 56); // Keep the original frame and centre, with a larger target on H5.
+    touch(uiNode(close, "close_hit_area", 0, 0, 64, 64), actions.close);
     const art = window.byName.get("model_icon")!;
     const headline = window.byName.get("title_2")!, detail = window.byName.get("day_label")!;
     const description = dynamicText(detail), inspect = window.byName.get("btn")!;

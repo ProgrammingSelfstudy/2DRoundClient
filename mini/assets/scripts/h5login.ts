@@ -64,6 +64,11 @@ export async function prepareH5(canvas: Node, preview: boolean) {
   return { log, release, page };
 }
 
+async function loadH5City(session: Session, store: Store) {
+  session.send(10800); // Fetch the inbox during login and reconnect for the city badge.
+  store.load(await loadMainCity(session, () => {}));
+}
+
 function keepConnected(session: Session, store: Store, url: string, account: string, role: Entered) {
   let needsLogin = false;
   const prompt = mountNetworkPrompt(() => {
@@ -72,7 +77,7 @@ function keepConnected(session: Session, store: Store, url: string, account: str
   });
   const reconnect = new Reconnect(session, async () => {
     await enterGame(session, url, account, "", () => {}, role.token, role);
-    store.load(await loadMainCity(session, () => {}));
+    await loadH5City(session, store);
   }, () => !document.hidden && navigator.onLine, (state, message) => {
     needsLogin = state === "login-required";
     switch (state) {
@@ -161,7 +166,7 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
       } catch { /* Storage may be blocked. */ }
       page.password.string = "";
       page.setStatus(`已进入游戏：${role.name}，正在加载主城…`);
-      store.load(await loadMainCity(session, () => {}));
+      await loadH5City(session, store);
       connection = keepConnected(session, store, release.wsUrl, account, role);
       windows = new Windows(canvas);
       const tips = windows.layer("tip");

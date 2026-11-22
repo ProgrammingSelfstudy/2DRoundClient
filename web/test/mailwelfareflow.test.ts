@@ -11,7 +11,7 @@ const options = {
   releaseDir: process.env.MAIL_WELFARE_RELEASE,
 };
 
-const SERVER = "symlf_1", HERO = 70501, MAIL_ID = 101;
+const SERVER = "symlf_1", HERO = 70501, LEVEL = 40, MAIL_ID = 101, ITEM_MAIL_ID = 102;
 const CREATED = Date.UTC(2026, 10, 23, 1);
 const FIRST_MIDNIGHT = Date.UTC(2026, 10, 23, 16);
 const DAY = 86_400_000;
@@ -24,8 +24,18 @@ const calendarDay = (ms: number) => Date.parse(asiaShanghai.format(ms) + "T00:00
 type Brief = S10800["mail"][number];
 type RecordMail = { summary: Brief; body: string; assets: S10806["assets"]; items: S10806["items"] };
 
+function mailSummary(id: number, subject: string, has_items: number, status = 0): Brief {
+  return { ...address(id), subject, has_items, status, type: 1, from_name: "GM",
+    send_time: CREATED / 1000 + id, read_time: status ? CREATED / 1000 + id : 0, time_out: (CREATED + 7 * DAY) / 1000 };
+}
+
 function welfareSocket() {
-  const inbox = new Map<number, RecordMail>();
+  const inbox = new Map<number, RecordMail>([
+    [MAIL_ID, { summary: mailSummary(MAIL_ID, "测试邮件 101", 1), body: "奖励见附件。<br/>感谢船长。",
+      assets: [{ label: 1, val: 500 }], items: [{ base_id: 10034, quantity: 5 }] }],
+    [ITEM_MAIL_ID, { summary: mailSummary(ITEM_MAIL_ID, "测试邮件 102", 1), body: "道具奖励见附件。",
+      assets: [], items: [{ base_id: 10428, quantity: 10 }] }],
+  ]);
   const bag = new Map([[10403, 1]]);
   const claims = new Set<number>();
   const requests: { cmd: number; payload: Msg }[] = [];
@@ -38,17 +48,6 @@ function welfareSocket() {
     start_time: CREATED / 1000, end_time: (CREATED + DAY) / 1000, flag: 0,
   };
   let checkin = { day: 0, status: 0 };
-  for (let id = MAIL_ID; id > MAIL_ID - 9; id--) {
-    const hasReward = id === MAIL_ID || id === MAIL_ID - 1;
-    inbox.set(id, {
-      summary: { ...address(id), type: 1, from_name: "系统", subject: id === MAIL_ID ? "活动补发" : `航海通知 ${id}`,
-        send_time: CREATED / 1000 - (MAIL_ID - id) * 60, read_time: 0, time_out: (CREATED + DAY) / 1000,
-        status: 0, has_items: hasReward ? 1 : 0 },
-      body: id === MAIL_ID ? "奖励见附件。<br/>感谢船长。" : "来自港口的消息。",
-      assets: id === MAIL_ID ? [{ label: 3, val: 100 }] : [],
-      items: hasReward ? [{ base_id: 10403, quantity: 2 }] : [],
-    });
-  }
 
   const reached = () => Math.min(8, 1 + (calendarDay(serverNow()) - calendarDay(CREATED)) / DAY);
   const now = () => Math.floor(serverNow() / 1000);
@@ -76,7 +75,7 @@ function welfareSocket() {
       this.onFrame(cmd, payload);
     },
     pushLedgers() {
-      this.push(10302, { lev: 6, coin: String(ledgers.coin), gold: String(ledgers.gold), hero_exp: String(ledgers.heroExp) });
+      this.push(10302, { lev: LEVEL, coin: String(ledgers.coin), gold: String(ledgers.gold), hero_exp: String(ledgers.heroExp) });
       const items: S10500["item_list"] = Array.from(bag).sort(([a], [b]) => a - b).map(([base_id, quantity], i) => ({
         id: base_id, base_id, bind: base_id === 10403 || base_id === 99955 ? 1 : 0, quantity, pos: i + 1,
         expire_type: 0, expire_time: 0, main_attr: [], enchant: 0, attr: [], extra_attr: [], score: 0, all_score: 0, extra: [],
@@ -90,6 +89,10 @@ function welfareSocket() {
       assert.ok(!claims.has(day));
       claims.add(day);
       credit(...loginRewards[day - 1] as [number, number]);
+    },
+    deliver(rows: RecordMail[]) {
+      for (const row of rows) inbox.set(row.summary.id, row);
+      this.push(10803, { mail: rows.map(row => row.summary) });
     },
     send(cmd: number, input: Msg) {
       if (cmd === 1197) return;
@@ -172,9 +175,22 @@ function welfareSocket() {
             this.push(cmd, checkin);
             break;
           case 14101:
+            if (checkin.status) { this.push(cmd, { code: 0, msg: "今天已经签到过了", ...checkin }); break; }
             checkin = { day: checkin.day + 1, status: 1 };
             credit(99955, 1);
             this.push(cmd, { code: 1, msg: "", ...checkin });
+            break;
+          case 10400:
+            this.push(cmd, { quest_list: [] });
+            break;
+          case 16400:
+            this.push(cmd, { feat_list: [] });
+            break;
+          case 20300:
+            this.push(cmd, { activity_box: [] });
+            break;
+          case 25810:
+            this.push(cmd, { feat_list: [], finish_list: [] });
             break;
           case 10500:
             this.pushLedgers();
@@ -192,19 +208,20 @@ function welfareSocket() {
   return socket;
 }
 
-test("the original city icons, inbox and eight-day window complete the H5 receipt and midnight flows", {
+test("the city fold menu opens mail, eight-day login and daily sign-in with the original layout and wire replies", {
   skip: !options.releaseDir && "requires the Cocos 3.8.8 bundle, TypeScript, and dev54 mail and welfare release",
 }, async t => {
   assert.ok(options.engineDir && options.typescriptPath, "Set COCOS_JS_DIR and COCOS_TYPESCRIPT");
-  const { cc, canvas, load, tap, tapCenter, swipe, wheel, settle, bounds } = await cocosFixture({ ...options, designOrigin: true });
+  const { cc, canvas, load, tap, tapAt, tapCenter, swipe, wheel, settle, bounds } = await cocosFixture({ ...options, designOrigin: true });
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: FIRST_MIDNIGHT - 30_000 + DEVICE_SKEW });
   const socket = welfareSocket();
   const session = new (load("shared/session").Session)(socket);
   const store = new (load("store").Store)(session);
   const windows = new (load("windows").Windows)(canvas);
   t.after(async () => { windows.destroy(); await settle(); });
-  socket.push(10301, { rid: 77, srv_id: SERVER, name: "测试船长", lev: 6, face_id: 1001 });
+  socket.push(10301, { rid: 28, srv_id: SERVER, name: "测试船长", lev: LEVEL, face_id: 1001 });
   socket.push(11025, { num: 50, partners: [{ partner_id: 1, bid: HERO, lev: 1, star: 5, power: 555 }] });
+  socket.push(10800, { mail: Array.from(socket.inbox.values(), row => row.summary) });
   socket.push(10922, { act_list: [{ id: 508, status: 1, int_args: [], ext_args: [] }] });
   socket.push(10924, { act_list: [{ id: 508, status: 1, int_args: [], ext_args: [] }] });
   socket.pushLedgers();
@@ -230,8 +247,42 @@ test("the original city icons, inbox and eight-day window complete the H5 receip
   const requests = (cmd: number) => socket.requests.filter(entry => entry.cmd === cmd).map(entry => entry.payload);
   const cdn = load("cdn");
   const cityMail = active(canvas, "邮件");
+  assert.equal(label(cityMail, "name"), "邮件");
+  assert.equal(cityMail.parent.name, "row");
+  assert.deepEqual([cityMail.worldPosition.x, cityMail.worldPosition.y], [487, 168]);
   assert.equal(sprite(cityMail, "button"), await cdn.spriteFrame("icons/function/icon_2.webp"));
+  assert.equal(label(cityMail, "num"), "2");
+  assert.deepEqual(sprite(cityMail, "tips").rect, (await cdn.atlasFrame("ui/mainui/mainui.json", "mainui_1034.png")).rect);
   assert.equal(sprite(active(canvas, "八天登陆"), "button"), await cdn.spriteFrame("icons/function/icon_133.webp"));
+  assert.deepEqual(requests(10800), []);
+
+  const menu = active(canvas, "handle_btn");
+  cc.TweenSystem.instance ??= new cc.TweenSystem();
+  const toggleMenu = () => {
+    tapCenter(menu);
+    cc.TweenSystem.instance.update(.05);
+    cc.TweenSystem.instance.update(.1);
+  };
+  toggleMenu();
+  assert.equal(findActive(canvas, "邮件"), undefined);
+  assert.equal(findActive(canvas, "日常"), undefined);
+  toggleMenu();
+  assert.equal(active(canvas, "邮件"), cityMail);
+  assert.equal(label(cityMail, "num"), "2");
+  for (const [name, res] of [["排行榜", 5], ["录像馆", 4], ["好友", 1], ["扫一扫", 108]] as const) {
+    const node = active(canvas, name);
+    assert.equal(sprite(node, "button"), await cdn.spriteFrame(`icons/function/icon_${res}.webp`));
+    tapCenter(node);
+    assert.equal(notices.at(-1), `${name}：暂未开放`);
+  }
+  const daily = active(canvas, "日常");
+  assert.equal(daily.parent.name, "column");
+  assert.equal(sprite(daily, "button"), await cdn.spriteFrame("icons/function/icon_3.webp"));
+  tapCenter(daily);
+  await settle();
+  assert.deepEqual(requests(10400), [{}]);
+  assert.equal(label(popup, "win_title"), "日常");
+  tapCenter(active(popup, "close_btn"));
 
   tapCenter(cityMail);
   await settle();
@@ -245,21 +296,19 @@ test("the original city icons, inbox and eight-day window complete the H5 receip
   assert.deepEqual(bounds(clip), viewportBounds);
   assert.equal(viewportBounds.right - viewportBounds.left, 615);
   assert.equal(viewportBounds.top - viewportBounds.bottom, 696);
-  for (let i = 0; i < 5; i++) {
-    const row = bounds(mailRow(MAIL_ID - i));
+  assert.equal(active(clip, "content").children[0].children.length, 2);
+  for (const [i, id] of [ITEM_MAIL_ID, MAIL_ID].entries()) {
+    const row = bounds(mailRow(id));
     assert.deepEqual(row, { left: viewportBounds.left, right: viewportBounds.left + 616,
       top: viewportBounds.top - i * 124, bottom: viewportBounds.top - (i + 1) * 124 });
     assert.ok(clip.getComponent(cc.Mask).isHit(new cc.Vec2((row.left + row.right) / 2, (row.bottom + row.top) / 2)));
   }
   const unread = await cdn.atlasFrame("ui/mail/mail.json", "mail_icon2.png");
-  assert.deepEqual(sprite(mailRow(MAIL_ID), "icon").rect, unread.rect);
-  assert.equal(sprite(mailRow(MAIL_ID), "icon").texture, unread.texture);
-  swipe(mailRow(MAIL_ID - 2), 0, 124);
-  await settle();
-  assert.deepEqual(requests(10805), []);
-  wheel(viewport, -1000);
-  assert.equal(bounds(mailRow(MAIL_ID - 8)).bottom, viewportBounds.bottom);
-  wheel(viewport, 1000);
+  for (const id of [MAIL_ID, ITEM_MAIL_ID]) {
+    assert.deepEqual(sprite(mailRow(id), "icon").rect, unread.rect);
+    assert.equal(sprite(mailRow(id), "icon").texture, unread.texture);
+    assert.equal(label(mailRow(id), "title"), `测试邮件 ${id}`);
+  }
 
   tapCenter(mailRow(MAIL_ID));
   await settle();
@@ -267,7 +316,8 @@ test("the original city icons, inbox and eight-day window complete the H5 receip
   const button = () => active(detail(), "btn");
   assert.deepEqual(requests(10805), [address(MAIL_ID)]);
   assert.deepEqual(requests(10806), [address(MAIL_ID)]);
-  assert.equal(label(detail(), "title"), "活动补发");
+  assert.equal(label(detail(), "title"), "测试邮件 101");
+  assert.equal(label(cityMail, "num"), "2"); // Read, with attachments still available.
   assert.match(label(detail(), "youxiao"), /有效期/);
   const content = active(detail(), "description").getComponent(cc.RichText);
   assert.match(content.string, /感谢船长/);
@@ -279,21 +329,25 @@ test("the original city icons, inbox and eight-day window complete the H5 receip
     assert.ok(cell.left >= outer.left && cell.right <= outer.right);
     assert.ok(cell.bottom >= outer.bottom && cell.top <= outer.top);
   }
+  assert.equal(sprite(active(goods, "attachment_1"), "icon"), await cdn.spriteFrame("icons/item/1.webp"));
+  assert.equal(label(active(goods, "attachment_1"), "num"), "500");
+  assert.equal(sprite(active(goods, "attachment_2"), "icon"), await cdn.spriteFrame("icons/item/10034.webp"));
+  assert.equal(label(active(goods, "attachment_2"), "num"), "5");
   const closeRewardTip = () => {
     const tip = active(popup, "inventory_dialog");
     tapCenter(active(tip, "close_btn"));
   };
   tapCenter(active(goods, "attachment_2"));
   await settle();
-  assert.equal(label(active(popup, "inventory_dialog"), "quantity"), "奖励：2");
+  assert.equal(label(active(popup, "inventory_dialog"), "quantity"), "奖励：5");
   closeRewardTip();
   assert.equal(label(button(), "text"), "领取");
   socket.loseMailReceipt = true;
   tap(button(), 0, bounds(button()).right - button().worldPosition.x - 2);
   await settle();
   assert.deepEqual(requests(10801), [address(MAIL_ID)]);
-  assert.equal(store.assets.gold, 100);
-  assert.equal(store.items.find(i => i.base_id === 10403)?.quantity, 3);
+  assert.equal(store.assets.coin, 5500);
+  assert.equal(store.items.find(i => i.base_id === 10034)?.quantity, 5);
   t.mock.timers.tick(8000);
   await settle();
   assert.match(notices.at(-1)!, /请求未确认/);
@@ -301,24 +355,60 @@ test("the original city icons, inbox and eight-day window complete the H5 receip
   tapCenter(button());
   await settle();
   assert.deepEqual(requests(10801), [address(MAIL_ID), address(MAIL_ID)]);
-  assert.equal(store.assets.gold, 100);
-  assert.equal(socket.bag.get(10403), 3);
+  assert.equal(store.assets.coin, 5500);
+  assert.equal(socket.bag.get(10034), 5);
   assert.equal(notices.at(-1), "没有可领取的附件");
   assert.equal(findActive(detail(), "goods_scroll"), undefined);
   assert.equal(label(button(), "text"), "删除");
+  assert.equal(label(cityMail, "num"), "1");
 
   tapCenter(button());
   await settle();
   assert.deepEqual(requests(10804), [{ ids: [address(MAIL_ID)] }]);
   assert.equal(findActive(inbox, `mail_${SERVER}_${MAIL_ID}`), undefined);
   assert.equal(findActive(popup, "mail_info_window"), undefined);
+
+  tapCenter(mailRow(ITEM_MAIL_ID));
+  await settle();
+  assert.deepEqual(requests(10805), [address(MAIL_ID), address(ITEM_MAIL_ID)]);
+  assert.deepEqual(requests(10806), [address(MAIL_ID), address(ITEM_MAIL_ID)]);
+  assert.equal(label(detail(), "title"), "测试邮件 102");
+  const itemMail = active(detail(), "attachment_1");
+  assert.equal(sprite(itemMail, "icon"), await cdn.spriteFrame("icons/item/10429.webp"));
+  assert.equal(label(itemMail, "num"), "10");
+  assert.equal(findActive(detail(), "attachment_2"), undefined);
+  tapCenter(button());
+  await settle();
+  assert.deepEqual(requests(10801).at(-1), address(ITEM_MAIL_ID));
+  assert.equal(store.items.find(i => i.base_id === 10428)?.quantity, 10);
+  assert.equal(label(button(), "text"), "删除");
+  assert.equal(findActive(cityMail, "tips"), undefined);
+  tapCenter(button());
+  await settle();
+  assert.deepEqual(requests(10804), [{ ids: [address(MAIL_ID)] }, { ids: [address(ITEM_MAIL_ID)] }]);
+  assert.equal(findActive(inbox, `mail_${SERVER}_${ITEM_MAIL_ID}`), undefined);
+
+  const later = Array.from({ length: 9 }, (_, i): RecordMail => ({
+    summary: mailSummary(200 + i, `航海通知 ${i + 1}`, Number(i === 0), i === 0 ? 0 : 1),
+    body: "来自港口的消息。", assets: [], items: i === 0 ? [{ base_id: 10403, quantity: 2 }] : [],
+  }));
+  socket.deliver(later);
+  await settle();
+  assert.equal(label(cityMail, "num"), "1");
+  swipe(mailRow(206), 0, 124);
+  await settle();
+  assert.deepEqual(requests(10805), [address(MAIL_ID), address(ITEM_MAIL_ID)]);
+  wheel(viewport, -1000);
+  assert.equal(bounds(mailRow(200)).bottom, viewportBounds.bottom);
+  wheel(viewport, 1000);
   tapCenter(active(inbox, "get_btn"));
   await settle();
   assert.deepEqual(requests(10802), [{}]);
-  assert.equal(socket.bag.get(10403), 5);
+  assert.equal(socket.bag.get(10403), 3);
+  assert.equal(findActive(cityMail, "tips"), undefined);
   tapCenter(active(inbox, "del_btn"));
   await settle();
-  assert.deepEqual(requests(10804).at(-1), { ids: [address(MAIL_ID - 1)] });
+  assert.deepEqual(requests(10804).at(-1), { ids: later.map(row => address(row.summary.id)) });
   tapCenter(active(inbox, "tab_btn_2"));
   await settle();
   const noticeRow = active(inbox, "notice_27");
@@ -376,7 +466,7 @@ test("the original city icons, inbox and eight-day window complete the H5 receip
   assert.deepEqual(requests(21101), [{ day: 1 }]);
   assert.equal(requests(21100).length, 2);
   assert.ok(findActive(tile(1), "get"));
-  assert.equal(store.assets.coin, 1_005_000);
+  assert.equal(store.assets.coin, 1_005_500);
   tapCenter(tile(1));
   await settle();
   assert.equal(notices.at(-1), "奖励已经领取");
@@ -397,7 +487,13 @@ test("the original city icons, inbox and eight-day window complete the H5 receip
   assert.ok(findActive(tile(2), "get"));
   assert.equal(socket.ledgers.heroExp, 1_000_000);
 
-  tapCenter(active(login, "close_btn"));
+  const loginClose = active(login, "close_btn");
+  assert.deepEqual(sprite(login, "close_btn").rect, (await cdn.atlasFrame("ui/actioneightlogin/actioneightlogin.json", "action_eight_2.png")).rect);
+  assert.ok(loginClose.worldPosition.x > 600 && loginClose.worldPosition.y > 1050);
+  assert.equal(bounds(loginClose).right - bounds(loginClose).left, 56);
+  assert.equal(bounds(active(loginClose, "close_hit_area")).right - bounds(active(loginClose, "close_hit_area")).left, 64);
+  tap(loginClose, 30);
+  assert.equal(findActive(popup, "action_eight_login_window"), undefined);
   t.mock.timers.setTime(FIRST_MIDNIGHT + 6 * DAY + DEVICE_SKEW);
   for (const day of [3, 4, 5, 6, 7]) socket.claimDayOnOtherSession(day);
   tapCenter(active(canvas, "八天登陆"));
@@ -412,23 +508,77 @@ test("the original city icons, inbox and eight-day window complete the H5 receip
   assert.equal(store.assets.heroExp, 3_000_000);
   assert.ok(findActive(tile(8), "get"));
   assert.equal(findActive(canvas, "八天登陆"), undefined);
-  tapCenter(active(login, "close_btn"));
+  tapAt(12, 45); // The original background closes below the main panel.
+  assert.equal(findActive(popup, "action_eight_login_window"), undefined);
 
   tapCenter(active(canvas, "福利"));
   await settle();
   const sign = active(popup, "welfare_main_view");
   assert.equal(requests(14100).length, 1);
-  const signCell = active(sign, "sign_day_1");
-  const signGrid = bounds(active(sign, "goods_con"));
-  const first = bounds(signCell), fifth = bounds(active(sign, "sign_day_5")), sixth = bounds(active(sign, "sign_day_6"));
-  assert.equal(first.left, sixth.left);
+  const signDay = (day: number) => active(sign, `sign_day_${day}`);
+  const signCell = signDay(1), signViewport = active(sign, "goods_con");
+  const signGrid = bounds(signViewport);
+  const tabViewport = active(sign, "scroll_container");
+  assert.deepEqual(bounds(tabViewport), { left: 0, right: 720, bottom: 998, top: 1280 });
+  assert.deepEqual(bounds(active(tabViewport, "scroll_clip")), bounds(tabViewport));
+  for (const [name, title] of [["sign_tab", "签到"], ["redeem_tab", "礼包兑换"]]) {
+    const tab = active(tabViewport, name);
+    assert.equal(label(tab, "name"), title);
+    const stage = bounds(active(tab, "stage"));
+    assert.ok(stage.bottom >= 998 && stage.top <= 1280);
+  }
+  assert.equal(sprite(sign, "title_img"), await cdn.spriteFrame("ui/welfare/welfare_banner/txt_cn_welfare_banner2.webp"));
+  assert.deepEqual(signGrid, { left: 13, right: 707, bottom: 208.5, top: 854.5 });
+  assert.deepEqual(bounds(active(signViewport, "scroll_clip")), signGrid);
+  const first = bounds(signCell), fifth = bounds(signDay(5)), sixth = bounds(signDay(6));
+  assert.deepEqual(first, { left: 38, right: 145, bottom: 726.5, top: 833.5 });
+  assert.equal(fifth.left - first.left, 4 * 135);
   assert.equal(first.top, fifth.top);
-  assert.ok(first.left >= signGrid.left && fifth.right <= signGrid.right && sixth.bottom >= signGrid.bottom);
+  assert.equal(first.left, sixth.left);
+  assert.equal(first.top - sixth.top, 137);
+
+  const visible = cc.view.getVisibleSize;
+  cc.view.getVisibleSize = () => new cc.Size(720, 1440);
+  cc.view.emit("design-resolution-changed");
+  assert.equal(bounds(tabViewport).top, 1360);
+  assert.equal(bounds(signViewport).top, signGrid.top + 80);
+  assert.equal(active(sign, "close_btn").worldPosition.y, 53);
+  cc.view.getVisibleSize = visible;
+  cc.view.emit("design-resolution-changed");
+
+  assert.equal(label(signCell, "sign_day_label"), "第1天 开始签到");
+  assert.equal(label(signDay(2), "sign_day_label"), "第2天 未到");
+  assert.ok(findActive(signCell, "sign_available"));
+  assert.equal(findActive(signCell, "get"), undefined);
+  for (const day of [1, 2, 30]) {
+    assert.equal(sprite(signDay(day), "icon"), await cdn.spriteFrame("icons/item/34013.webp"));
+    assert.equal(label(signDay(day), "num"), "1");
+  }
+  assert.equal(findActive(sign, "sign_day_31"), undefined);
+  wheel(signViewport, -1000);
+  assert.equal(bounds(signDay(30)).bottom, signGrid.bottom);
+  wheel(signViewport, 1000);
+  tapCenter(signDay(2));
+  assert.equal(notices.at(-1), "未达到签到天数");
+  assert.deepEqual(requests(14101), []);
   tapCenter(signCell);
   await settle();
   assert.deepEqual(requests(14101), [{}]);
   assert.ok(findActive(signCell, "get"));
+  assert.equal(label(signCell, "sign_day_label"), "第1天");
+  assert.equal(findActive(sign, "sign_available"), undefined);
+  assert.equal(label(signDay(2), "sign_day_label"), "第2天 未到");
   assert.equal(store.items.find(i => i.base_id === 99955)?.quantity, 1);
+  tapCenter(signCell);
+  await settle();
+  assert.deepEqual(requests(14101), [{}]);
+  assert.equal(notices.at(-1), "今天已经签到过了");
+  tapCenter(active(sign, "close_btn"));
+  tapCenter(active(canvas, "福利"));
+  await settle();
+  assert.equal(requests(14100).length, 2);
+  assert.ok(findActive(signCell, "get"));
+  assert.equal(findActive(sign, "sign_available"), undefined);
 
   tapCenter(active(sign, "redeem_tab"));
   await settle();

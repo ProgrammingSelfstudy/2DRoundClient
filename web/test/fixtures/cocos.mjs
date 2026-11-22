@@ -201,8 +201,12 @@ export async function cocosFixture({ engineDir, typescriptPath, releaseDir, desi
     const { width, height, anchorX, anchorY } = node.getComponent(cc.UITransform);
     return node.getComponent(cc.UITransform).convertToWorldSpaceAR(new cc.Vec3((.5 - anchorX) * width, (.5 - anchorY) * height));
   }
+  function tapAt(x, y) {
+    gesture({ x, y }, [[cc.Input.EventType.TOUCH_START, 0, 0], [cc.Input.EventType.TOUCH_END, 0, 0]]);
+  }
   function tapCenter(node) {
-    gesture(center(node), [[cc.Input.EventType.TOUCH_START, 0, 0], [cc.Input.EventType.TOUCH_END, 0, 0]]);
+    const { x, y } = center(node);
+    tapAt(x, y);
   }
   function swipe(node, x, y) {
     gesture(center(node), [[cc.Input.EventType.TOUCH_START, 0, 0], [cc.Input.EventType.TOUCH_MOVE, x, y], [cc.Input.EventType.TOUCH_END, x, y]]);
@@ -227,7 +231,7 @@ export async function cocosFixture({ engineDir, typescriptPath, releaseDir, desi
     const upper = ut.convertToWorldSpaceAR(new cc.Vec3(x + ut.width, y + ut.height));
     return { left: lower.x, bottom: lower.y, right: upper.x, top: upper.y };
   }
-  return { cc, canvas, load, tap, tapCenter, swipe, wheel, settle, bounds };
+  return { cc, canvas, load, tap, tapAt, tapCenter, swipe, wheel, settle, bounds };
 }
 
 export function findActive(root, name) {

@@ -37,9 +37,9 @@ const summary = (id: number, srv_id = "s1", has_items = 1) => ({
 });
 
 test("main city mails, welfare and eight-day login open their existing entries", () => {
-  assert.deepEqual(["邮件", "福利", "八天登陆"].map(welfareTabForIcon), ["mail", "checkin", "loginDay"]);
-  assert.equal(welfareTabForIcon("在线礼包"), undefined);
-  assert.equal(welfareTabForIcon("通关奖励"), undefined);
+  assert.deepEqual([2, 12, 508].map(welfareTabForIcon), ["mail", "checkin", "loginDay"]);
+  assert.equal(welfareTabForIcon(3), undefined);
+  assert.equal(welfareTabForIcon(6), undefined);
 });
 
 test("mail reads attachments and changes receipts only on matching successful replies", async () => {
@@ -119,6 +119,8 @@ test("sign-in uses the server count and reloads the H5 backpack after success", 
   wire.reply(14101, { code: 0, msg: "今天已经签到过了" });
   await assert.rejects(data.signIn(), /今天已经签到过了/);
   assert.equal(wire.calls.filter(([cmd]) => cmd === 10500).length, 1);
+  wire.reply(14100, { day: 3, status: 2 });
+  assert.deepEqual(await data.loadCheckin(), { count: 3, signedToday: true });
 });
 
 test("eight-day status and redeem result are taken from the server", async () => {
