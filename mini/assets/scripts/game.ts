@@ -23,7 +23,7 @@ export async function enterCity(app: App): Promise<void> {
   const formation = formationFeature(app);
   let navigate = (_target: string) => {};
   const campaign = campaignFeature(app, formation, target => navigate(target));
-  const inventory = inventoryFeature(app);
+  const inventory = inventoryFeature(app, () => navigate("heroes"));
   const heroes = heroFeature(app, formation, inventory.gear);
   const bag = inventory.page;
 

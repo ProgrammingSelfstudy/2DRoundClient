@@ -38,6 +38,25 @@ export interface ItemDetail {
 }
 export type ItemTable = Record<string, [name: string, icon: number, type: number, quality: number, sub: number]>;
 
+export interface BackpackArt {
+  items: Record<string, [typeName: string, useDescription: string, level: number, grade: number, star: number, camp: number]>;
+  values: Record<string, [bid: number, amount: number][]>;
+  sort: Record<string, number>;
+  score: Record<string, [weight: number, excluded: number]>;
+}
+
+export function ordinaryEquipment(items: ItemTable, bid: number): boolean {
+  const row = items[bid];
+  return !!row && row[4] === 1 && row[2] >= 1 && row[2] <= 4;
+}
+
+export function equipmentScore(art: BackpackArt, attrs: ItemAttribute[]): number {
+  return Math.ceil(attrs.reduce((total, { attr_id, attr_val }) => {
+    const [weight, excluded] = art.score[attr_id] ?? [0, 0];
+    return total + (attr_val - excluded) * weight / 1000;
+  }, 0));
+}
+
 const list = (m: Msg): Msg[] => (m.item_list as Msg[] | undefined) ?? [];
 
 export function readBagSlot(m: Msg): Slot {
@@ -84,8 +103,10 @@ export function compositionLimit(cost: ItemAmount[], bag: Slot[], cap: number): 
   return Math.max(0, cap);
 }
 
-const ATTRIBUTE_NAMES: Record<number, string> = {
-  101: "攻击", 102: "物防", 103: "法防", 104: "生命", 106: "速度", 107: "防御",
+const ATTRIBUTE_ART: Record<number, [name: string, frame: string]> = {
+  101: ["攻击", "common_90021"], 102: ["物防", "common_90023"], 103: ["法防", "common_90023"],
+  104: ["生命", "common_90022"], 106: ["速度", "common_90038"], 107: ["防御", "common_90023"],
 };
+export const attributeArt = (id: number): [string, string?] => ATTRIBUTE_ART[id] ?? [`属性 ${id}`];
 export const attributeText = (attrs: ItemAttribute[] = []) =>
-  attrs.map(a => `${ATTRIBUTE_NAMES[a.attr_id] ?? `属性 ${a.attr_id}`} +${a.attr_val.toLocaleString()}`).join("　");
+  attrs.map(a => `${attributeArt(a.attr_id)[0]} +${a.attr_val.toLocaleString()}`).join("　");

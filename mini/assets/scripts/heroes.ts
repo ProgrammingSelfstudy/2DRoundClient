@@ -7,6 +7,7 @@ import { buildHeroDetail, type HeroDetail, type HeroInfo } from "./herodetail";
 import { buildHeroSkillTip } from "./heroskilltip";
 import { listedHeroes } from "./herofilter";
 import type { PartnerTable } from "./herocell";
+import { heroGrowth } from "./herogrowth";
 import { HeroPage, buildHeroPage } from "./heropage";
 import { buildSkillPreview } from "./skillpreview";
 import type { HeroEquipmentFeature } from "./inventoryfeature";
@@ -23,8 +24,9 @@ export function heroFeature(app: App, formation: FormationFeature, gear: HeroEqu
   async function openOwned(d: HeroDetail, hero: HeroInfo) {
     d.open(hero, null);
     const attrs = await session.request(11063, { partner_id: hero.partner_id }, 11063);
-    d.setAttrs(Number(attrs.partner_id), attrs);
+    if (d.isShowing(hero)) d.setAttrs(Number(attrs.partner_id), attrs);
   }
+  const attachGrowth = heroGrowth(app, openOwned);
 
   const makeDetail = async (parent: Node) => {
     const d = await buildHeroDetail(parent, gear);
@@ -38,6 +40,7 @@ export function heroFeature(app: App, formation: FormationFeature, gear: HeroEqu
     // the arrows step to the next or the last hero of the hero page's list
     d.onSwitch((dir, from) => attempt(app, async () => {
       const table = await loadJson<PartnerTable>("tables/partners.json");
+      if (!d.isShowing(from)) return;
       const list = listedHeroes(table, store.heroes);
       const at = list.findIndex(x => x.partner_id === from.partner_id);
       if (at < 0 || list.length < 2) return;
@@ -45,14 +48,7 @@ export function heroFeature(app: App, formation: FormationFeature, gear: HeroEqu
       log.record("hero", h.bid);
       await openOwned(d, h);
     }));
-    // the level button: 11003 raises the hero (the server pushes 11002 first, which the store takes), then the window shows the hero again
-    d.onLevelUp(h => attempt(app, async () => {
-      log.record("heroLevel", h.bid);
-      const r = await session.request(11003, { partner_id: h.partner_id }, 11003) as { result?: number; msg?: string };
-      if (Number(r.result) !== 1) { app.toast(String(r.msg || "升级失败")); return; }
-      const now = store.heroes.find(x => x.partner_id === h.partner_id) ?? h;
-      await openOwned(d, now);
-    }));
+    attachGrowth(d);
     return d;
   };
   const detail = windows.define("full", makeDetail, w => w.close());

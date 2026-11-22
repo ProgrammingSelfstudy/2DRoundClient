@@ -1,181 +1,137 @@
 import { Node } from "cc";
 import type { App } from "./app";
 import { buildBackpackPage } from "./backpackpage";
-import type { InventoryDialogScope, InventoryRow, InventoryView } from "./inventorydialog";
+import type { InventoryArt, InventoryDialogScope } from "./inventorydialog";
 import { inventoryEquipment } from "./inventoryequipment";
 import {
-  attributeText, compositionLimit, EQUIPMENT_BAG, findSlot, ITEM_BAG, MAX_HEROES, MAX_SALE, MAX_USE, saleLine,
-  type BagStorage, type ItemAmount, type ItemTable, type Slot,
+  compositionLimit, EQUIPMENT_BAG, findSlot, ITEM_BAG, MAX_HEROES, MAX_SALE, MAX_USE, ordinaryEquipment, saleLine,
+  type BagStorage, type ItemAmount, type ItemDetail, type Slot,
 } from "./inventorymodel";
+import { buildEquipTip, buildGoodsTip, buildShardTip } from "./inventorytips";
 import { inventoryUI } from "./inventoryui";
+import { buildBatchUse, buildItemCompose, buildQuantityWindow, buildSaleConfirmation, buildSellFilters } from "./inventorywindows";
 import type { Msg } from "./shared/proto/codec";
 
-const EMPTY = "这件物品已不在背包中。";
-
-export function inventoryFeature(app: App) {
+export function inventoryFeature(app: App, openHeroes: () => void) {
   const ui = inventoryUI(app);
   const gear = inventoryEquipment(app, ui);
   const { session, store } = app;
-  const rowsFor = (items: ItemTable, amounts: ItemAmount[]): InventoryRow[] =>
-    amounts.map(({ bid, num }) => ({ name: ui.label(items, bid), detail: `×${num.toLocaleString()}`, icon: ui.icon(items, bid) }));
+  const owned = (bid: number) => store.items.reduce((n, item) => n + (item.base_id === bid ? item.quantity : 0), 0);
+  const heroSpace = () => Math.max(0, Math.min(MAX_HEROES, store.heroCap - store.heroes.length));
 
-  function countDialog(scope: InventoryDialogScope, title: string, copy: string, max: number,
-    label: string, submit: (count: number) => void, back: () => void) {
-    if (max < 1) {
-      scope.render({ title, copy: "当前数量或英雄容量不足。", buttons: [{ label: "返回", tap: back }] });
-      return;
-    }
-    let count = 1;
-    const draw = () => scope.render({
-      title, copy, quantity: { count, max, change: n => { count = n; draw(); } },
-      buttons: [{ label: "返回", tap: back }, { label, tap: () => submit(count) }],
-    });
-    draw();
-  }
-
-  function quickSell(source: Node, storage: BagStorage, selection: Slot[]) {
-    ui.present(source, "一键出售", async scope => {
-      const items = await ui.table();
-      const metas = await ui.details(selection.map(s => s.base_id));
-      const rows = selection.flatMap(s => {
-        const fresh = findSlot(ui.stack(storage), s);
-        return fresh && metas.get(fresh.base_id)?.sellable ? [fresh] : [];
-      });
-      if (!rows.length) {
-        scope.render({ title: "一键出售", copy: "当前分类没有可出售的物品。" });
-        return;
-      }
-      const selected = new Set<number>();
-      const draw = () => scope.render({
-        title: "一键出售", copy: `选择要出售的物品，已选 ${selected.size} 种。`,
-        rows: rows.map(s => ({
-          name: ui.label(items, s.base_id), icon: ui.icon(items, s.base_id),
-          detail: `${selected.has(s.id!) ? "已选" : "未选"}　出售 ${Math.min(s.quantity, MAX_SALE).toLocaleString()} 件`,
-          selected: selected.has(s.id!),
-          tap: () => { if (!selected.delete(s.id!)) selected.add(s.id!); draw(); },
-        })),
-        buttons: [
-          { label: selected.size === rows.length ? "取消全选" : "全选", tap: () => {
-            if (selected.size === rows.length) selected.clear();
-            else for (const s of rows) selected.add(s.id!);
-            draw();
-          } },
-          { label: "预览收益", disabled: selected.size === 0, tap: () => void previewSale(scope, items, storage,
-            rows.filter(s => selected.has(s.id!)).map(s => ({ slot: s, count: Math.min(s.quantity, MAX_SALE) })), draw) },
-        ],
-      });
-      draw();
-    });
-  }
-
-  async function previewSale(scope: InventoryDialogScope, items: ItemTable, storage: BagStorage,
-    selection: { slot: Slot; count: number }[], back: () => void) {
-    const title = "确认出售";
-    const build = (): Msg | null => {
-      const args = selection.map(({ slot, count }) => {
-        const current = findSlot(ui.stack(storage), slot);
-        return current ? saleLine(current, count) : null;
-      });
-      return args.includes(null) ? null : { storage, args: args as Msg[] };
-    };
-    scope.render({ title, copy: "正在读取出售收益…" });
-    try {
+  function previewSale(scope: InventoryDialogScope, assets: InventoryArt, storage: BagStorage,
+    candidates: { slot: Slot; count: number }[], filterSellable = false) {
+    ui.push(scope, async parent => {
+      const catalogue = filterSellable ? await ui.details(candidates.map(({ slot }) => slot.base_id)) : null;
+      const selection = catalogue ? candidates.filter(({ slot }) => catalogue.get(slot.base_id)?.sellable) : candidates;
+      if (!selection.length) throw new Error("没有符合要求的装备");
+      const quote = (): Msg | null => {
+        const args = selection.map(({ slot, count }) => {
+          const current = findSlot(ui.stack(storage), slot);
+          return current ? saleLine(current, count) : null;
+        });
+        return args.includes(null) ? null : { storage, args: args as Msg[] };
+      };
       await app.ensureConnected();
       if (!scope.active()) return;
-      const payload = build();
-      const reply = payload && await session.request(10521, payload, 10521);
-      const amounts = ((reply?.items as Msg[]) ?? []).map(m => ({ bid: Number(m.bid), num: Number(m.num) }));
-      if (!amounts.length) {
-        scope.render({ title, copy: "无法取得出售报价。请检查背包数量，或减少出售数量。",
-          buttons: [{ label: "返回", tap: back }] });
-        return;
-      }
-      const sold = rowsFor(items, selection.map(({ slot, count }) => ({ bid: slot.base_id, num: count })));
-      scope.render({
-        title, copy: `出售 ${sold.length} 种物品，共 ${selection.reduce((sum, s) => sum + s.count, 0).toLocaleString()} 件。`,
-        rows: [
-          ...rowsFor(items, amounts).map(r => ({ ...r, detail: `获得 ${r.detail}` })),
-          ...sold.map(r => ({ ...r, detail: `出售 ${r.detail}` })),
-        ],
-        buttons: [
-          { label: "返回", tap: back },
-          { label: "确认出售", tap: () => void ui.mutate(scope, () => {
-            const current = build();
-            return current ? { cmd: 10522, payload: current } : null;
-          }) },
-        ],
+      const payload = quote();
+      if (!payload) throw new Error("背包数量已变化，请重新选择");
+      const reply = await session.request(10521, payload, 10521);
+      const rewards = (reply.items ?? []) as unknown as ItemAmount[];
+      if (!rewards.length) throw new Error("无法取得出售报价，请检查或减少出售数量");
+      const equipment = storage === EQUIPMENT_BAG;
+      const quantity = selection.reduce((n, entry) => n + entry.count, 0);
+      const premium = equipment && selection.some(({ slot }) => (assets.items[slot.base_id]?.[3] ?? 0) >= 4);
+      await buildSaleConfirmation(parent, scope.back, assets, rewards, equipment, quantity, premium, () => {
+        void ui.mutate(scope, () => {
+          const current = quote();
+          return current ? { cmd: 10522, payload: current } : null;
+        });
       });
-    } catch {
-      scope.render({ title, copy: "读取出售报价失败，请检查连接后重试。", buttons: [{ label: "返回", tap: back }] });
-    }
+    });
+  }
+
+  function sellItem(scope: InventoryDialogScope, assets: InventoryArt, storage: BagStorage, slot: Slot) {
+    const current = findSlot(ui.stack(storage), slot);
+    if (!current) { app.toast("这件物品已不在背包中"); return; }
+    const max = Math.min(MAX_SALE, current.quantity);
+    ui.push(scope, parent => buildQuantityWindow(parent, scope.back, assets, current, max, "sell", count =>
+      previewSale(scope, assets, storage, [{ slot, count }])));
+  }
+
+  function quickSell(source: Node) {
+    ui.present(source, async (parent, scope) => {
+      const assets = await ui.assets();
+      await buildSellFilters(parent, scope.back, (qualities, stars) => {
+        if (!qualities.some(Boolean) || !stars.some(Boolean)) { app.toast("请至少选择一种品级与星级"); return; }
+        const candidates = store.equips.filter(s => ordinaryEquipment(assets.items, s.base_id)
+          && qualities[assets.items[s.base_id][3] - 1] && stars[(assets.art.items[s.base_id]?.[4] ?? 0) - 1]);
+        if (!candidates.length) { app.toast("没有符合要求的装备"); return; }
+        const selected = candidates.map(slot => ({ slot, count: Math.min(slot.quantity, MAX_SALE) }));
+        previewSale(scope, assets, EQUIPMENT_BAG, selected, true);
+      });
+    });
+  }
+
+  function useItem(scope: InventoryDialogScope, assets: InventoryArt, slot: Slot, meta: ItemDetail) {
+    const current = () => findSlot(store.items, slot);
+    const limit = () => Math.min(current()?.quantity ?? 0, MAX_USE, meta.use_name ? heroSpace() : MAX_USE);
+    const submit = (count: number) => void ui.mutate(scope, () => count <= limit()
+      ? { cmd: 10515, payload: { id: slot.id!, quantity: count, args: [] } } : null);
+    const max = limit(), stack = current();
+    if (!stack) { app.toast("这件物品已不在背包中"); return; }
+    if (!max) { app.toast("英雄背包已满"); return; }
+    if (stack.quantity === 1) { submit(1); return; }
+    ui.push(scope, parent => buildBatchUse(parent, scope.back, assets, stack, meta, max, submit));
+  }
+
+  function composeItem(scope: InventoryDialogScope, assets: InventoryArt, slot: Slot, meta: ItemDetail) {
+    const hero = meta.compose_cmd === 11008;
+    const limit = () => compositionLimit(meta.cost, store.items, hero ? heroSpace() : MAX_SALE);
+    const submit = (count: number) => void ui.mutate(scope, () => {
+      if (!limit() || count > limit()) return null;
+      return hero
+        ? { cmd: 11008, payload: { bid: meta.compose_id, num: count } }
+        : { cmd: 10523, payload: { id: meta.compose_id, num: count } };
+    }, reply => {
+      const count = (reply.partners as Msg[] | undefined)?.length;
+      return count ? `已合成 ${count} 名英雄` : String(reply.msg || "合成成功");
+    });
+    const max = limit();
+    if (!max) { app.toast(hero && !heroSpace() ? "英雄背包已满" : "数量不足"); return; }
+    if (!hero) { ui.push(scope, parent => buildItemCompose(parent, scope.back, assets, meta, owned, submit)); return; }
+    if (max === 1) { submit(1); return; }
+    ui.push(scope, parent => buildQuantityWindow(parent, scope.back, assets, slot, max, "compose", submit));
   }
 
   function itemDetail(source: Node, slot: Slot, storage: BagStorage) {
-    ui.present(source, "物品详情", async scope => {
-      const items = await ui.table();
-      const meta = (await ui.details([slot.base_id])).get(slot.base_id);
-      const title = ui.label(items, slot.base_id);
-      const current = () => findSlot(ui.stack(storage), slot);
-      const cap = () => Math.max(0, Math.min(MAX_HEROES, store.heroCap - store.heroes.length));
-      const draw = () => {
-        const fresh = current() ?? (slot.id ? undefined : slot);
-        if (!fresh) { scope.render({ title, copy: EMPTY }); return; }
-        const copy = [meta?.description];
-        const bagEquipment = storage === EQUIPMENT_BAG && !!meta && meta.type >= 1 && meta.type <= 4;
-        const attrs = attributeText(fresh.main_attr?.length ? fresh.main_attr : meta?.main_attr);
-        if (attrs) copy.push(attrs);
-        if (meta?.use_name) copy.push(`使用后获得 ${meta.use_name}`);
-        if (meta?.rewards.length) copy.push(meta.gift_rand ? `每份随机获得 ${meta.gift_rand} 项` : "每份礼包包含以下物品");
-        const buttons: NonNullable<InventoryView["buttons"]> = [];
-        if (fresh.id && bagEquipment) buttons.push({ label: "选择英雄", tap: () => void gear.pickHero(scope, items, fresh, draw) });
-        if (fresh.id && meta?.usable && storage === ITEM_BAG) {
-          const maxUse = () => Math.min(current()?.quantity ?? 0, MAX_USE, meta.use_name ? cap() : MAX_USE);
-          const isGift = meta.rewards.length > 0;
-          const label = isGift ? "开启" : "使用";
-          if (!maxUse() && meta.use_name) copy.push("英雄背包已满");
-          buttons.push({ label, disabled: !maxUse(), tap: () => countDialog(scope, `${label}${title}`,
-            isGift && meta.gift_rand ? "奖励将从礼包内容中随机发放。" : `当前持有 ${fresh.quantity.toLocaleString()} 件。`,
-            maxUse(), `确认${label}`, count => void ui.mutate(scope, () => {
-              if (count > maxUse()) return null;
-              return { cmd: 10515, payload: { id: fresh.id!, quantity: count, args: [] } };
-            }), draw) });
-        }
-        if (fresh.id && (meta?.compose_cmd === 10523 || meta?.compose_cmd === 11008)) {
-          const cmd = meta.compose_cmd;
-          const limit = () => compositionLimit(meta.cost, store.items, cmd === 11008 ? cap() : MAX_SALE);
-          const needed = meta.cost.map(({ bid, num }) => {
-            const owned = store.items.reduce((sum, s) => s.base_id === bid ? sum + s.quantity : sum, 0);
-            return `${ui.label(items, bid)} ${owned.toLocaleString()} / ${num.toLocaleString()}`;
-          });
-          copy.push(`合成获得 ${meta.compose_name}`, ...needed);
-          if (cmd === 11008 && !cap()) copy.push("英雄背包已满");
-          buttons.push({ label: "合成", disabled: !limit(), tap: () => countDialog(scope, "合成碎片",
-            `每次合成获得 ${meta.compose_name} ×1，消耗 ${meta.cost.map(c => `${ui.label(items, c.bid)} ×${c.num}`).join("、")}。`,
-            limit(), "确认合成", count => void ui.mutate(scope, () => {
-              if (count > limit()) return null;
-              return { cmd, payload: cmd === 11008 ? { bid: meta.compose_id, num: count } : { id: meta.compose_id, num: count } };
-            }, reply => {
-              const heroes = reply.partners as Msg[] | undefined;
-              return heroes?.length ? `已合成 ${heroes.length} 名英雄` : `已合成 ${meta.compose_name} ×${count}`;
-            }), draw) });
-        }
-        if (fresh.id && meta?.sellable) buttons.push({ label: "出售", tap: () => countDialog(scope, `出售${title}`,
-          `当前持有 ${fresh.quantity.toLocaleString()} 件。`, Math.min(MAX_SALE, fresh.quantity), "预览收益",
-          count => void previewSale(scope, items, storage, [{ slot: fresh, count }], draw), draw) });
-        scope.render({
-          title, copy: copy.filter(Boolean).join("\n"),
-          rows: [{
-            name: storage === EQUIPMENT_BAG ? "背包内未穿戴" : "背包库存",
-            detail: `${fresh.quantity.toLocaleString()} 件${fresh.bind ? "　已绑定" : ""}`, icon: ui.icon(items, slot.base_id),
-          }, ...rowsFor(items, meta?.rewards ?? [])], buttons,
-        });
-      };
-      draw();
+    ui.present(source, async (parent, scope) => {
+      const [assets, details] = await Promise.all([ui.assets(), ui.details([slot.base_id])]);
+      const meta = details.get(slot.base_id);
+      const fresh = findSlot(ui.stack(storage), slot) ?? (slot.id ? undefined : slot);
+      if (!fresh) throw new Error("这件物品已不在背包中");
+      const sell = fresh.id && meta?.sellable ? () => sellItem(scope, assets, storage, fresh) : undefined;
+      if (storage === EQUIPMENT_BAG) {
+        const canWear = fresh.id && ordinaryEquipment(assets.items, fresh.base_id);
+        await buildEquipTip(parent, scope.back, assets, fresh, meta, sell && { label: "出售", tap: sell },
+          canWear ? { label: "穿戴", tap: openHeroes } : undefined);
+        return;
+      }
+      if (fresh.id && (meta?.compose_cmd === 10523 || meta?.compose_cmd === 11008)) {
+        const detail = sell || meta.description ? () => ui.push(scope, p =>
+          buildGoodsTip(p, scope.back, assets, fresh, meta, sell ? [{ label: "出售", tap: sell }] : [])) : undefined;
+        await buildShardTip(parent, scope.back, assets, fresh, meta, () => composeItem(scope, assets, fresh, meta), detail);
+        return;
+      }
+      const buttons = [];
+      if (sell) buttons.push({ label: "出售", tap: sell });
+      if (fresh.id && meta?.usable && storage === ITEM_BAG) buttons.push({ label: "使用", tap: () => useItem(scope, assets, fresh, meta) });
+      await buildGoodsTip(parent, scope.back, assets, fresh, meta, buttons);
     });
   }
 
   const page = app.windows.define("page", async parent => {
-    const p = await buildBackpackPage(parent, itemDetail, quickSell);
+    const p = await buildBackpackPage(parent, { openItem: itemDetail, quickSell, readShards: ui.details });
     p.root.once(Node.EventType.NODE_DESTROYED, store.follow("bag", () => p.setItems(store.items, store.equips)));
     return p;
   }, w => w.show(false));

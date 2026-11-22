@@ -46,7 +46,7 @@ export interface LoginPage {
   relayout(): void; // call after the window size changed
 }
 
-export async function buildLoginPage(canvas: Node, account: string, password: string): Promise<LoginPage> {
+export async function buildLoginPage(canvas: Node, account: string): Promise<LoginPage> {
   const root = child(canvas, "login", 0, 0, W, H);
 
   // the background covers the whole visible area (cropped, not stretched), which is taller than the design on a tall phone
@@ -96,9 +96,11 @@ export async function buildLoginPage(canvas: Node, account: string, password: st
   } catch (e) {
     console.error("login panel:", e);
   }
-  if (!acct || !pass) throw new Error("登录面板没有加载出来");
+  if (!acct || !pass || !bLogin || !bRegist) {
+    root.destroy();
+    throw new Error("无法加载登录界面，请重试。");
+  }
   acct.string = account;
-  pass.string = password;
 
   const note = text(root, "", 26, rgba(255, 230, 120), 680, 70);
   note.node.setPosition(0, -440, 0);
