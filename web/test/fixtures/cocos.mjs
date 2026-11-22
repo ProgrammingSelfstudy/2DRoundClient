@@ -87,6 +87,21 @@ function stubRendering(cc) {
   return { ...cc, Graphics, Mask, sp: { ...cc.sp, Skeleton } };
 }
 
+function looseArraySpread(typescript) {
+  return context => {
+    const { factory } = context;
+    const visit = node => {
+      node = typescript.visitEachChild(node, visit, context);
+      if (!typescript.isArrayLiteralExpression(node) || !node.elements.some(typescript.isSpreadElement)) return node;
+      const parts = node.elements.map(element => typescript.isSpreadElement(element)
+        ? element.expression : factory.createArrayLiteralExpression([element]));
+      return factory.createCallExpression(factory.createPropertyAccessExpression(factory.createArrayLiteralExpression(), "concat"),
+        undefined, parts);
+    };
+    return source => typescript.visitNode(source, visit);
+  };
+}
+
 export async function cocosFixture({ engineDir, typescriptPath, releaseDir }) {
   installDOM();
   const cc = await loadEngine(resolve(engineDir, "cc.js"));
@@ -114,6 +129,7 @@ export async function cocosFixture({ engineDir, typescriptPath, releaseDir }) {
     if (filename === resolve(SCRIPTS, "spine.ts")) return { spineData: async () => ({}), setModel() {}, playSpine() {} };
     const { outputText } = typescript.transpileModule(readFileSync(filename, "utf8"), {
       fileName: filename, compilerOptions: { module: typescript.ModuleKind.CommonJS, target: typescript.ScriptTarget.ES2020 },
+      transformers: { before: [looseArraySpread(typescript)] },
     });
     const exports = {};
     modules.set(filename, exports);
