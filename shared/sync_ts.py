@@ -14,6 +14,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SRC = os.path.join(ROOT, "web/src")
 DST = os.path.join(ROOT, "mini/assets/scripts/shared")
 FILES = ["proto/schema.ts", "proto/codec.ts", "proto/frame.ts", "md5.ts", "net.ts", "session.ts", "login.ts", "city.ts"]  # not messages.ts: types only
+FILES += ["shop.ts"]
 
 shutil.rmtree(DST, ignore_errors=True)
 for f in FILES:
