@@ -264,3 +264,49 @@ TS5.9类型检查、43项客户端测试、相关Hallows/Voyage/OnlineGift服务
 - dev59 只新增 E51024 的骨骼、图集、贴图三条资源，dev58 的 9811 条记录不变。素材补丁在 `/Users/mountainwalkeralliance/Documents/code/2DRoundAssets/work/hook-reward-20261117/fragment`，由现有 `build_release.py` 的 `fx-E51024` 组构建；本地 8767 与发布元数据已切到 dev59。
 
 验证：TypeScript 检查通过、Creator web-mobile 构建 Finished（CLI 36）、Impeccable 检测 `[]`。现有玩家3实际领取 00:08:20 挂机收益，显示服务器发放的 80 船长经验、200 英雄经验、1600 贝里、80 远航情报；不复制参考号的等级、VIP、18 小时时长或奖励数量。桌面和 391×844 手机均检查通过，控制台 error 为空，浏览器视口已恢复。截图：[手机](/Users/mountainwalkeralliance/.codex/visualizations/2026/11/17/01a1ea1b-849c-7802-bfba-d0417e3b8002/hook-reward-aligned-mobile.jpg)、[桌面](/Users/mountainwalkeralliance/.codex/visualizations/2026/11/17/01a1ea1b-849c-7802-bfba-d0417e3b8002/hook-reward-aligned-desktop.jpg)。
+
+## 候选清单 01 交付核对（2026-11-21）
+
+本轮基线为客户端 `ec55e0b`、服务端 `8cefad8`。当前工作区缺少配套的 H5 服务端实现和 `dev69` 资源，版本验收待补。
+
+### 自动测试与类型检查
+
+- 客户端 `web` 的 `npm test` 退出码为 `0`，输出 `ℹ tests 49`、`ℹ pass 49`、`ℹ fail 0`。抓包往返测试通过，仍打印 7 条 `value differs` 诊断。
+- 服务端 `go test ./...` 退出码为 `1`。`internal/admin`、`internal/game`、`internal/gateway`、`internal/login` 的回环监听测试遇到 `bind: operation not permitted`。`internal/store`、`internal/proto` 等包通过。游戏测试夹具改为在打开测试库后立即注册清理，修复监听失败引发的后续 `store: conflict`。
+- 额外用 `go test -overlay` 临时将游戏测试夹具的 TCP 连接替换为带缓冲的进程内连接。召唤、监狱挑战与扫荡、任务、远航、神技、布阵共 21 项用例连跑三轮，63 次执行均通过，输出 `PASS`。远航和神技夹具现用心跳确认上一条命令已保存，再读写测试库。`TestAdvancedSummonHasAFreeDraw` 对修复前的 `summon.go` 复跑时，确认能捕获 `23200` 冷却为 `0` 的错误。
+- TypeScript 5.8.2 的临时配置和固定配置均退出 `0`。固定入口检查了 `mini/assets/scripts` 下的 73 个 TypeScript 文件，纳入 `mini/build` 的文件数为 0。
+
+在客户端仓库根目录执行 `tsc --project mini/tsconfig.json`。首次用 Cocos Creator 3.8.8 打开 `mini` 生成 `mini/temp/tsconfig.cocos.json` 和引擎声明，再运行 `python3 shared/sync_ts.py` 同步协议和会话文件。本机使用 Creator 自带的 TypeScript，可用以下命令复跑。
+
+```sh
+node "/Applications/Cocos/Creator/3.8.8/CocosCreator.app/Contents/Resources/app.asar.unpacked/node_modules/typescript/bin/tsc" --project mini/tsconfig.json
+```
+
+### 召唤规则与海底监狱录像
+
+- 现有组 `300` 的消耗与客户端选价测试、资源导出所读的 Lua 原表一致。单抽或十连各用 1 或 10 张 `10409` 特殊券，余量不够时检查 `10403` 普通券，钻石价为 220 或 2000，分别随抽获得 5000 或 50000 英雄经验。每天可免费单抽 1 次，按游戏时区（UTC+8）05:00 恢复。
+- 免费单抽用完后，`23202` 推送冷却时间。已修复高级池的 `23200` 汇总，使重开页面时也能得到单抽的冷却时间。`TestAdvancedSummonHasAFreeDraw` 增加了冷却与跨日恢复断言。
+- 当前服务端源码和本机开发库的迁移均止于 `053_client_release.sql`。缺少 `054/055`、`internal/game/h5_advanced_summon.go` 和用于导出客户端概率表的 `internal/game/data/h5_advanced_summon.json`。现有组 `300` 的奖池有 105 名英雄，包含三星和四星，`23200` 与 `23201` 都固定回 `must_five_num=0`。H5 非传奇五星奖池、30 抽珍稀保底和跨日累计缺少可复核的配套实现。
+- 当前海底监狱的 `11325` 固定返回空录像列表及 `m_replay_id=0`，客户端的 `20036` 播放入口缺少可用的监狱录像 ID。
+
+### 资源清单与缺失项
+
+只读查询本机开发库，匿名 H5 发布记录为 `dev54`，其 SHA-256 与 `build/dev54/manifest.web.json` 一致。资源目录最高可读版本为 `dev55`，其清单与本机 `h5-dev55-package.zip` 内的版本一致。`dev54` 有 9,818 条逻辑路径及 7,177 个实体文件，`dev55` 有 9,785 条及 7,148 个。本轮校验了这两份清单所列实体的存在、字节数及 SHA-256 前缀，均通过。当前执行环境连不上 `127.0.0.1:8767`，资源目录也没有 `build/dev69/manifest.web.json`，因此 `dev69` 的配置和清单无法复核。
+
+以下路径在 `dev54` 和 `dev55` 均缺失。清单依据是客户端的直接引用及对应资源导出定义。
+
+| 模块 | 缺失的逻辑路径 |
+|---|---|
+| 高级召唤 | `tables/summon_ui.json`，`layouts/newpartnersummon/newpartnersummon_window.json`，`layouts/partnersummon/partnersummon_hero_info.json`，`layouts/seerpalace/seerpalace_preview_window.json`，`layouts/common/common_explain_view.json`，`ui/newpartnersummon/{newpartnersummon.json,newpartnersummon_bg2.webp,partnersummon_role2.webp}`，`ui/partnersummon/partnersummon.json`，`ui/num/type31.json`，`bg/{bigbg_12,txt_cn_bigbg_18}.webp`，`bg/partnersummon/partnersummon_call_bg_{300,400}.webp`。`spine/fx/` 下 `E51087`、`E50069`、`E50104`、`E24751` 至 `E24756` 缺少 `action.json` 或 `action.atlas` |
+| 海底监狱与录像 | `tables/star_tower_ui.json`，`layouts/startower/star_tower_{window,item,main,award,award_item,get,video}.json`，`layouts/battle/battle_result_{view,showinfo}.json`，`layouts/rank/rank_window.json`，`ui/startower/startower.json`，`bg/bigbg_{26,36,71,97,98}.webp`，`bg/rank/rank_2.webp`，`bg/battle/10009/b_bg.webp`。楼层模型 `H32063` 无可选展示动作，有头像回退资源 |
+| 任务与通关奖励 | `tables/{task_ui,milestone_ui}.json`，`layouts/task/{task_panel,task_item,feat_item,task_exp_panel,task_exp_item}.json`，`layouts/battledrama/battle_drama_reward_{window,item}.json`，`ui/quest/quest.json`，`ui/taskdaily/taskdaily.json`，`ui/taskexp/taskexp.json`，`ui/battledrop/battledrop.json`，`bg/bigbg_61.webp`。`spine/fx/` 下 `E51085` 至 `E51087` 缺所需模型动作 |
+| 神技与在线礼包 | `tables/{hallows_ui,online_gift}.json`，`layouts/hallows/hallows_task_window.json`，`layouts/onlinegift/onlinegift_windows.json`，`ui/hallows/hallows.{json,webp}`，`bg/bigbg_68.webp`，`bg/action/txt_cn_online_gift.webp`。`spine/hero/` 下 `H21010`、`H21020`、`H21030`、`H21050`、`H21070` 及 `spine/fx/` 下对应 `E` 模型缺所需动作 |
+| 远航 | `tables/voyage_ui.json`，`layouts/voyage/voyage_{main_window,order_item,order_info}.json`，`ui/voyage/voyage.{json,webp}`，`bg/txt_cn_bigbg_22.webp`，`bg/bigbg_3.webp` |
+| 布阵 | `tables/formation_ui.json` 及上列 `tables/hallows_ui.json`，`layouts/hero/{formation_select_panel,form_hallows_select_panel}.json`，`layouts/battle/battle_camp_{view,item}.json`，`bg/bigbg_3.webp`。`ui/campicon/campicon_<编号>.webp` 缺 42 个，编号为 `1000` 至 `1026` 及 `112223`、`122223`、`132223`、`161722`、`161723`、`161822`、`161823`、`161923`、`162022`、`171822`、`171823`、`171923`、`172022`、`181923`、`182022` |
+| 共用窗口和闯关入口 | `layouts/common/{common_alert,common_window,common_window_tab}.json`，`tables/{campaign_ui,stronger_ui}.json`，`layouts/battledrama/battle_drama_{map_windows,qingbao_node}.json`，`ui/stronger/stronger.json`，`bg/battle/{10002,10003,10004,10006,10008}/small_map.webp` |
+
+战斗共用的 `tables/skill_tune.json` 也缺失，代码已有本地调试文件及无修正数据的回退。召唤奖池专属英雄和道具图标等动态依赖仍需配套奖池与清单才能查全。
+
+### 手工验收
+
+本轮未执行桌面浏览器、手机浏览器或蜂窝网络验收，未重建 Cocos `web-mobile`。实际单抽和十连、监狱挑战及录像、任务领奖、远航、神技和布阵保存均待端到端复验。资源和玩家数据仅做上述范围的只读核对，测试使用测试库。本轮未部署外网或提交、推送 Git。
