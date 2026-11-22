@@ -1,31 +1,9 @@
 import type { Msg } from "./proto/codec.ts";
-import { recv, send, type Field } from "./proto/schema.ts";
 import type { Session } from "./session.ts";
 
-// H5-only commands. The native protocol table is generated separately.
 export const SHOP_CATALOG = 60720;
 export const SHOP_BUY = 60721;
 const MAX_BATCH = 1000;
-
-const offerId = ["offer_id", "int32"] as const;
-const itemId = ["item_id", "uint32"] as const;
-const currencyId = ["currency_id", "uint32"] as const;
-const price = ["price", "uint32"] as const;
-const bundle = ["bundle", "uint32"] as const;
-const requestId = ["request_id", "string"] as const;
-const result: readonly Field[] = [["code", "uint8"], ["msg", "string"]];
-
-Object.assign(send, {
-  [SHOP_CATALOG]: [],
-  [SHOP_BUY]: [requestId, offerId, itemId, currencyId, bundle, price, ["count", "uint16"]],
-});
-Object.assign(recv, {
-  [SHOP_CATALOG]: [...result, ["sections", "array", [
-    ["name", "string"], currencyId, ["currency_name", "string"], ["balance", "uint64"],
-    ["offers", "array", [offerId, itemId, ["name", "string"], bundle, price, ["period", "uint8"], ["remaining", "uint32"]]],
-  ]]],
-  [SHOP_BUY]: [requestId, ...result, offerId, itemId, ["amount", "uint32"], currencyId, ["cost", "uint64"]],
-});
 
 export interface ShopOffer {
   id: number;

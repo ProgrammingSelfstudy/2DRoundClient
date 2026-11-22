@@ -1,7 +1,7 @@
 // Builds a UI from a layout tree shipped in the release (layouts/**.json, made from the original .csb by pipeline/csb_tree.py).
 // Positions are the original's: in the parent's space with its bottom-left as origin. A Creator child is placed relative to the parent's
 // anchor point, so each position is moved by anchor * size of the parent. Every image comes from an atlas of the release.
-import { BlockInputEvents, Color, EditBox, Graphics, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment } from "cc";
+import { BlockInputEvents, Color, EditBox, Graphics, HorizontalTextAlignment, ImageAsset, Label, Node, Sprite, SpriteFrame, Texture2D, UITransform, VerticalTextAlignment, builtinResMgr } from "cc";
 import { atlasFrame, spriteFrame } from "./cdn";
 
 export interface LRes { slot: number; path: string; plist: string; atlas: string; image?: string }
@@ -15,6 +15,9 @@ export interface LNode {
   res: LRes[];
   strings: { slot: number; text: string }[];
   s9: { cap: number[]; size: number[] | null; on: boolean } | null;
+  angle?: number;
+  fill?: number[];
+  textStyle?: { size: number; color: number[]; outline?: [number[], number] };
   visible?: boolean; // only present as false: a node the layout hides until the Lua shows it
   children: LNode[];
 }
@@ -41,6 +44,7 @@ async function make(n: LNode, p: LNode | null, layer: number, byName: Map<string
   const ps = p?.size ?? [0, 0];
   node.setPosition(pos[0] - pa[0] * ps[0], pos[1] - pa[1] * ps[1], 0);
   if (n.scale) node.setScale(n.scale[0], n.scale[1], 1);
+  if (n.angle) node.angle = n.angle;
   if (n.name) byName.set(n.name, node);
   if (n.visible === false || (opts.hide?.indexOf(n.name) !== undefined && opts.hide.indexOf(n.name) >= 0)) node.active = false; // visible=false: the layout's own flag
 
@@ -61,7 +65,20 @@ async function make(n: LNode, p: LNode | null, layer: number, byName: Map<string
       }
       break;
     case "Text":
-      if (!opts.noText) addText(node, n.strings[0]?.text ?? "", Math.max(14, Math.round(size[1] * 0.8)), size, true);
+      if (!opts.noText) {
+        const style = n.textStyle;
+        const label = addText(node, n.strings[0]?.text ?? "", style?.size ?? Math.max(14, Math.round(size[1] * 0.8)), size, true);
+        if (style) {
+          label.color = rgba(style.color);
+          label.enableOutline = !!style.outline;
+          if (style.outline) {
+            label.outlineColor = rgba(style.outline[0]);
+            label.outlineWidth = style.outline[1];
+          }
+          label.overflow = Label.Overflow.NONE;
+          label.enableWrapText = false;
+        }
+      }
       break;
     case "Button":
       await addImage(node, n);
@@ -72,12 +89,41 @@ async function make(n: LNode, p: LNode | null, layer: number, byName: Map<string
       break;
     case "Panel":
       if (opts.panelImages) await addImage(node, n); // a Panel may carry a background picture
+      if (n.fill && !node.getComponent(Sprite)) solidSprite(node, rgba(n.fill));
       break;
     default:
       break; // Node: a container
   }
   for (const c of n.children) node.addChild(await make(c, n, layer, byName, opts));
   return node;
+}
+
+const rgba = ([red, green, blue, alpha]: number[]) => new Color(red, green, blue, alpha);
+let solidFrame: SpriteFrame | undefined;
+
+export function solidSprite(node: Node, color: Color): Sprite {
+  if (!solidFrame) {
+    let texture = builtinResMgr.get<Texture2D>("white-texture");
+    const image = texture.image, pixels = image?.data;
+    if (image && pixels instanceof Uint8Array) {
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext("2d")!;
+      const data = context.createImageData(canvas.width, canvas.height);
+      data.data.set(pixels);
+      context.putImageData(data, 0, 0);
+      texture = new Texture2D();
+      texture.image = new ImageAsset(canvas);
+    }
+    solidFrame = new SpriteFrame();
+    solidFrame.texture = texture;
+  }
+  const sprite = node.addComponent(Sprite);
+  sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+  sprite.spriteFrame = solidFrame;
+  sprite.color = color;
+  return sprite;
 }
 
 async function addImage(node: Node, n: LNode) {

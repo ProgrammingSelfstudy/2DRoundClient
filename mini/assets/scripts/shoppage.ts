@@ -1,17 +1,19 @@
-import { BlockInputEvents, Color, Graphics, HorizontalTextAlignment, Node, Sprite } from "cc";
-import { hasFile, loadJson, spriteFrame } from "./cdn";
-import { W, H } from "./design";
-import { uiLabel, uiNode } from "./moduleui";
+// MallWindow2 is the city entrance. Currency 8 and 27 share its original points pane.
+import { Color, HorizontalTextAlignment, Label, Node, Slider, Sprite, view, type SpriteFrame } from "cc";
+import { atlasFrame, spriteFrame } from "./cdn";
+import { H, W } from "./design";
+import {
+  buildGoodsCell, caption, COMMON, inventoryWindow, itemIcon, loadInventoryArt, loadInventoryLayout,
+  picture, place, sizeOf, touch, type InventoryArt,
+} from "./inventorydialog";
+import { uiLabel, uiNode, uiScroll } from "./moduleui";
 import { shopMaxCount, type ShopOffer, type ShopSection } from "./shared/shop";
+import { blockInput, buildLayout, type LNode } from "./ui";
 
-const PAGE_SIZE = 6;
-const INK = new Color(70, 42, 26);
-const MUTED = new Color(110, 73, 50);
-const CREAM = new Color(255, 241, 209);
-const BRASS = new Color(229, 177, 95);
-const FRAME = new Color(130, 79, 40);
-const WOOD = new Color(72, 40, 28);
-const PAPER = new Color(245, 223, 183);
+const MARKET = 1, ARENA = 8, PRESTIGE = 24, HONOR = 27;
+const PERIOD = ["", "今日", "本周", "本月"];
+const TAB_NORMAL = new Color(248, 194, 60);
+const QUOTA_INK = new Color(71, 44, 30); // MallItem's original limit label.
 const numberFormat = new Intl.NumberFormat("zh-CN");
 export const shopNumber = (value: number | bigint) => numberFormat.format(value);
 
@@ -21,201 +23,378 @@ interface ViewState {
   loadFailed: boolean;
   buying: boolean;
   pending: boolean;
-  status: string;
 }
 
 interface Actions {
   close(): void;
   refresh(): void;
   buy(section: ShopSection, offer: ShopOffer, count: number): void;
+  notice(text: string): void;
 }
 
-function surface(parent: Node, name: string, x: number, y: number, width: number, height: number, color: Color, radius = 0) {
-  const node = uiNode(parent, name, x, y, width, height);
-  const g = node.addComponent(Graphics);
-  g.fillColor = color;
-  g.roundRect(-width / 2, -height / 2, width, height, radius);
-  g.fill();
+function setText(node: Node, value: string, width: number, left = false) {
+  const label = node.getComponent(Label)!;
+  if (left) label.horizontalAlign = HorizontalTextAlignment.LEFT;
+  label.string = value;
+  sizeOf(node).setContentSize(width, label.lineHeight);
+  label.overflow = Label.Overflow.SHRINK;
+  label.enableWrapText = false;
+}
+
+function viewport(parent: Node, name: string, x: number, y: number, width: number, height: number) {
+  const node = uiNode(parent, name, 0, 0, width, height);
+  sizeOf(node).setAnchorPoint(0, 0);
+  place(node, x, y);
   return node;
 }
 
-function shade(parent: Node) {
-  surface(parent, "shade", 0, 0, W * 3, H * 3, new Color(16, 9, 6, 184)).addComponent(BlockInputEvents);
+function quota(offer: ShopOffer) {
+  return offer.period ? `${PERIOD[offer.period]}剩余 ${shopNumber(offer.remaining)}` : "";
 }
 
-function button(parent: Node, name: string, x: number, y: number, width: number, height: number, press: () => void) {
-  const node = uiNode(parent, name, x, y, width, height);
-  const g = node.addComponent(Graphics);
-  const label = uiLabel(node, "label", "", 0, 0, width - 14, height - 8, 25, CREAM);
-  let enabled = false;
-  node.on(Node.EventType.TOUCH_END, () => { if (enabled) press(); });
-  return {
-    node,
-    set(text: string, allow: boolean, primary = false) {
-      enabled = allow;
-      g.clear();
-      g.fillColor = allow ? (primary ? BRASS : WOOD) : new Color(212, 188, 150);
-      g.roundRect(-width / 2, -height / 2, width, height, 9);
-      g.fill();
-      label.color = allow && !primary ? CREAM : INK;
-      label.string = text;
-    },
+function soldOut(offer: ShopOffer) {
+  return offer.period > 0 && offer.remaining === 0;
+}
+
+const layouts = {
+  window: "mall/mall_window_2", tab: "mall/mall_tab_btn_2", points: "mall/mall_son_panel",
+  exchangeCell: "mall/mall_item", market: "market/market_main_window", marketCell: "market/gold_market_item",
+  prestige: "seerpalace/seerpalace_shop_window", buy: "mall/mall_buy_panel",
+};
+
+async function offerCell(parent: Node, tree: LNode, market: boolean, art: InventoryArt,
+  coin: SpriteFrame, offer: ShopOffer, choose: () => void) {
+  const { root, byName } = await buildLayout(tree, parent, {
+    panelImages: true, hide: ["discount", "need_icon", "need_label", "limit_tips"],
+  });
+  root.name = `offer_${offer.id}`;
+  const node = (name: string) => byName.get(name)!;
+  const panel = node("main_container");
+  const cell = await buildGoodsCell(panel, art, market ? .8 : 1);
+  cell.move((market ? 5 : 10) + 119 / 2, sizeOf(panel).height / 2);
+  cell.show({ id: offer.itemId, base_id: offer.itemId, quantity: offer.bundle });
+  setText(node("name"), offer.name, market ? 225 : 163, true);
+  setText(node("price"), shopNumber(offer.price), 90, market);
+  node("coin").getComponent(Sprite)!.spriteFrame = coin;
+  const limit = uiLabel(panel, "quota", quota(offer), 0, 0, market ? 174 : 165, 26, 20, QUOTA_INK);
+  limit.horizontalAlign = HorizontalTextAlignment.LEFT;
+  sizeOf(limit.node).setAnchorPoint(0, market ? .5 : 0);
+  place(limit.node, market ? 310 : 133, market ? 40 : 25);
+  if (market) {
+    node("limit_icon").active = offer.period > 0;
+    node("limit_icon").setSiblingIndex(panel.children.length - 1);
+    caption(node("buy_btn"), soldOut(offer) ? "已购完" : "购买");
+    const trend = uiLabel(panel, "trend", "一 一", 0, 0, 150, 28, 22, QUOTA_INK);
+    place(trend.node, 380, offer.period ? 80 : 60);
+  } else {
+    node("sold").active = node("grey").active = soldOut(offer);
+    node("grey").setSiblingIndex(panel.children.length - 1);
+    node("sold").setSiblingIndex(panel.children.length - 1);
+  }
+  touch(root, choose);
+  return root;
+}
+
+function offerList(viewport: Node, kind: "market" | "points" | "prestige", tree: LNode, art: InventoryArt,
+  coins: ReadonlyMap<number, SpriteFrame>, emptyFrame: SpriteFrame, actions: Actions,
+  choose: (section: ShopSection, offer: ShopOffer) => void) {
+  const scroll = uiScroll(viewport);
+  const { width, height } = sizeOf(viewport);
+  // The coordinates, columns and pitches come from the three Lua scroll settings.
+  const market = kind === "market";
+  const cols = market ? 1 : 2, pitch = market ? 118 : 145;
+  const left = market ? 0 : kind === "points" ? 4.5 : 2;
+  const top = kind === "prestige" ? 8 : 0;
+  const empty = uiNode(viewport, "empty_goods", 0, 0, 200, 200);
+  place(empty, width / 2, height / 2 + 10);
+  picture(empty, "empty_mark", 100, 100).spriteFrame = emptyFrame;
+  const message = uiLabel(empty, "empty_text", "", 0, -110, width, 30, 22, QUOTA_INK);
+  let section: ShopSection | undefined;
+  let camp = 0;
+  let contentHeight = 0;
+  let revision = 0;
+  let hasOffers = false;
+
+  function offset(value: number) {
+    const y = Math.min(Math.max(0, contentHeight - height), Math.max(0, value));
+    scroll.content.setPosition(-width / 2, height / 2 + y, 0);
+  }
+  viewport.on(Node.EventType.MOUSE_WHEEL, (event: { getScrollY(): number }) => {
+    offset(scroll.content.position.y - height / 2 - event.getScrollY());
+  });
+
+  return (next: ShopSection | undefined, state: ViewState, nextCamp = 0) => {
+    if (next !== section || nextCamp !== camp) {
+      const keepOffset = section?.currencyId === next?.currencyId && camp === nextCamp;
+      const y = keepOffset ? scroll.content.position.y - height / 2 : 0;
+      section = next;
+      camp = nextCamp;
+      const offers = next?.offers.filter(offer => !camp || art.art.items[offer.itemId]?.[2] === camp) ?? [];
+      hasOffers = offers.length > 0;
+      const drawing = ++revision;
+      for (const child of scroll.content.children) child.active = false;
+      scroll.clear();
+      const rows = Math.ceil(offers.length / cols);
+      const [cellW, cellH] = tree.size!;
+      contentHeight = rows ? top + (rows - 1) * pitch + cellH : 0;
+      scroll.resize(contentHeight);
+      offset(y);
+      if (next && hasOffers) {
+        const staging = new Node("offers");
+        staging.layer = viewport.layer;
+        void Promise.all(offers.map(async (offer, i) => {
+          const cell = await offerCell(staging, tree, market, art, coins.get(next.currencyId)!, offer, () => {
+            if (scroll.moved() < 12) choose(next, offer);
+          });
+          // uiScroll's origin is already at the top left. A CSB cell is bottom left anchored.
+          const x = left + i % cols * (cellW + (market ? 0 : 2));
+          cell.setPosition(x, -top - Math.floor(i / cols) * pitch - cellH, 0);
+          return cell;
+        })).then(cells => {
+          if (drawing !== revision || !viewport.isValid) { staging.destroy(); return; }
+          cells.forEach((cell, i) => cell.setSiblingIndex(i));
+          scroll.content.addChild(staging);
+        }, () => {
+          staging.destroy();
+          if (drawing === revision && viewport.activeInHierarchy) actions.notice("商品资源加载失败，请刷新");
+        });
+      }
+    }
+    empty.active = !hasOffers;
+    message.string = state.loading ? "正在读取商品…" : state.loadFailed ? "读取失败，请刷新" : market ? "空空如也" : "暂无数据";
   };
 }
 
-const QUOTA_LABEL = ["", "今日", "本周", "本月"];
+async function buyDialog(parent: Node, art: InventoryArt, coins: ReadonlyMap<number, SpriteFrame>, actions: Actions) {
+  let draft: { section: ShopSection; offer: ShopOffer; count: number; max: number } | undefined;
+  const w = await inventoryWindow(parent, layouts.buy, dismiss);
+  w.root.name = "confirm_order";
+  w.root.active = false;
+  const node = (name: string) => w.byName.get(name)!;
+  const background = node("background");
+  sizeOf(background).setAnchorPoint(.5, .5);
+  place(background, W / 2, H / 2);
+  const item = await buildGoodsCell(node("item_con"), art);
+  item.move(110, sizeOf(node("item_con")).height / 2 - 2);
 
-export function buildShopPage(parent: Node, actions: Actions) {
-  const root = uiNode(parent, "shop_page", 0, 0, W, H);
-  root.active = false;
-  shade(root);
-  const frame = surface(root, "frame", 0, 0, 668, 1104, FRAME, 20);
-  const panel = surface(frame, "wood", 0, 0, 658, 1094, WOOD, 17);
-  uiLabel(panel, "title", "商城", 0, 484, 280, 70, 43, CREAM);
-  button(panel, "close", 263, 484, 108, 62, actions.close).set("关闭", true, true);
-  const goodsPanel = surface(panel, "goods", 0, -89, 634, 884, PAPER, 14);
+  // The original slider runs from 10% to 89% along its CSB track.
+  const sliderNode = node("slider");
+  const { width, height } = sizeOf(sliderNode);
+  const range = uiNode(sliderNode, "quantity_range", width * -.005, 0, width * .79, height);
+  const progress = picture(sliderNode, "progress", width / 2, height / 2, 227, 33);
+  progress.type = Sprite.Type.FILLED;
+  progress.fillType = Sprite.FillType.HORIZONTAL;
+  progress.spriteFrame = await atlasFrame(COMMON, "common_1047.png");
+  const knob = picture(range, "knob", 0, height / 2);
+  knob.spriteFrame = await atlasFrame(COMMON, "common_1046.png");
+  range.setSiblingIndex(sliderNode.children.length - 1);
+  const slider = range.addComponent(Slider);
+  slider.handle = knob;
 
-  let state: ViewState;
-  let sectionIndex = 0;
-  let pageIndex = 0;
-  const tabs = Array.from({ length: 4 }, (_, i) => button(panel, `section_${i}`, (i - 1.5) * 157, 398, 149, 62, () => {
-    sectionIndex = i;
-    pageIndex = 0;
-    draw();
-  }));
-  const funds = uiLabel(goodsPanel, "balance", "", -84, 390, 432, 58, 25, INK);
-  funds.horizontalAlign = HorizontalTextAlignment.LEFT;
-  const refresh = button(goodsPanel, "refresh", 233, 390, 135, 66, actions.refresh);
-  const empty = uiLabel(goodsPanel, "empty", "", 0, 42, 560, 82, 27, MUTED);
-  const status = uiLabel(goodsPanel, "status", "", 0, -407, 603, 58, 23, INK);
-  const pageNumber = uiLabel(goodsPanel, "page_number", "", 0, -343, 132, 56, 23, MUTED);
-  const previous = button(goodsPanel, "previous", -144, -343, 128, 64, () => { --pageIndex; draw(); });
-  const next = button(goodsPanel, "next", 144, -343, 128, 64, () => { ++pageIndex; draw(); });
-
-  type ItemTable = Record<string, [name: string, icon: number]>;
-  const items = hasFile("tables/items.json") ? loadJson<ItemTable>("tables/items.json").catch(() => ({})) : Promise.resolve({});
-  const rows = Array.from({ length: PAGE_SIZE }, (_, i) => {
-    const row = uiNode(goodsPanel, `offer_${i}`, 0, 291 - i * 109, 606, 105);
-    surface(row, "line", 0, -53, 606, 2, new Color(216, 181, 132));
-    const iconSurface = surface(row, "item_frame", -254, 1, 80, 80, new Color(226, 198, 155), 11);
-    const icon = uiNode(iconSurface, "icon", 0, 0, 74, 74).addComponent(Sprite);
-    icon.sizeMode = Sprite.SizeMode.CUSTOM;
-    const name = uiLabel(row, "name", "", -57, 29, 294, 37, 27, INK);
-    const price = uiLabel(row, "price", "", -57, -3, 294, 31, 23, INK);
-    const quota = uiLabel(row, "quota", "", -57, -32, 294, 29, 21, MUTED);
-    name.horizontalAlign = price.horizontalAlign = quota.horizontalAlign = HorizontalTextAlignment.LEFT;
-    let itemId = 0;
-    let choose = () => {};
-    const buy = button(row, "buy", 225, 0, 148, 68, () => choose());
-    return {
-      row, name, price, quota, buy,
-      updateIcon(id: number) {
-        if (id === itemId) return;
-        itemId = id;
-        icon.spriteFrame = null;
-        void items.then(table => {
-          const def = table[String(id)];
-          const path = def && `icons/item/${def[1]}.webp`;
-          if (path && hasFile(path)) return spriteFrame(path);
-        }).then(sf => {
-          if (sf && icon.isValid && itemId === id) icon.spriteFrame = sf;
-        }).catch(() => {});
-      },
-      onBuy(action: () => void) { choose = action; },
-    };
-  });
-
-  const confirm = uiNode(root, "confirm_order", 0, 0, W, H);
-  confirm.active = false;
-  shade(confirm);
-  const border = surface(confirm, "frame", 0, 0, 564, 518, FRAME, 18);
-  const bill = surface(border, "bill", 0, 0, 552, 506, PAPER, 15);
-  const title = uiLabel(bill, "title", "", 0, 180, 468, 65, 35, INK);
-  const receives = uiLabel(bill, "receives", "", 0, 105, 467, 70, 28, INK);
-  const cost = uiLabel(bill, "cost", "", 0, 46, 470, 46, 26, INK);
-  const countLabel = uiLabel(bill, "count", "", -8, -49, 112, 66, 29, INK);
-  const minus = button(bill, "minus", -125, -49, 78, 65, () => step(-1));
-  const plus = button(bill, "plus", 108, -49, 78, 65, () => step(1));
-  const max = button(bill, "max", 199, -49, 83, 65, () => {
-    if (draft) step(draft.max - draft.count);
-  });
-  button(bill, "cancel", -121, -165, 211, 73, dismiss).set("取消", true);
-  const accept = button(bill, "accept", 121, -165, 211, 73, () => {
+  function dismiss() {
+    draft = undefined;
+    w.root.active = false;
+  }
+  function count(value: number) {
+    if (!draft) return;
+    draft.count = Math.max(1, Math.min(draft.max, value));
+    const fraction = draft.count / draft.max;
+    slider.progress = progress.fillRange = fraction;
+    setText(node("buy_count"), shopNumber(draft.count), 132, true);
+    setText(node("total_price"), shopNumber(BigInt(draft.offer.price) * BigInt(draft.count)), 270, true);
+    item.show({ id: draft.offer.itemId, base_id: draft.offer.itemId, quantity: draft.offer.bundle * draft.count });
+  }
+  range.on("slide", () => { if (draft) count(Math.round(slider.progress * draft.max)); });
+  touch(node("min_btn"), () => { if (draft) count(draft.count - 1); });
+  touch(node("plus_btn"), () => { if (draft) count(draft.count + 1); });
+  touch(node("max_btn"), () => { if (draft) count(draft.max); });
+  touch(node("cancel_btn"), dismiss);
+  touch(node("ok_btn"), () => {
     const order = draft;
     dismiss();
     if (order) actions.buy(order.section, order.offer, order.count);
   });
-  let draft: { section: ShopSection; offer: ShopOffer; verb: string; count: number; max: number } | undefined;
-
-  function dismiss() {
-    draft = undefined;
-    confirm.active = false;
-  }
-
-  function step(delta: number) {
-    if (!draft) return;
-    draft.count = Math.min(draft.max, Math.max(1, draft.count + delta));
-    const { section, offer, verb, count } = draft;
-    title.string = `确认${verb}`;
-    receives.string = `${offer.name} × ${shopNumber(offer.bundle * count)}`;
-    cost.string = `花费 ${shopNumber(offer.price * count)} ${section.currencyName}`;
-    countLabel.string = String(count);
-    minus.set("−", count > 1);
-    plus.set("+", count < draft.max);
-    max.set("最多", count < draft.max);
-    accept.set(`确认${verb}`, true, true);
-  }
-
-  function draw() {
-    const section = state.sections[sectionIndex];
-    const canBuy = !state.loading && !state.loadFailed && !state.buying && !state.pending;
-    const idle = !state.loading && !state.buying;
-    tabs.forEach((tab, i) => {
-      const option = state.sections[i];
-      tab.node.active = !!option;
-      if (option) tab.set(option.name, true, i === sectionIndex);
-    });
-    const retrying = !!state.pending;
-    refresh.set(retrying ? "重试本次" : "刷新", idle, retrying);
-    funds.string = section ? `${section.currencyName}余额　${shopNumber(section.balance)}` : "";
-    status.string = [state.status, state.loadFailed && section ? "刷新失败，请重试" : ""].filter(Boolean).join("\n");
-
-    const offers = section?.offers ?? [];
-    empty.node.active = offers.length === 0;
-    if (empty.node.active) {
-      empty.string = state.loading ? "正在读取商品…" : state.loadFailed ? "商城读取失败，请刷新重试" :
-        retrying ? "请重试本次交易，确认购买结果" : "当前没有可购买的商品";
-    }
-    const pages = Math.max(1, Math.ceil(offers.length / PAGE_SIZE));
-    pageIndex = Math.min(pageIndex, pages - 1);
-    previous.node.active = next.node.active = pageNumber.node.active = pages > 1;
-    previous.set("上一页", pageIndex > 0);
-    next.set("下一页", pageIndex + 1 < pages);
-    pageNumber.string = `${pageIndex + 1} / ${pages}`;
-
-    const verb = section?.currencyId === 1 ? "购买" : "兑换";
-    rows.forEach((row, i) => {
-      const offer = offers[pageIndex * PAGE_SIZE + i];
-      row.row.active = !!offer;
-      if (!offer) return;
-      row.name.string = offer.name;
-      row.price.string = `× ${shopNumber(offer.bundle)}　·　${shopNumber(offer.price)} ${section.currencyName}`;
-      row.quota.string = offer.period ? `${QUOTA_LABEL[offer.period]}剩余 ${offer.remaining} 份` : "";
-      row.updateIcon(offer.itemId);
-      const count = shopMaxCount(offer, section);
-      const soldOut = offer.period > 0 && offer.remaining === 0;
-      row.buy.set(soldOut ? "已购完" : count === 0 ? "余额不足" : verb, canBuy && count > 0, true);
-      row.onBuy(() => {
-        draft = { section, offer, verb, count: 1, max: count };
-        step(0);
-        confirm.active = true;
-      });
-    });
-  }
+  caption(node("cancel_btn"), "取消");
+  caption(node("max_btn"), "最大");
 
   return {
-    root,
-    render(value: ViewState) { state = value; draw(); },
-    show(on: boolean) { if (!on) dismiss(); root.active = on; },
+    dismiss,
+    open(section: ShopSection, offer: ShopOffer, max: number) {
+      draft = { section, offer, count: 1, max };
+      const verb = section.currencyId === MARKET ? "购买" : "兑换";
+      setText(node("title_label"), verb, 133);
+      setText(node("buy_count_title"), `${verb}数量：`, 115, true);
+      setText(node("name"), offer.name, 320, true);
+      setText(node("price"), shopNumber(offer.price), 90);
+      setText(node("limit"), quota(offer), 175, true);
+      node("coin").getComponent(Sprite)!.spriteFrame = coins.get(section.currencyId)!;
+      caption(node("ok_btn"), verb);
+      count(1);
+      slider.enabled = max > 1;
+      w.root.active = true;
+    },
   };
+}
+
+export async function buildShopPage(parent: Node, actions: Actions) {
+  const [art, backdrop, empty, mainTree, tabTree, pointsTree, marketTree, exchangeCell, marketCell] = await Promise.all([
+    loadInventoryArt(), spriteFrame("bg/bigbg_2.webp"), spriteFrame("bg/bigbg_3.webp"),
+    loadInventoryLayout(layouts.window), loadInventoryLayout(layouts.tab), loadInventoryLayout(layouts.points),
+    loadInventoryLayout(layouts.market), loadInventoryLayout(layouts.exchangeCell), loadInventoryLayout(layouts.marketCell),
+  ]);
+  const coins = new Map(await Promise.all([MARKET, ARENA, PRESTIGE, HONOR].map(async id =>
+    [id, await spriteFrame(itemIcon(art.items, id))] as const)));
+  const root = uiNode(parent, "shop_page", 0, 0, W, H);
+  root.active = false;
+  try {
+    let state: ViewState = { sections: [], loading: true, loadFailed: false, buying: false, pending: false };
+    let currency = MARKET, pointsCurrency = ARENA, camp = 0, prestigeOpen = false;
+    const { root: window, byName } = await buildLayout(mainTree, root, { panelImages: true, hide: ["good_cons", "scrollCon", "tips_btn"] });
+    window.setPosition(-W / 2, -H / 2, 0);
+    blockInput(window, W, H);
+    const node = (name: string) => byName.get(name)!;
+    const bg = node("background").addComponent(Sprite);
+    bg.sizeMode = Sprite.SizeMode.CUSTOM;
+    bg.spriteFrame = backdrop;
+    const fitBackground = () => {
+      const visible = view.getVisibleSize();
+      const scale = Math.max(1, visible.width / W, visible.height / H);
+      bg.node.setScale(scale, scale, 1);
+    };
+    const container = node("container");
+    setText(node("win_title"), "商城", 160);
+    touch(node("close_btn"), actions.close);
+    touch(node("btn"), () => { if (!state.loading && !state.buying) actions.refresh(); });
+
+    const selectTab = (target: number) => {
+      if (target === PRESTIGE) { prestigeOpen = true; camp = 0; }
+      else currency = target === MARKET ? MARKET : pointsCurrency;
+      draw();
+    };
+    const tabIds = [MARKET, ARENA, PRESTIGE];
+    const tabs = await Promise.all(["贝里市场", "积分", "声望商城"].map(async (title, i) => {
+      const tab = await buildLayout(tabTree, node("tab_container"), { hide: ["tab_tips", "red_num"] });
+      tab.root.name = `shop_tab_${tabIds[i]}`;
+      // MallWindow2 places at most four tabs with a 5 px leading inset and a 125 px step.
+      place(tab.root, 5 + i * 125, 0);
+      const button = tab.byName.get("tab_btn")!;
+      const label = tab.byName.get("title")!;
+      setText(label, title, 118);
+      touch(button, () => selectTab(tabIds[i]));
+      return { label: label.getComponent(Label)!, selected: tab.byName.get("select_bg")! };
+    }));
+
+    const market = await buildLayout(marketTree, container, {
+      panelImages: true, hide: ["tab_container", "tips_btn", "sliver_sell_tips"],
+    });
+    market.root.name = "market_panel";
+    place(market.root, 40, 0);
+    const marketView = viewport(market.byName.get("scroll_con")!, "market_goods", 0, 4, 622, 590);
+    const points = await buildLayout(pointsTree, container, {
+      panelImages: true, hide: ["add_btn", "refresh_panel", "Image_2_0_0", "Image_2_0_0_0"],
+    });
+    points.root.name = "points_panel";
+    place(points.root, 40, 103);
+    const pointsNode = (name: string) => points.byName.get(name)!;
+    for (const name of ["count", "coin"]) {
+      const n = pointsNode(name);
+      n.setPosition(n.position.x, n.position.y + 4);
+    }
+    const pointTabs = await Promise.all(Array.from({ length: 5 }, async (_, i) => {
+      const button = pointsNode(`tab_btn_${i + 1}`);
+      const label = pointsNode(`title_${i + 1}`);
+      button.active = label.active = i < 2;
+      if (i >= 2) return undefined;
+      setText(label, i === 0 ? "竞技" : "段位", 110);
+      const id = i === 0 ? ARENA : HONOR;
+      touch(button, () => { currency = pointsCurrency = id; draw(); });
+      const [selected, normal] = await Promise.all([
+        atlasFrame(COMMON, i === 0 ? "common_2021.png" : "common_2024.png"),
+        atlasFrame(COMMON, i === 0 ? "common_2023.png" : "common_2022.png"),
+      ]);
+      return { id, label: label.getComponent(Label)!, sprite: button.getComponent(Sprite)!, selected, normal };
+    }));
+    const pointsView = viewport(pointsNode("scrollCon"), "points_goods", 0, 8, 622, 648);
+
+    const prestige = await inventoryWindow(root, layouts.prestige, () => { prestigeOpen = false; draw(); });
+    prestige.root.name = "prestige_shop";
+    prestige.root.active = false;
+    const prestigeNode = (name: string) => prestige.byName.get(name)!;
+    setText(prestigeNode("win_title"), "声望商城", 160);
+    const camps = Array.from({ length: 6 }, (_, i) => {
+      const button = prestigeNode(`camp_btn_${i + 1}`);
+      touch(button, () => { camp = i; draw(); });
+      return button.getChildByName("select_image")!;
+    });
+    const confirm = await buyDialog(root, art, coins, actions);
+    const renderMarket = offerList(marketView, "market", marketCell, art, coins, empty, actions, choose);
+    const renderPoints = offerList(pointsView, "points", exchangeCell, art, coins, empty, actions, choose);
+    const renderPrestige = offerList(prestigeNode("list_panel"), "prestige", exchangeCell, art, coins, empty, actions, choose);
+    const setFunds = (count: Node, icon: Node, section: ShopSection | undefined) => {
+      setText(count, section ? shopNumber(section.balance) : "", 98, true);
+      icon.active = !!section;
+      if (section) icon.getComponent(Sprite)!.spriteFrame = coins.get(section.currencyId)!;
+    };
+
+    function choose(section: ShopSection, offer: ShopOffer) {
+      if (!root.active || !state.sections.includes(section) || state.loading || state.loadFailed || state.buying) return;
+      if (state.pending) { actions.notice("请先确认上一笔交易"); return; }
+      if (soldOut(offer)) { actions.notice("已达购买上限"); return; }
+      const max = shopMaxCount(offer, section);
+      if (max === 0) { actions.notice(`${section.currencyName}余额不足`); return; }
+      confirm.open(section, offer, max);
+    }
+
+    function draw() {
+      const mainSection = state.sections.find(s => s.currencyId === currency);
+      const marketSelected = currency === MARKET;
+      market.root.active = marketSelected;
+      points.root.active = !marketSelected;
+      node("count").active = marketSelected;
+      node("coin").active = marketSelected && !!mainSection;
+      caption(node("btn"), state.buying ? "交易确认中" : state.loading ? "读取中…" : state.pending ? "重试本次" : "刷新");
+      tabs.forEach((tab, i) => {
+        tab.selected.active = tabIds[i] === (prestigeOpen ? PRESTIGE : marketSelected ? MARKET : ARENA);
+        tab.label.color = tab.selected.active ? Color.WHITE : TAB_NORMAL;
+      });
+      pointTabs.forEach(tab => {
+        if (!tab) return;
+        tab.sprite.spriteFrame = tab.id === pointsCurrency ? tab.selected : tab.normal;
+        tab.label.color = tab.id === pointsCurrency ? Color.WHITE : TAB_NORMAL;
+      });
+      if (marketSelected) {
+        setFunds(node("count"), node("coin"), mainSection);
+        renderMarket(mainSection, state);
+      } else {
+        setFunds(pointsNode("count"), pointsNode("coin"), mainSection);
+        renderPoints(mainSection, state);
+      }
+      prestige.root.active = prestigeOpen;
+      if (prestigeOpen) {
+        const section = state.sections.find(s => s.currencyId === PRESTIGE);
+        camps.forEach((selected, i) => { selected.active = i === camp; });
+        setFunds(prestigeNode("res_label"), prestigeNode("res_icon"), section);
+        renderPrestige(section, state, camp);
+      }
+    }
+
+    fitBackground();
+    view.on("design-resolution-changed", fitBackground);
+    root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fitBackground));
+    return {
+      root,
+      render(value: ViewState) { state = value; draw(); },
+      show(on: boolean) {
+        if (!on) {
+          confirm.dismiss();
+          prestigeOpen = false;
+          prestige.root.active = false;
+        }
+        root.active = on;
+      },
+    };
+  } catch (error) {
+    root.destroy();
+    throw error;
+  }
 }

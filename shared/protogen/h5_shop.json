@@ -1,0 +1,45 @@
+{
+  "send": {
+    "60720": [],
+    "60721": [
+      {"name": "request_id", "type": "string"},
+      {"name": "offer_id", "type": "int32"},
+      {"name": "item_id", "type": "uint32"},
+      {"name": "currency_id", "type": "uint32"},
+      {"name": "bundle", "type": "uint32"},
+      {"name": "price", "type": "uint32"},
+      {"name": "count", "type": "uint16"}
+    ]
+  },
+  "recv": {
+    "60720": [
+      {"name": "code", "type": "uint8"},
+      {"name": "msg", "type": "string"},
+      {"name": "sections", "type": "array", "fields": [
+        {"name": "name", "type": "string"},
+        {"name": "currency_id", "type": "uint32"},
+        {"name": "currency_name", "type": "string"},
+        {"name": "balance", "type": "uint64"},
+        {"name": "offers", "type": "array", "fields": [
+          {"name": "offer_id", "type": "int32"},
+          {"name": "item_id", "type": "uint32"},
+          {"name": "name", "type": "string"},
+          {"name": "bundle", "type": "uint32"},
+          {"name": "price", "type": "uint32"},
+          {"name": "period", "type": "uint8"},
+          {"name": "remaining", "type": "uint32"}
+        ]}
+      ]}
+    ],
+    "60721": [
+      {"name": "request_id", "type": "string"},
+      {"name": "code", "type": "uint8"},
+      {"name": "msg", "type": "string"},
+      {"name": "offer_id", "type": "int32"},
+      {"name": "item_id", "type": "uint32"},
+      {"name": "amount", "type": "uint32"},
+      {"name": "currency_id", "type": "uint32"},
+      {"name": "cost", "type": "uint64"}
+    ]
+  }
+}

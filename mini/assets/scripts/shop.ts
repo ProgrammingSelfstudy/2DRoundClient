@@ -10,15 +10,16 @@ export function shopFeature(app: App) {
   const storageKey = role?.rid && role.srv_id ? `h5-shop:${role.srv_id}:${role.rid}` : "";
   let sections: ShopSection[] = [];
   let pending = loadPending();
-  let status = pending ? pendingText(pending) : "";
   let loading = false;
   let loadFailed = false;
   let buying = false;
+  let opening = 0;
 
   const page = app.windows.define("popup", async parent => buildShopPage(parent, {
-    close: () => page.hide(),
+    close,
     refresh: () => { if (pending) void settle(); else void refresh(); },
     buy: submit,
+    notice,
   }), w => w.show(false));
 
   function loadPending(): ShopOrder | undefined {
@@ -49,9 +50,13 @@ export function shopFeature(app: App) {
 
   function paint() {
     const w = page.ready();
-    if (w?.root.isValid && w.root.active) {
-      w.render({ sections, loading, loadFailed, buying, pending: !!pending, status });
+    if (w?.root.isValid && w.root.activeInHierarchy) {
+      w.render({ sections, loading, loadFailed, buying, pending: !!pending });
     }
+  }
+
+  function notice(text: string) {
+    if (page.ready()?.root.activeInHierarchy) app.toast(text);
   }
 
   async function refresh() {
@@ -62,8 +67,9 @@ export function shopFeature(app: App) {
     try {
       await app.ensureConnected();
       sections = readShopCatalog(await app.session.request(SHOP_CATALOG, {}, SHOP_CATALOG));
-    } catch {
+    } catch (error) {
       loadFailed = true;
+      notice((error as Error).message || "商城读取失败，请刷新重试");
     } finally {
       loading = false;
       paint();
@@ -71,7 +77,7 @@ export function shopFeature(app: App) {
   }
 
   function submit(section: ShopSection, offer: ShopOffer, count: number) {
-    if (pending || loading || buying || loadFailed || !sections.includes(section)) return;
+    if (pending || loading || buying || loadFailed || !sections.includes(section) || !section.offers.includes(offer)) return;
     const order = createShopOrder(section, offer, count);
     if (!order) return;
     remember(order, "");
@@ -82,31 +88,37 @@ export function shopFeature(app: App) {
     const order = pending;
     if (!order || loading || buying) return;
     buying = true;
-    status = "正在确认交易…";
     paint();
     try {
       await app.ensureConnected();
       const result = await buyShop(app.session, order);
       remember(undefined, order.requestID);
-      status = result.ok === true
+      notice(result.ok === true
         ? `已扣 ${shopNumber(result.cost)} ${order.currencyName}，已到账 ${order.offer.name} × ${shopNumber(result.amount)}`
-        : result.message;
+        : result.message);
     } catch {
-      status = pendingText(order);
+      notice(pendingText(order));
     } finally {
       buying = false;
     }
-    if (!pending && page.ready()?.root.active) await refresh();
+    if (!pending && page.ready()?.root.activeInHierarchy) await refresh();
     else paint();
   }
 
   async function open() {
+    const request = ++opening;
     const w = await page.front();
-    if (!w.root.isValid || w.root.active) return;
+    if (request !== opening || !w.root.isValid || w.root.active) return;
     w.show(true);
     paint();
-    if (!pending) await refresh();
+    if (pending) notice(pendingText(pending));
+    await refresh();
   }
 
-  return { open };
+  function close() {
+    opening++;
+    page.hide();
+  }
+
+  return { open, close };
 }
