@@ -176,6 +176,7 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
       disposeFeedback = mountFeedback({
         hideTrigger: () => !!(app.windows.layer("full").getChildByName("summon_page")?.activeInHierarchy ||
           app.windows.layer("full").getChildByName("star_tower_page")?.activeInHierarchy ||
+          app.windows.layer("popup").getChildByName("shop_page")?.activeInHierarchy ||
           app.windows.layer("popup").getChildByName("formation_panel")?.activeInHierarchy),
         isGameOverlayOpen: () => ["popup", "full"] .some(layer => app.windows.layer(layer as "popup" | "full").children.some(n => n.activeInHierarchy)),
         snapshot: () => log.snapshot(),

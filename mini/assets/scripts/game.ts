@@ -9,6 +9,7 @@ import { devtools } from "./devtools";
 import { formationFeature } from "./formation";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
+import { shopFeature } from "./shop";
 import { starTowerFeature } from "./startower";
 import { summonFeature } from "./summon";
 import type { Win } from "./windows";
@@ -35,9 +36,11 @@ export async function enterCity(app: App): Promise<void> {
   const tower = starTowerFeature(app, formation, shown => main.icons.show(!shown && tab === 1));
   const summon = summonFeature(app, shown => main.icons.show(!shown && tab === 1),
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
+  const shop = shopFeature(app);
   city.onBuilding(bd => {
     if (bd.bid === 5) navigate("summon");
     else if (bd.bid === 4) navigate("tower");
+    else if (bd.bid === 1) attempt(app, shop.open);
     else app.toast(`${bd.name.replace("图标", "")}：暂未开放`);
   });
   const devLev = query.get("lev"); // ?lev= is a dev override to see the icons of a higher level
