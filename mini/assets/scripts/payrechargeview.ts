@@ -75,6 +75,7 @@ async function vipHeader(title: Node, view: PayView) {
 
 async function diamondTiers(body: Node, view: PayView) {
   const { root, byName } = await payLayout(body, "vip/charge_panel");
+  place(root, 0, 0);
   const tiers = rows(view.state(16700), "list");
   const scroll = byName.get("scrollCon")!;
   sizeOf(scroll).height -= 38;
@@ -98,6 +99,7 @@ async function diamondTiers(body: Node, view: PayView) {
 
 async function klbProducts(body: Node, view: PayView) {
   const { root, byName } = await payLayout(body, "vip/klb_panel");
+  place(root, 0, 0);
   const scroll = byName.get("scrollCon")!;
   sizeOf(scroll).height = 640;
   const items = view.tables.products.filter(product => product.id >= 30001 && product.id <= 30020 && product.id !== 30017)

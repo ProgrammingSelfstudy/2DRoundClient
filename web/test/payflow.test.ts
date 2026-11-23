@@ -89,11 +89,11 @@ function paySocket() {
   };
 }
 
-test("original pay screens open, create a pending QR order, and perform server-gated claims/exchange", {
+test("original pay screens align their card columns, create pending QR orders, and perform server-gated claims/exchange", {
   skip: !options.releaseDir && "Set PAY_RELEASE to the base release with the pay UI overlay",
 }, async () => {
   assert.ok(options.engineDir && options.typescriptPath, "Set COCOS_JS_DIR and COCOS_TYPESCRIPT");
-  const { canvas, cc, load, tapCenter, settle } = await cocosFixture({ ...options, designOrigin: true });
+  const { canvas, cc, load, tapCenter, settle, bounds, assertInside } = await cocosFixture({ ...options, designOrigin: true });
   await load("cdn").loadRelease();
   const { Session } = load("shared/session"), { Store } = load("store"), { Windows } = load("windows");
   const socket = paySocket(), wire = new Session(socket as never);
@@ -117,14 +117,24 @@ test("original pay screens open, create a pending QR order, and perform server-g
   const text = (name: string) => active(name).getComponent(cc.Label).string;
   const buttonText = (name: string) => findActive(active(name), "label").getComponent(cc.Label).string;
   const click = async (name: string) => { tapCenter(active(name)); await settle(); };
+  const checkCardColumn = (panelName: string, cardName: string) => {
+    const panel = active(panelName), card = active(cardName);
+    assert.equal(bounds(panel).left, bounds(panel.parent).left, `${panelName} must start at the left of container_1`);
+    const clip = card.parent.parent;
+    assertInside(card, clip);
+    const { left, right } = bounds(card), viewport = bounds(clip);
+    assert.ok(left - viewport.left <= 6 && viewport.right - right <= 6, `${cardName} must fill the scroll viewport`);
+    assert.ok(right <= 720, `${cardName} is clipped at the right of the 720px design`);
+  };
   try {
     await pay.open("recharge");
+    checkCardColumn("charge_panel", "charge_item");
     assert.equal(text("price"), "60");
     await click("charge_btn");
     assert.match(text("message"), /不支持扫码直充/);
     assert.equal(orderCount(), 0);
     await click("ok_btn");
-    active("klb_item");
+    checkCardColumn("klb_panel", "klb_item");
     assert.match(text("klb_balance"), /快乐币：100/);
     await click("charge_btn");
     assert.match(text("message"), /上传付款凭证/);
