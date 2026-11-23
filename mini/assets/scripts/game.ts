@@ -146,7 +146,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
       attempt(app, target === "arena" ? arena.open : arena.openRank);
       return;
     }
-    if (target === "dungeons" || target === "stone" || target === "expedition") { selectTab(5, target); return; }
+    if (target === "dungeons" || target === "stone" || target === "expedition" || target === "practisetower") { selectTab(5, target); return; }
     if (target === "guild") { selectTab(6); return; }
     arena.close();
     if (target === "friends" || target === "chat") { socialPanel.open(target); return; }

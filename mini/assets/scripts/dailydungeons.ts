@@ -13,15 +13,17 @@ import { expeditionBadge } from "./dungeonwidgets";
 import { buildExpeditionBox, buildExpeditionGuard, buildExpeditionMap, buildExpeditionModes, buildExpeditionSupport } from "./expeditionpage";
 import { expeditionShopFeature } from "./expeditionshop";
 import { buildFormPanel, type Formation } from "./formpanel";
+import { practiseTowerFeature } from "./practisetower";
 import type { Msg } from "./shared/proto/codec";
 import { buildTowerStatistics } from "./startowerstatistics";
 
-export type DungeonSection = "dungeons" | "stone" | "expedition";
+export type DungeonSection = "dungeons" | "stone" | "expedition" | "practisetower";
 type Current = () => boolean;
 
 export function dailyDungeonFeature(app: App) {
   const { session, store, windows } = app;
   const battle = dungeonBattle(app);
+  const practise = practiseTowerFeature(app);
   const expeditionShop = expeditionShopFeature(app);
   const tap = (fn: () => Promise<unknown>) => attempt(app, fn);
   let generation = 0, pending: number | undefined;
@@ -32,7 +34,7 @@ export function dailyDungeonFeature(app: App) {
   let lastTeam: Msg | undefined;
   const loanIds = new Map<string, number>();
 
-  const page = windows.define("page", async parent => buildTrainingPage(parent, await dungeonArt(), entry => tap(() => openEntry(entry))),
+  const page = windows.define("page", async parent => buildTrainingPage(parent, await dungeonArt(), entry => tap(() => openEntry(entry)), practise.entry),
     w => { w.root.active = false; });
   const daily = windows.define("popup", async parent => buildStonePage(parent, await dungeonArt(), {
     back: resetToTraining,
@@ -87,6 +89,7 @@ export function dailyDungeonFeature(app: App) {
     section = "dungeons";
     [daily, map, modes, guard, box, support, confirm, rule, win, loss, statistics, gains, form].forEach(w => w.hide());
     expeditionShop.close();
+    practise.close();
     battle.close();
   }
 
@@ -106,7 +109,8 @@ export function dailyDungeonFeature(app: App) {
     if (at !== generation || !menu.root.isValid) return;
     menu.render(store.role.lev);
     menu.root.active = true;
-    if (next !== "dungeons") {
+    if (next === "practisetower") await practise.open();
+    else if (next !== "dungeons") {
       const original = art.entries.find(entry => entry.target === (next === "stone" ? 2 : 3));
       if (original) await openEntry(original);
     }
@@ -496,7 +500,7 @@ export function dailyDungeonFeature(app: App) {
     if (current()) await view.open(loot, current);
   }
 
-  return { open, close, fighting: () => fighting };
+  return { open, close, fighting: () => fighting || practise.fighting() };
 }
 
 function requireSuccess(reply: Msg, fallback: string) {

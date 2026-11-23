@@ -17,7 +17,8 @@ const TRAINING_ROW = 305, TRAINING_GAP = 18, TRAINING_TOP = 20;
 const STAGE_ROW = 125;
 const TAB_STEP = 140;
 
-export async function buildTrainingPage(parent: Node, art: DungeonArt, open: (entry: TrainingEntry) => void) {
+export async function buildTrainingPage(parent: Node, art: DungeonArt, open: (entry: TrainingEntry) => void,
+  buildExtra?: (parent: Node) => Promise<Node | undefined>) {
   const { root, byName } = await dungeonWindow(parent, "esercise/esercise_window", false);
   blockInput(root, W, H);
   const background = byName.get("bg")!;
@@ -44,7 +45,15 @@ export async function buildTrainingPage(parent: Node, art: DungeonArt, open: (en
     dungeonTap(image, () => open(entry));
     return { entry, mask: card.byName.get("limitMask")!, label: card.byName.get("textLimitLev")! };
   }));
-  scroll.resize(TRAINING_TOP * 2 + cards.length * (TRAINING_ROW + TRAINING_GAP) - TRAINING_GAP);
+  const extra = await buildExtra?.(scroll.content);
+  const end = TRAINING_TOP + cards.length * (TRAINING_ROW + TRAINING_GAP);
+  if (extra) {
+    const scale = 658 / sizeOf(extra).width;
+    const height = sizeOf(extra).height * scale;
+    extra.setScale(scale, scale, 1);
+    extra.setPosition(29, -end - height, 0);
+    scroll.resize(end + height + TRAINING_TOP);
+  } else scroll.resize(end - TRAINING_GAP + TRAINING_TOP);
   return {
     root,
     render(level: number) {
