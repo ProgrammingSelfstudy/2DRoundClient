@@ -14,7 +14,7 @@ test("original backpack and equipment windows drive the H5 inventory through Coc
   skip: !options.releaseDir && "requires the Cocos 3.8.8 bundle, TypeScript, and dev54 backpack release",
 }, async () => {
   assert.ok(options.engineDir && options.typescriptPath, "Set COCOS_JS_DIR and COCOS_TYPESCRIPT");
-  const { cc, canvas, load, tap, tapCenter, swipe, settle } = await cocosFixture(options);
+  const { cc, canvas, load, tap, tapCenter, swipe, settle, bounds, assertInside } = await cocosFixture(options);
   const { Store } = load("store");
   const windows = new (load("windows").Windows)(canvas);
   const starter = { partner_id: 77, bid: 70501, lev: 1, star: 5, power: 555 };
@@ -245,7 +245,22 @@ test("original backpack and equipment windows drive the H5 inventory through Coc
   assert.equal(panelLabel("name"), "粗制铁剑");
   await click(button("tab_btn_1"));
   await click(button("btn_redu"));
-  assert.equal(button("quantity_input").getComponent(cc.EditBox).string, "1");
+  const quantity = button("quantity_input").getComponent(cc.EditBox);
+  const quantityFrame = button("Image_2");
+  const fieldBounds = bounds(quantityFrame), labelBounds = bounds(quantity.textLabel.node);
+  assert.equal(quantity.string, "1");
+  assertInside(quantity.textLabel.node, quantityFrame);
+  assert.ok(Math.abs((labelBounds.top + labelBounds.bottom) - (fieldBounds.top + fieldBounds.bottom)) < .02);
+  assert.equal(quantity.textLabel.verticalAlign, cc.Label.VerticalAlign.CENTER);
+  await click(button("btn_add"));
+  assert.equal(quantity.string, "2");
+  tapCenter(quantityFrame);
+  const input = document.activeElement as HTMLInputElement;
+  assert.equal(input?.tagName, "INPUT");
+  input.value = "1";
+  input.dispatchEvent(new Event("input"));
+  input.blur();
+  assert.equal(quantity.string, "1");
   await click(button("btn_comp"));
   const quote = { storage: 3, args: [{ id: 40101001, bid: 40101, num: 1 }] };
   assert.deepEqual(sendFor(10521), [quote]);

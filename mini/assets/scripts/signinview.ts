@@ -168,7 +168,7 @@ export async function buildSignInView(parent: Node, popup: Node, actions: SignIn
 
 async function buildRedeemDialog(parent: Node, submit: (code: string) => void) {
   const [tree, inputFrame] = await Promise.all([
-    loadInventoryLayout("common/common_alert"), atlasFrame(COMMON, "common_1021.png"),
+    loadInventoryLayout("common/common_alert"), atlasFrame(COMMON, "common_1021.png", [13, 16, 14, 18]),
   ]);
   const { root, byName } = await buildLayout(tree, parent, { panelImages: true });
   root.name = "redeem_dialog";
@@ -186,22 +186,23 @@ async function buildRedeemDialog(parent: Node, submit: (code: string) => void) {
   const ok = byName.get("ok_btn")!;
   place(ok, sizeOf(panel).width / 2 + 16, 62);
   caption(ok, "兑换");
-  const field = picture(panel, "code_input", sizeOf(panel).width / 2, 105, 300, 60);
-  field.spriteFrame = inputFrame;
+  // CommonAlert.createInputContainer places the field from the content panel's lower left.
+  const field = picture(panel, "code_input", sizeOf(panel).width / 2, 105, 300, 60).node;
   const editLabel = (name: string, color: Color) => {
-    const label = uiLabel(field.node, name, "", 0, 0, 280, 60, 25, color);
+    const label = uiLabel(field, name, "", 0, 0, 300, 60, 25, color);
+    sizeOf(label.node).setAnchorPoint(0, 1); // EditBox positions its labels by their top-left corner.
     label.horizontalAlign = HorizontalTextAlignment.LEFT;
-    label.verticalAlign = VerticalTextAlignment.CENTER;
     label.overflow = Label.Overflow.CLAMP;
-    label.enableWrapText = false;
     return label;
   };
-  const edit = field.node.addComponent(EditBox);
-  edit.textLabel = editLabel("code", new Color(51, 29, 15));
-  edit.placeholderLabel = editLabel("placeholder", new Color(135, 119, 102));
+  const edit = field.addComponent(EditBox);
+  edit.backgroundImage = inputFrame; // EditBox sets the Sprite's frame when it is enabled.
+  edit.textLabel = editLabel("code", new Color(105, 55, 7));
+  edit.placeholderLabel = editLabel("placeholder", new Color(70, 90, 120));
   edit.placeholder = "请输入正确的兑换码";
   edit.maxLength = 32;
   edit.inputMode = EditBox.InputMode.SINGLE_LINE;
+  edit.textLabel.verticalAlign = VerticalTextAlignment.CENTER;
   edit.returnType = EditBox.KeyboardReturnType.DONE;
   touch(ok, () => submit(edit.string));
   return {

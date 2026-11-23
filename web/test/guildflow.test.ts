@@ -11,7 +11,7 @@ const options = {
 };
 
 const SERVER = "symlf_1", GUILD_ID = 19, FIRST_BOSS = 101, ZORO = 70501;
-const OWNER = 28, GUEST = 2, OWNER_COIN = 51_070_000;
+const OWNER = 28, GUEST = 2, OWNER_COIN = 51_318_613;
 const BOSS_UNIT = 501011, DAMAGE = 3600;
 const rules = {
   minimumLevel: 18, creationVip: 2, creationGold: 100, dayExpMax: 3000, transferHours: 48, joinCooldownHours: 12,
@@ -545,6 +545,10 @@ test("the original city guild entry drives creation, membership, donations, care
   scrollRows(visible(skillPane, "scroll_view"), [visible(skillPane, "attr_hp_max_per"), visible(skillPane, "attr_dam")], 620, 110);
   check(skillPane, ...Array.from({ length: 6 }, (_, i) => "item_" + (i + 1)));
   assert.equal(label(skillPane, "item_lev_1"), "0");
+  const cost = visible(visible(skillPane, "cost_bg_2"), "cost_txt").getComponent(cc.Label);
+  assert.equal(cost.string, "5,129万/6,000");
+  assert.equal(cost.enableWrapText, false);
+  assert.equal(cost.overflow, cc.Label.Overflow.SHRINK);
   setVisibleHeight(1440);
   await click(visible(skillPane, "tab_btn_2"));
   assert.match(label(ownerScreen("guildskill_main_window"), "career_desc"), /法师职业/);

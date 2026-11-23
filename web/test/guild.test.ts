@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decode, encode } from "../src/proto/codec.ts";
 import { recv, send } from "../src/proto/schema.ts";
-import { H5_GUILD_VIEW, bossActions, donationState, guildForm, guildIdentity, joinOffer, memberActions, type GuildBoss, type Player } from "../../mini/assets/scripts/guildmodel.ts";
+import { H5_GUILD_VIEW, bossActions, donationState, guildForm, guildIdentity, joinOffer, memberActions, moneyText, type GuildBoss, type Player } from "../../mini/assets/scripts/guildmodel.ts";
 
 const player: Player = { level: 20, power: 52000, vip: 2, coin: 24000, gold: 100, contribution: 90 };
 const guild = { gid: 19, gsrv_id: "symlf_1", members_num: 3, members_max: 15, apply_type: 1, apply_lev: 18, apply_power: 50000, is_apply: 0 };
@@ -52,6 +52,16 @@ test("donation boxes can only be claimed once at the server's threshold", () => 
   assert.equal(donationState(state, 1500, 2).canClaim, true);
   assert.equal(donationState(state, 2000, 2).canClaim, false);
   assert.equal(donationState({ donate_list: [], donate_exp: 0 }, 1000, 1).donated, false);
+});
+
+test("guild skill costs use the original currency units", () => {
+  assert.equal(moneyText(6_000), "6,000");
+  assert.equal(moneyText(99_999), "99,999");
+  assert.equal(moneyText(100_000), "10万");
+  assert.equal(moneyText(51_298_613), "5,129万");
+  assert.equal(moneyText(100_000_000), "1亿");
+  assert.equal(moneyText(159_000_000), "1.5亿");
+  assert.equal(moneyText(10_159_000_000), "101亿");
 });
 
 test("boss actions depend on today's boss, attempts, sweep damage and price", () => {

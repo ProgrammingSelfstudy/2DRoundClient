@@ -1,5 +1,5 @@
 import {
-  Color, EditBox, HorizontalTextAlignment, Label, Node, Sprite, Vec3, type EventTouch,
+  EditBox, Label, Node, Sprite, Vec3, type EventTouch,
 } from "cc";
 import { atlasFrame } from "./cdn";
 import {
@@ -7,7 +7,7 @@ import {
   place, qualityColor, quantityLabel, replaceSprite, setArt, sizeOf, touch, type InventoryArt,
 } from "./inventorydialog";
 import type { ItemAmount, ItemDetail, Slot } from "./inventorymodel";
-import { INK, uiLabel, uiNode, uiScroll } from "./moduleui";
+import { INK, uiNode, uiScroll } from "./moduleui";
 
 type CountChange = (count: number) => void;
 type Back = () => void;
@@ -23,23 +23,25 @@ function stepper(minus: Node, plus: Node, max: number, initial: number, update: 
   return { set, get: () => count };
 }
 
-function numberInput(parent: Node, controls: ReturnType<typeof stepper>, centerX: number, centerY: number,
-  w: number, h: number, color: Color) {
-  const n = uiNode(parent, "quantity_input", 0, 0, w, h);
-  place(n, centerX, centerY);
-  const label = uiLabel(n, "text", "", 0, 0, w, h, 26, color);
-  label.enableWrapText = false;
+function numberInput(frame: Node, label: Label, controls: ReturnType<typeof stepper>) {
+  const { width, height } = sizeOf(frame);
+  const n = uiNode(frame, "quantity_input", 0, 0, width, height);
+  n.active = false;
+  label.node.parent = n;
+  sizeOf(label.node).setAnchorPoint(0, 1); // EditBox positions its text from the top left.
+  label.overflow = Label.Overflow.SHRINK;
   const input = n.addComponent(EditBox);
   input.textLabel = label;
   input.inputMode = EditBox.InputMode.NUMERIC;
   input.maxLength = 6;
   input.returnType = EditBox.KeyboardReturnType.DONE;
-  label.horizontalAlign = HorizontalTextAlignment.CENTER;
+  label.verticalAlign = Label.VerticalAlign.CENTER;
   input.string = String(controls.get());
   n.on(EditBox.EventType.EDITING_DID_ENDED, () => {
     const value = Number(input.string);
     controls.set(Number.isFinite(value) ? value : controls.get());
   });
+  n.active = true;
   return input;
 }
 
@@ -104,10 +106,11 @@ export async function buildQuantityWindow(parent: Node, back: Back, assets: Inve
   name.color = qualityColor(assets.items[slot.base_id]?.[3] ?? 0);
   const button = node("btn_comp");
   caption(button, sell ? "出售" : "合成");
-  node("comp_num").active = false;
 
+  let frame: Node;
   let value: Label | undefined, perItem = 0;
   if (sell) {
+    frame = node("Image_2");
     node("sell_tips").active = false;
     const cost = node("cost_bg_2014");
     const gain = assets.art.values[slot.base_id]?.[0];
@@ -120,6 +123,7 @@ export async function buildQuantityWindow(parent: Node, back: Back, assets: Inve
     }
   } else {
     const art = picture(node("comp_node"), "quantity_background", 0, 0, 194, 41);
+    frame = art.node;
     art.type = Sprite.Type.SLICED;
     await setArt(art, COMMON, "common_1021", [9, 10, 14, 28]);
   }
@@ -129,7 +133,7 @@ export async function buildQuantityWindow(parent: Node, back: Back, assets: Inve
     input.string = String(count);
     if (value) value.string = String(count * perItem);
   });
-  input = numberInput(panel, controls, sell ? 299 : 300, sell ? 187.85 : 176, 194, 41, sell ? Color.WHITE : Color.BLACK);
+  input = numberInput(frame, node("comp_num").getComponent(Label)!, controls);
   touch(button, () => submit(controls.get()));
   controls.set(controls.get());
 }

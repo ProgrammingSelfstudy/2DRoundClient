@@ -4,7 +4,7 @@ import { itemIcon, place, sizeOf } from "./inventorydialog";
 import { GREEN, uiItem } from "./moduleui";
 import { socialScroll } from "./socialstyle";
 import { spineNode } from "./spine";
-import { careers, numberText, type GuildSkills, type SkillStep } from "./guildmodel";
+import { careers, moneyText, numberText, type GuildSkills, type SkillStep } from "./guildmodel";
 import type { GuildContext, GuildPageApi } from "./guildpage";
 import { button, captionAt, fitGuildBackdrop, guildWindow, image, listItems, part, SKILL, text } from "./guildwidgets";
 
@@ -98,8 +98,9 @@ export async function buildGuildSkills(parent: Node, ctx: GuildContext, api: Gui
       box.active = !!entry;
       if (!entry) return;
       const [id, count] = entry;
-      text(box.getChildByName("cost_txt")!, numberText(balance(id)) + "/" + numberText(count), 151, 28).color =
-        balance(id) >= count ? Color.WHITE : new Color(255, 132, 112);
+      const owned = balance(id), costLabel = box.getChildByName("cost_txt")!;
+      text(costLabel, `${moneyText(owned)}/${moneyText(count)}`, sizeOf(costLabel).width).color =
+        owned >= count ? new Color(255, 246, 228) : new Color(255, 139, 139);
       await image(box.getChildByName("cost_icon")!, itemIcon(items, id));
     }));
   }

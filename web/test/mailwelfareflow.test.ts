@@ -221,7 +221,7 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   skip: !options.releaseDir && "requires the Cocos 3.8.8 bundle, TypeScript, and dev54 mail and welfare release",
 }, async t => {
   assert.ok(options.engineDir && options.typescriptPath, "Set COCOS_JS_DIR and COCOS_TYPESCRIPT");
-  const { cc, canvas, load, tap, tapAt, tapCenter, swipe, wheel, settle, bounds } = await cocosFixture({ ...options, designOrigin: true });
+  const { cc, canvas, load, tap, tapAt, tapCenter, swipe, wheel, settle, bounds, assertInside } = await cocosFixture({ ...options, designOrigin: true });
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: FIRST_MIDNIGHT - 30_000 + DEVICE_SKEW });
   const socket = welfareSocket();
   const session = new (load("shared/session").Session)(socket);
@@ -673,10 +673,30 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   tapCenter(active(sign, "redeem_tab"));
   await settle();
   const redeem = active(popup, "redeem_dialog");
-  active(redeem, "code_input").getComponent(cc.EditBox).string = "TEST2026";
+  const field = active(redeem, "code_input");
+  const { left, right, bottom, top } = bounds(field);
+  const panel = bounds(active(redeem, "main_container"));
+  assert.deepEqual([right - left, top - bottom], [300, 60]);
+  assert.ok(Math.abs((left + right) / 2 - (panel.left + panel.right) / 2) < .01);
+  assert.ok(Math.abs((top + bottom) / 2 - panel.bottom - 105) < .01);
+  const frame = field.getComponent(cc.Sprite)?.spriteFrame;
+  const original = await load("cdn").atlasFrame("ui/common/common.json", "common_1021.png");
+  assert.ok(frame, "The original input frame stays visible when the EditBox is enabled");
+  assert.deepEqual(frame.rect, original.rect);
+  assert.equal(frame.texture, original.texture);
+  const edit = field.getComponent(cc.EditBox);
+  assert.equal(edit.placeholder, "请输入正确的兑换码");
+  assertInside(edit.placeholderLabel.node, field);
+  tapAt(left + 20, (top + bottom) / 2);
+  const input = document.activeElement as HTMLInputElement;
+  assert.equal(input?.tagName, "INPUT", "Tapping inside the original frame focuses the H5 input");
+  input.value = "TEST2026";
+  input.dispatchEvent(new Event("input"));
+  assert.equal(edit.string, "TEST2026");
   tapCenter(active(redeem, "ok_btn"));
   await settle();
   assert.deepEqual(requests(10945), [{ card_id: "TEST2026" }]);
+  assert.equal(document.activeElement, null);
   assert.equal(findActive(popup, "redeem_dialog"), undefined);
   tapCenter(active(bottomMenu, "mainui_tab_1"));
   assert.equal(log.at(-1), "city");
