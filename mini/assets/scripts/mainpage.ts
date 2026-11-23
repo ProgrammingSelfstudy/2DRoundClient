@@ -7,6 +7,7 @@ import { LNode, buildLayout } from "./ui";
 import { W, H } from "./design";
 import { isTap } from "./formdialogs";
 import { IconBar, buildIconBar } from "./iconbar";
+import { profileData, type ProfileFrame } from "./playerprofiledata";
 import { spineNode } from "./spine";
 import type { Assets, Role } from "./store";
 
@@ -31,7 +32,7 @@ function addSprite(parent: Node, name: string, frame?: SpriteFrame): Sprite {
   return sprite;
 }
 
-export async function buildPlayerHead(holder: Node, withAvatarBorder = true, style?: { matte: SpriteFrame; rim: SpriteFrame }): Promise<(faceId: number) => void> {
+export async function buildPlayerHead(holder: Node, withAvatarBorder = true, style?: { matte: SpriteFrame; rim: SpriteFrame }): Promise<(faceId: number, decoration?: ProfileFrame) => void> {
   const [matte, border] = await Promise.all([
     style?.matte ?? atlasFrame(COMMON_ATLAS, "common_1032.png"),
     withAvatarBorder && hasFile(DEFAULT_BORDER) ? spriteFrame(DEFAULT_BORDER).catch(() => null) : null,
@@ -54,11 +55,24 @@ export async function buildPlayerHead(holder: Node, withAvatarBorder = true, sty
   const portrait = addSprite(clip, "portrait");
   portrait.node.setPosition(0, 2, 0); // PlayerHead offsets the icon back up inside the clip
 
-  const rim = addSprite(head, "avatar_border", style?.rim ?? border ?? await atlasFrame(COMMON_ATLAS, "common_1031.png"));
+  const defaultRim = style?.rim ?? border ?? await atlasFrame(COMMON_ATLAS, "common_1031.png");
+  const rim = addSprite(head, "avatar_border", defaultRim);
   if (border) rim.node.setScale(100 / 117, 100 / 117, 1); // PlayerHead.showBg scale for a loose headcircle image
 
-  let facePath = "";
-  return faceId => {
+  let facePath = "", rimPath = "";
+  return (faceId, decoration) => {
+    const nextRim = decoration && hasFile(decoration.art) ? decoration.art : "";
+    if (nextRim !== rimPath) {
+      rimPath = nextRim;
+      rim.spriteFrame = defaultRim;
+      rim.node.setPosition(0, 0, 0);
+      if (nextRim) void spriteFrame(nextRim).then(frame => {
+        if (rim.isValid && rimPath === nextRim) {
+          rim.spriteFrame = frame;
+          rim.node.setPosition(0, decoration!.offset, 0);
+        }
+      }, () => { if (rimPath === nextRim) rimPath = ""; });
+    }
     const id = faceId > 10000000 ? Math.floor(faceId / 10000) : faceId;
     const requested = `icons/head/${id}.webp`;
     const path = id && id !== 30000 && hasFile(requested) ? requested : DEFAULT_FACE;
@@ -189,6 +203,9 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     buildVipNumber(by.get("info_container")!),
   ]);
   let avatar = () => {};
+  let roleFrame: ProfileFrame | undefined;
+  let frameLookup = 0;
+  let currentFace = 0;
   head.getChildByName("player_head")!.on(Node.EventType.TOUCH_END, event => {
     if (isTap(event, 16)) avatar();
   });
@@ -214,7 +231,16 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
       level.string = String(r.lev);
       if (label("fight_label")) label("fight_label")!.string = num(r.power);
       setVip(r.vipLev);
-      setFace(r.faceId);
+      currentFace = r.faceId;
+      setFace(currentFace, roleFrame?.id === r.avatarFrameId ? roleFrame : undefined);
+      if (r.avatarFrameId !== frameLookup) {
+        frameLookup = r.avatarFrameId;
+        if (frameLookup && frameLookup !== 1000) void profileData().then(data => {
+          if (!head.isValid || frameLookup !== r.avatarFrameId) return;
+          roleFrame = data?.frames[frameLookup];
+          setFace(currentFace, roleFrame);
+        }).catch(() => { if (frameLookup === r.avatarFrameId) frameLookup = 0; });
+      }
       const bar = by.get("exp_bar")?.getComponent(Sprite);
       if (bar && r.expMax > 0) bar.fillRange = Math.min(1, r.exp / r.expMax);
     },

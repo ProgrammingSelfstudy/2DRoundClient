@@ -130,6 +130,13 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
     def resource(source):
         if not source or source.startswith("Default/"):
             return ""
+        if source.startswith("sound/") and source.endswith(".mp3"):
+            path = original_file(source)
+            if not path.is_file():
+                missing.append(source)
+                return ""
+            put(source, path.read_bytes(), "mp3", source)
+            return source
         logical = ("ui/" + source[len("resource/"):].rsplit(".", 1)[0] + ".json") if source.endswith(".plist") else image_path(source)
         if source in known:
             return known[source]

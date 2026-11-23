@@ -3,6 +3,7 @@ import { attempt, type App } from "./app";
 import type { MainPage } from "./mainpage";
 import { buildFriendSearch, buildFriends, type FriendTab } from "./socialfriends";
 import { buildCityChatBubble, buildSocialChat } from "./socialpanel";
+import { preference, watchPreferences } from "./profileprefs";
 import { buildSocialConfirm, buildSocialProfile } from "./socialprofile";
 import { playerKey, type ChatTarget, type FriendAction, type PublicChannel, type SocialPlayer, type SocialSession } from "./shared/social";
 
@@ -163,7 +164,7 @@ export function socialFeature(app: App, main: MainPage, social: SocialSession, s
     main.icons.setFriendAttention(social.pendingGifts + social.requests.size);
     if (!bubble) return;
     bubble.root.active = !chat.ready()?.root.active;
-    bubble.count(social.unread(1) + social.unread(4) + social.unreadPrivate);
+    bubble.count((preference("chat_red_open") ? social.unread(1) : 0) + social.unread(4) + social.unreadPrivate);
   }
 
   const unfollow = social.follow((change, text) => {
@@ -179,6 +180,7 @@ export function socialFeature(app: App, main: MainPage, social: SocialSession, s
     if (text && !chat.ready()?.root.activeInHierarchy) toast(text);
   });
   main.root.once(Node.EventType.NODE_DESTROYED, unfollow);
+  main.root.once(Node.EventType.NODE_DESTROYED, watchPreferences(updateBadges));
   attempt(app, async () => {
     bubble = await buildCityChatBubble(main.icons.root, () => openChat());
     updateBadges();

@@ -18,6 +18,7 @@ import { mailWelfareFeature } from "./mailwelfare";
 import { mountCityPolish } from "./polishcity";
 import { campaignEntry, entryId, entryLock, entryUnavailable } from "./polishnav";
 import { playerProfileFeature } from "./playerprofile";
+import { mountCityMusic } from "./profileprefs";
 import { SocialSession } from "./shared/social";
 import { shopFeature } from "./shop";
 import { socialFeature } from "./social";
@@ -66,6 +67,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const profile = playerProfileFeature(app);
   const fighting = () => campaign.fighting() || tower.fighting() || arena.fighting() || guild.fighting() || dungeons.fighting();
   main.onAvatar(() => { if (tab === 1 && !fighting()) attempt(app, profile.open); });
+  city.root.once(Node.EventType.NODE_DESTROYED, mountCityMusic());
   city.onBuilding(bd => {
     if (tab !== 1 || fighting()) return;
     const target = buildingEntries[bd.bid];

@@ -12,6 +12,7 @@ export type { Slot } from "./inventorymodel";
 export interface Role {
   rid: number; srvId: string; name: string; guildName: string; sex: number; firstRename: boolean;
   lev: number; exp: number; expMax: number; power: number; vipLev: number; faceId: number; fans: number;
+  autoPK: boolean; avatarFrameId: number; backdropId: number; titleId: number; boardAccess: number;
 }
 export interface Assets { coin: number; gold: number; heroExp: number; expeditionMedal: number }
 
@@ -25,6 +26,7 @@ export class Store {
   role: Role = {
     rid: 0, srvId: "", name: "", guildName: "", sex: 2, firstRename: false,
     lev: 0, exp: 0, expMax: 0, power: 0, vipLev: 0, faceId: 0, fans: 0,
+    autoPK: false, avatarFrameId: 0, backdropId: 0, titleId: 0, boardAccess: 1,
   };
   assets: Assets = { coin: 0, gold: 0, heroExp: 0, expeditionMedal: 0 };
   heroes: Hero[] = [];
@@ -50,6 +52,12 @@ export class Store {
     session.on(10327, m => {
       if (num(m.code) === 1) this.set("role", () => { this.role = { ...this.role, faceId: num(m.face_id) }; });
     });
+    session.on(10318, m => { if (num(m.code) === 1) this.patchRole({ autoPK: num(m.auto_pk) === 1 }); });
+    session.on(10329, m => { if (num(m.code) === 1) this.patchRole({ backdropId: num(m.backdrop_id) }); });
+    session.on(21501, m => this.patchRole({ avatarFrameId: num(m.base_id) }));
+    session.on(23300, m => this.patchRole({ titleId: num(m.base_id) }));
+    session.on(23301, m => this.patchRole({ titleId: num(m.base_id) }));
+    session.on(25839, m => { if (num(m.result) === 1) this.patchRole({ boardAccess: num(m.type) }); });
     session.on(10343, m => {
       if (num(m.code) === 1) this.set("role", () => {
         this.role = { ...this.role, name: String(m.name), sex: num(m.sex), firstRename: num(m.is_first_rename) === 1 };
@@ -142,6 +150,10 @@ export class Store {
     this.tell(topic);
   }
 
+  private patchRole(fields: Partial<Role>) {
+    this.set("role", () => { this.role = { ...this.role, ...fields }; });
+  }
+
   private tell(topic: Topic) {
     const list = this.watchers.get(topic);
     if (!list) return;
@@ -156,6 +168,8 @@ export class Store {
       ...this.role, rid: num(m.rid), srvId: String(m.srv_id ?? ""), name: String(m.name ?? ""),
       guildName: String(m.gname ?? ""), sex: num(m.sex), firstRename: num(m.is_first_rename) === 1,
       lev: num(m.lev), expMax: num(m.exp_max), vipLev: num(m.vip_lev), faceId: num(m.face_id), fans: num(m.fans_num),
+      autoPK: num(m.auto_pk) === 1, avatarFrameId: num(m.avatar_base_id), backdropId: num(m.backdrop_id),
+      boardAccess: num(m.room_bbs_set) === 2 ? 2 : 1,
     };
     const power = num(m.power);
     if (updatePower && power > 0) this.setPower(power); // Guild identity pushes carry zero here.

@@ -46,6 +46,7 @@ test("city avatar and expedition map taps open their original profile and exchan
             assert.equal(body.type, 22);
             answer({ type: 22, formation_type: 1, pos_info: [{ pos: 1, id: 11 }, { pos: 2, id: 12 }] }); return;
           case 10325: answer({ face_list: ownedFaces.map(face_id => ({ face_id })) }); return;
+          case 23300: answer({ base_id: 0, honor: [] }); return;
           case 10327:
             assert.equal(body.face_id, 1001);
             answer({ code: 1, msg: "", face_id: body.face_id }); return;

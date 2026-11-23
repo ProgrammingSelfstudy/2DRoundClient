@@ -6,32 +6,36 @@ import { dungeonImage, dungeonLayout, dungeonScroll, dungeonTap, dungeonText, du
 import { CELL, heroCellMaker, type Hero } from "./herocell";
 import { caption, COMMON, picture, place, sizeOf } from "./inventorydialog";
 import { buildPlayerHead } from "./mainpage";
+import { FACE, ROLE_INFO, SPACE, type DecorTab, type ProfileData, type SpaceTab } from "./playerprofiledata";
+import { dimControl, profileImage, profileTap } from "./playerprofilewidgets";
 import { art, at, socialButton, socialInput, textAt } from "./socialstyle";
 import type { Role } from "./store";
 
-const SPACE = "ui/rolepersonalspace/rolepersonalspace.json";
-const FACE = "ui/face/face.json";
-const ROLE_INFO = "roleinfo/";
-
 function readOnly(node: Node, notice: () => void) {
-  const sprite = node.getComponent(Sprite) ?? node.getChildByName("normal_img")?.getComponent(Sprite);
-  if (sprite) sprite.grayscale = true;
-  dungeonTap(node, notice);
+  dimControl(node);
+  profileTap(node, notice);
 }
 
 interface ProfileActions {
   close(): void;
   rename(): void;
   avatar(): void;
+  select(tab: SpaceTab): void;
+  decorate(tab: DecorTab): void;
+  settings(): void;
   unavailable(): void;
 }
 
-export async function buildPlayerProfile(parent: Node, actions: ProfileActions) {
+export async function buildPlayerProfile(parent: Node, actions: ProfileActions, data?: ProfileData) {
   const { root, byName } = await dungeonWindow(parent, ROLE_INFO + "role_personal_space_panel", true, actions.close,
     ["red_point_3", "red_point_4"]);
-  dungeonTap(byName.get("close_btn")!, actions.close);
-  byName.get("tab_btn_1")!.getChildByName("select_img")!.active = true;
-  for (let i = 2; i <= 4; i++) readOnly(byName.get(`tab_btn_${i}`)!, actions.unavailable);
+  profileTap(byName.get("close_btn")!, actions.close);
+  const limits = [undefined, data?.limits.honor, data?.limits.growth, data?.limits.board];
+  const tabs = ([1, 2, 3, 4] as const).map(tab => {
+    const button = byName.get(`tab_btn_${tab}`)!;
+    profileTap(button, () => actions.select(tab));
+    return button;
+  });
 
   const content = byName.get("container")!;
   const [info, table, matte, rim, emptySlot, plus] = await Promise.all([
@@ -44,20 +48,28 @@ export async function buildPlayerProfile(parent: Node, actions: ProfileActions) 
   // Keep the original bottom-left origin of the info panel inside its centred container.
   place(info.root, 0, 0);
   const node = (name: string) => info.byName.get(name)!;
-  await dungeonImage(node("main_panel").getChildByName("title_img")!, "ui/rolepersonalspace/rolepersonalspace_head/100000.webp");
+  const header = node("main_panel").getChildByName("title_img")!;
+  const defaultBackdrop = "ui/rolepersonalspace/rolepersonalspace_head/100000.webp";
+  await dungeonImage(header, defaultBackdrop);
+  const setBackdrop = profileImage(header, header.getComponent(Sprite)!.spriteFrame!);
+  const setTitle = profileImage(node("honor_img"));
   const head = node("role_head_node");
   head.setPosition(0, head.position.y, 0); // setPositionX(338) in the 676 px main container
   const setFace = await buildPlayerHead(head, false, { matte, rim });
-  dungeonTap(head.getChildByName("player_head")!, actions.avatar);
-  dungeonTap(node("chang_name"), actions.avatar);
-  dungeonTap(node("change_name_btn"), actions.rename);
-  readOnly(node("title_btn"), actions.unavailable);
+  profileTap(head.getChildByName("player_head")!, actions.avatar);
+  profileTap(node("chang_name"), actions.avatar);
+  profileTap(node("change_name_btn"), actions.rename);
+  if (data) profileTap(node("title_btn"), () => actions.decorate(5));
+  else readOnly(node("title_btn"), actions.unavailable);
 
+  const shortcuts = [() => actions.decorate(3), () => actions.decorate(4), undefined, actions.settings];
   await Promise.all(["冒险形象", "称号", "家园", "系统设置"].map(async (title, i) => {
     const button = node(`set_btn_${i + 1}`);
     button.getComponent(Sprite)!.spriteFrame = await atlasFrame(SPACE, `role_personal_space_${18 + i}.png`);
     dungeonText(button.getChildByName("label")!, title, 122);
-    readOnly(button, actions.unavailable);
+    const open = shortcuts[i];
+    if (data && open) profileTap(button, open);
+    else readOnly(button, actions.unavailable);
   }));
   dungeonText(node("attr_key4"), "战力:", 60);
   dungeonText(node("province_key"), "ID:", 60);
@@ -70,7 +82,11 @@ export async function buildPlayerProfile(parent: Node, actions: ProfileActions) 
   const scroll = dungeonScroll(heroesView, "x");
   const cell = heroCellMaker(table, parent.layer, undefined, true);
   return {
-    root,
+    root, content, data, limits,
+    select(tab: SpaceTab) {
+      tabs.forEach((button, index) => { button.getChildByName("select_img")!.active = index + 1 === tab; });
+      info.root.active = tab === 1;
+    },
     render(role: Role) {
       dungeonText(node("role_name"), role.name, 128);
       dungeonText(node("attr_value1"), role.lev, 120);
@@ -79,7 +95,10 @@ export async function buildPlayerProfile(parent: Node, actions: ProfileActions) 
       dungeonText(node("attr_value4"), role.power, 125);
       dungeonText(node("province_value"), role.rid, 125);
       dungeonText(node("city_value"), role.vipLev, 125);
-      setFace(role.faceId);
+      setFace(role.faceId, role.avatarFrameId === 1000 ? undefined : data?.frames[role.avatarFrameId]);
+      setBackdrop(data?.backdrops[role.backdropId] ?? defaultBackdrop);
+      setTitle(data?.titles[role.titleId]?.art);
+      tabs.forEach((button, index) => dimControl(button, index !== 0 && (!limits[index] || role.lev < limits[index]!.val)));
     },
     lineup(heroes: (Hero | undefined)[]) {
       scroll.clear();
@@ -106,15 +125,19 @@ export async function buildPlayerProfile(parent: Node, actions: ProfileActions) 
   };
 }
 
-export async function buildAvatarPicker(parent: Node, close: () => void, change: (id: number) => void, notice: (text: string) => void) {
+export async function buildAvatarPicker(parent: Node, close: () => void, change: (id: number) => void, notice: (text: string) => void,
+  choose: (tab: DecorTab) => void, enhanced: boolean) {
   const { root, byName } = await dungeonWindow(parent, ROLE_INFO + "role_decorate_window", true, close);
-  dungeonTap(byName.get("close_btn")!, close);
+  profileTap(byName.get("close_btn")!, close);
   dungeonText(byName.get("title_label")!, "更换装饰", 165);
-  byName.get("tab_btn_1")!.getComponent(Sprite)!.spriteFrame = await atlasFrame(COMMON, "common_2021.png");
-  ["头像", "头像框", "冒险形象", "称号", "空间背景"].forEach((title, i) => {
+  const activeTab = await atlasFrame(COMMON, "common_2021.png");
+  const tabs = ["头像", "头像框", "冒险形象", "称号", "空间背景"].map((title, i) => {
     const tab = byName.get(`tab_btn_${i + 1}`)!;
     dungeonText(tab.getChildByName("title")!, title, 112);
-    if (i > 0) readOnly(tab, () => notice("暂未开放"));
+    if (i > 0 && !enhanced) readOnly(tab, () => notice("暂未开放"));
+    else profileTap(tab, () => choose((i + 1) as DecorTab));
+    const sprite = tab.getComponent(Sprite)!;
+    return { sprite, normal: sprite.spriteFrame, label: tab.getChildByName("title")!.getComponent(Label)! };
   });
 
   // RoleHeadPanel builds this section from the common and face plists in Lua.
@@ -141,7 +164,15 @@ export async function buildAvatarPicker(parent: Node, close: () => void, change:
   }
   dungeonTap(use, () => { if (selected && selected !== current) change(selected); });
   return {
-    root,
+    root, content,
+    select(tab: DecorTab) {
+      panel.active = tab === 1;
+      tabs.forEach(({ sprite, normal, label }, index) => {
+        const active = index + 1 === tab;
+        sprite.spriteFrame = active ? activeTab : normal;
+        label.color = active ? Color.WHITE : new Color(215, 226, 227);
+      });
+    },
     async draw(ids: number[], faceId: number) {
       current = faceId;
       selected = ids.includes(faceId) ? faceId : 0;
