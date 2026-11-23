@@ -69,7 +69,7 @@ test("Cocos clicks through training, dungeon battles and sweeps, then expedition
     quantity: items.get(bid), bind: 1, pos: bid === SHARD ? 2 : 1, expire_type: 0, expire_time: 0, main_attr: [] });
   let vip = 0, gold = 500, coin = 50000;
   let saved: Msg = { type: 0, formation_type: 1, hallows_id: 0, pos_info: [{ pos: 1, id: DISPATCH }] };
-  let difficulty = 0, guardId = 1, dispatched = 0, hired = false, usedHelper = false, autoSweep = false;
+  let difficulty = 0, guardId = 1, dispatched = 0, hired = false, usedHelper = false, autoSweep = false, friendsReady = false;
   const claimed = new Set<number>();
   let expeditionRewards: [number, number][] = [];
   let fight: { type: number; id: number; gains: [number, number][]; target: string; own: Msg[]; opposing: Msg[] } | undefined;
@@ -104,7 +104,7 @@ test("Cocos clicks through training, dungeon battles and sweeps, then expedition
         const success = (msg = "", others: Msg = {}) => answer({ code: 1, msg, ...others });
         const start = (type: number, id: number, positions: Msg[]) => {
           const own = positions.map(({ pos, id: heroId, owner_id }) => {
-            const hero = owner_id ? helper : heroes.find(hero => hero.partner_id === heroId)!;
+            const hero = owner_id === FRIEND ? helper : heroes.find(hero => hero.partner_id === heroId)!;
             return { pos: POSITIONS[Number(pos) - 1], group: 1, owner_id: owner_id || RID, owner_srv_id: SERVER,
               object_type: 2, object_id: heroId, object_bid: hero.bid, object_name: hero.bid === ZORO ? "索隆(和之国)" : "守卫",
               star: hero.star, lev: hero.lev, hp: 5210n, hp_max: 5210n, skills: [{ skill_bid: 200001, end_round: 0 }] };
@@ -167,7 +167,9 @@ test("Cocos clicks through training, dungeon battles and sweeps, then expedition
             this.rewards(expLoot);
             success("领取成功", { id: body.id }); return;
           case 24405: answer({ list: dispatched ? [{ ...heroes.find(hero => hero.partner_id === dispatched), id: dispatched }] : [] }); return;
-          case 24406: answer({ list: [{ ...helper, is_employ: Number(hired) }] }); return;
+          case 24406:
+            answer({ list: friendsReady ? [{ ...helper, is_employ: Number(hired) }, { ...helper, id: 902, star: 4 }] : [] });
+            return;
           case 24407:
             assert.deepEqual(body, { id: DISPATCH });
             dispatched = DISPATCH; success("派遣成功", { id: body.id }); return;
@@ -190,7 +192,8 @@ test("Cocos clicks through training, dungeon battles and sweeps, then expedition
             this.push(24400, expedition()); return;
           case 24403: {
             const positions = body.pos_info as Msg[];
-            assert.deepEqual(positions.filter(h => h.owner_id), [{ pos: 2, owner_id: FRIEND, owner_srv_id: SERVER, id: helper.id }]);
+            assert.deepEqual(positions.filter(h => h.owner_id === FRIEND), [{ pos: 2, owner_id: FRIEND, owner_srv_id: SERVER, id: helper.id }]);
+            assert.ok(positions.every(h => h.owner_srv_id === SERVER && (h.owner_id === RID || h.owner_id === FRIEND)));
             start(21, guardId, positions); return;
           }
           case 20001:
@@ -378,7 +381,12 @@ test("Cocos clicks through training, dungeon battles and sweeps, then expedition
   assert.deepEqual(expectedReq(24412), { difficulty: 1 });
   await click("btn_employ", map);
   const support = node("empoly_panel"), supportViewport = node("good_cons", support);
+  assert.match(label("empoly_empty_text", support), /暂无可雇佣英雄/);
+  assert.equal(label("Text_2", support), "今日已雇佣： 0/3");
+  friendsReady = true;
+  await click("btn_1", support);
   inside(node("expedition_support_1", support), supportViewport);
+  assert.equal(findActive(support, "expedition_support_2"), undefined);
   assert.equal(label("Text_2", support), "今日已雇佣： 0/3");
   assert.equal(label("text_name", support), "修罗");
   await click("expedition_support_choose_1", support);

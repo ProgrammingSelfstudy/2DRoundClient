@@ -11,6 +11,7 @@ import {
 } from "./dungeonrules";
 import { expeditionBadge } from "./dungeonwidgets";
 import { buildExpeditionBox, buildExpeditionGuard, buildExpeditionMap, buildExpeditionModes, buildExpeditionSupport } from "./expeditionpage";
+import { expeditionShopFeature } from "./expeditionshop";
 import { buildFormPanel, type Formation } from "./formpanel";
 import type { Msg } from "./shared/proto/codec";
 import { buildTowerStatistics } from "./startowerstatistics";
@@ -21,6 +22,7 @@ type Current = () => boolean;
 export function dailyDungeonFeature(app: App) {
   const { session, store, windows } = app;
   const battle = dungeonBattle(app);
+  const expeditionShop = expeditionShopFeature(app);
   const tap = (fn: () => Promise<unknown>) => attempt(app, fn);
   let generation = 0, pending: number | undefined;
   let section: DungeonSection | undefined, fighting = false;
@@ -42,7 +44,7 @@ export function dailyDungeonFeature(app: App) {
     back: resetToTraining,
     point: point => tap(() => openPoint(point)),
     help: () => tap(openSupport),
-    shop: () => app.toast("远征商城暂未开放"),
+    shop: () => tap(() => work(async () => { if (section === "expedition") await expeditionShop.open(); })),
     rules: (button, event) => tap(() => showRules(button, event, true)),
   }), w => { w.root.active = false; });
   const modes = windows.define("popup", async parent => buildExpeditionModes(parent, await dungeonArt(), resetToTraining,
@@ -54,7 +56,7 @@ export function dailyDungeonFeature(app: App) {
     supportShown = false;
     support.hide();
   }, own => tap(() => work(async current => {
-    if (supportShown && own !== supportOwn) await drawSupport(own, current, true);
+    if (supportShown) await drawSupport(own, current, own !== supportOwn);
   }))), w => { w.root.active = false; });
   const confirm = windows.define("popup", buildDungeonConfirm, w => w.close());
   const rule = windows.define("popup", buildDungeonRuleTip, w => { w.root.active = false; });
@@ -84,6 +86,7 @@ export function dailyDungeonFeature(app: App) {
     supportShown = false;
     section = "dungeons";
     [daily, map, modes, guard, box, support, confirm, rule, win, loss, statistics, gains, form].forEach(w => w.hide());
+    expeditionShop.close();
     battle.close();
   }
 
@@ -368,7 +371,7 @@ export function dailyDungeonFeature(app: App) {
             if (!hero) return [];
             const helper = borrowed.get(hero.partner_id);
             return [{ pos: i + 1, id: Number(helper?.id ?? hero.partner_id),
-              owner_id: Number(helper?.rid ?? 0), owner_srv_id: String(helper?.srv_id ?? "") }];
+              owner_id: Number(helper?.rid ?? store.role.rid), owner_srv_id: String(helper?.srv_id ?? store.role.srvId) }];
           }),
         };
         return true;
@@ -417,8 +420,18 @@ export function dailyDungeonFeature(app: App) {
   async function openSupport() {
     if (section !== "expedition") return;
     await work(async current => {
+      const view = await support.front();
+      if (!current()) return;
       supportShown = true;
-      await drawSupport(false, current, true);
+      supportOwn = false;
+      view.status("正在读取好友助阵…");
+      view.root.active = true;
+      try {
+        await drawSupport(false, current, true);
+      } catch (error) {
+        if (current() && supportShown) view.status("读取失败，点击页签重试");
+        throw error;
+      }
     });
   }
 
@@ -450,6 +463,7 @@ export function dailyDungeonFeature(app: App) {
     if (!supportShown || own !== supportOwn) return;
     await work(async current => {
       if (!await ask(own ? "是否确认派遣该英雄？" : "是否确认雇佣该英雄？", current)) return;
+      if (!supportShown || own !== supportOwn) return;
       const cmd = own ? 24407 : 24408;
       const id = Number(row.id);
       const reply = await session.request(cmd, own ? { id } : { id, rid: Number(row.rid), srv_id: String(row.srv_id) }, cmd);

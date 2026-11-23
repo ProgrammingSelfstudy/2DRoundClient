@@ -398,3 +398,92 @@ export async function buildShopPage(parent: Node, actions: Actions) {
     throw error;
   }
 }
+
+// MallWindow2 opens MallSonPanel with the first points tab selected for FriendShop.
+export async function buildExpeditionShopPage(parent: Node, actions: Actions) {
+  const [art, backdrop, empty, mainTree, tabTree, pointsTree, exchangeCell] = await Promise.all([
+    loadInventoryArt(), spriteFrame("bg/bigbg_2.webp"), spriteFrame("bg/bigbg_3.webp"),
+    loadInventoryLayout(layouts.window), loadInventoryLayout(layouts.tab), loadInventoryLayout(layouts.points),
+    loadInventoryLayout(layouts.exchangeCell),
+  ]);
+  const medal = await spriteFrame(itemIcon(art.items, 25));
+  const coins = new Map([[25, medal]]);
+  const root = uiNode(parent, "expedition_shop", 0, 0, W, H);
+  root.active = false;
+  try {
+    let state: ViewState;
+    const { root: window, byName } = await buildLayout(mainTree, root, {
+      panelImages: true, hide: ["good_cons", "scrollCon", "tips_btn", "add_btn", "count", "coin", "btn", "Image_4"],
+    });
+    window.setPosition(-W / 2, -H / 2, 0);
+    blockInput(window, W, H);
+    const node = (name: string) => byName.get(name)!;
+    const bg = node("background").addComponent(Sprite);
+    bg.sizeMode = Sprite.SizeMode.CUSTOM;
+    bg.spriteFrame = backdrop;
+    const fit = () => {
+      const visible = view.getVisibleSize();
+      const scale = Math.max(1, visible.width / W, visible.height / H);
+      bg.node.setScale(scale, scale, 1);
+    };
+    fit();
+    view.on("design-resolution-changed", fit);
+    root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
+    setText(node("win_title"), "远征商城", 160);
+    touch(node("close_btn"), actions.close);
+
+    const tab = await buildLayout(tabTree, node("tab_container"), { hide: ["tab_tips", "red_num"] });
+    place(tab.root, 5, 0);
+    tab.byName.get("select_bg")!.active = true;
+    setText(tab.byName.get("title")!, "积分", 118);
+    const points = await buildLayout(pointsTree, node("container"), {
+      panelImages: true, hide: ["add_btn", "refresh_panel", "Image_2_0_0", "Image_2_0_0_0"],
+    });
+    points.root.name = "expedition_points";
+    place(points.root, 40, 103);
+    for (let i = 2; i <= 5; i++) {
+      points.byName.get(`tab_btn_${i}`)!.active = points.byName.get(`title_${i}`)!.active = false;
+    }
+    const title = points.byName.get("title_1")!;
+    const tabSprite = points.byName.get("tab_btn_1")!.getComponent(Sprite)!;
+    tabSprite.spriteFrame = await atlasFrame(COMMON, "common_2021.png");
+    const count = points.byName.get("count")!, coin = points.byName.get("coin")!;
+    count.setPosition(count.position.x, count.position.y + 4);
+    coin.setPosition(coin.position.x, coin.position.y + 4);
+    coin.getComponent(Sprite)!.spriteFrame = medal;
+
+    const confirm = await buyDialog(root, art, coins, actions);
+    const list = viewport(points.byName.get("scrollCon")!, "expedition_goods", 0, 8, 622, 648);
+    const renderOffers = offerList(list, "points", exchangeCell, art, coins, empty, actions, (section, offer) => {
+      if (!root.active || state.loading || state.loadFailed || state.buying || !state.sections.includes(section)) return;
+      if (soldOut(offer)) { actions.notice("已达购买上限"); return; }
+      const max = Math.min(20, shopMaxCount(offer, section));
+      if (!max) { actions.notice(`${section.currencyName}余额不足`); return; }
+      confirm.open(section, offer, max);
+    });
+    // Static exchanges hide the refresh control. The original button provides a retry after a failed read.
+    const retry = node("btn");
+    retry.setSiblingIndex(retry.parent!.children.length - 1);
+    caption(retry, "刷新");
+    touch(retry, actions.refresh);
+    return {
+      root,
+      render(value: ViewState) {
+        state = value;
+        const section = state.sections[0];
+        setText(title, section?.name ?? "征战", 110);
+        setText(count, section ? shopNumber(section.balance) : "", 98, true);
+        coin.active = !!section;
+        retry.active = state.loadFailed && !state.loading;
+        renderOffers(section, state);
+      },
+      show(on: boolean) {
+        if (!on) confirm.dismiss();
+        root.active = on;
+      },
+    };
+  } catch (error) {
+    root.destroy();
+    throw error;
+  }
+}

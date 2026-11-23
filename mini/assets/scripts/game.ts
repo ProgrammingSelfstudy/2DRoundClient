@@ -17,6 +17,7 @@ import { buildMainPage } from "./mainpage";
 import { mailWelfareFeature } from "./mailwelfare";
 import { mountCityPolish } from "./polishcity";
 import { campaignEntry, entryId, entryLock, entryUnavailable } from "./polishnav";
+import { playerProfileFeature } from "./playerprofile";
 import { SocialSession } from "./shared/social";
 import { shopFeature } from "./shop";
 import { socialFeature } from "./social";
@@ -62,7 +63,9 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const summon = summonFeature(app, shown => { summonShown = shown; syncCity(); },
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
   const shop = shopFeature(app);
+  const profile = playerProfileFeature(app);
   const fighting = () => campaign.fighting() || tower.fighting() || arena.fighting() || guild.fighting() || dungeons.fighting();
+  main.onAvatar(() => { if (tab === 1 && !fighting()) attempt(app, profile.open); });
   city.onBuilding(bd => {
     if (tab !== 1 || fighting()) return;
     const target = buildingEntries[bd.bid];
@@ -104,6 +107,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     tower.close();
     dungeons.close();
     shop.close();
+    profile.close();
     if (t === 1) log.record("city");
     else if (t === 2) log.record("heroes");
     else if (t === 3) log.record("backpack");

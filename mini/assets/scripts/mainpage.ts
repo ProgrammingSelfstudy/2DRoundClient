@@ -5,6 +5,7 @@ import type { SpriteFrame } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout } from "./ui";
 import { W, H } from "./design";
+import { isTap } from "./formdialogs";
 import { IconBar, buildIconBar } from "./iconbar";
 import { spineNode } from "./spine";
 import type { Assets, Role } from "./store";
@@ -30,9 +31,9 @@ function addSprite(parent: Node, name: string, frame?: SpriteFrame): Sprite {
   return sprite;
 }
 
-export async function buildPlayerHead(holder: Node, withAvatarBorder = true): Promise<(faceId: number) => void> {
+export async function buildPlayerHead(holder: Node, withAvatarBorder = true, style?: { matte: SpriteFrame; rim: SpriteFrame }): Promise<(faceId: number) => void> {
   const [matte, border] = await Promise.all([
-    atlasFrame(COMMON_ATLAS, "common_1032.png"),
+    style?.matte ?? atlasFrame(COMMON_ATLAS, "common_1032.png"),
     withAvatarBorder && hasFile(DEFAULT_BORDER) ? spriteFrame(DEFAULT_BORDER).catch(() => null) : null,
   ]);
   const head = new Node("player_head");
@@ -53,7 +54,7 @@ export async function buildPlayerHead(holder: Node, withAvatarBorder = true): Pr
   const portrait = addSprite(clip, "portrait");
   portrait.node.setPosition(0, 2, 0); // PlayerHead offsets the icon back up inside the clip
 
-  const rim = addSprite(head, "avatar_border", border ?? await atlasFrame(COMMON_ATLAS, "common_1031.png"));
+  const rim = addSprite(head, "avatar_border", style?.rim ?? border ?? await atlasFrame(COMMON_ATLAS, "common_1031.png"));
   if (border) rim.node.setScale(100 / 117, 100 / 117, 1); // PlayerHead.showBg scale for a loose headcircle image
 
   let facePath = "";
@@ -124,6 +125,7 @@ export interface MainPage {
   setAssets(a: Assets): void;
   select(tab: number): void;
   onTab(f: (tab: number) => void): void;
+  onAvatar(f: () => void): void;
 }
 
 export async function buildMainPage(canvas: Node): Promise<MainPage> {
@@ -181,10 +183,15 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
   });
   select(1); // the first tab is the main city; the centre one is the stage page
 
+  const head = by.get("head_container")!;
   const [setFace, setVip] = await Promise.all([
-    buildPlayerHead(by.get("head_container")!),
+    buildPlayerHead(head),
     buildVipNumber(by.get("info_container")!),
   ]);
+  let avatar = () => {};
+  head.getChildByName("player_head")!.on(Node.EventType.TOUCH_END, event => {
+    if (isTap(event, 16)) avatar();
+  });
   const level = label("lev_label")!;
   level.fontSize = 18;
   level.lineHeight = 22;
@@ -201,6 +208,7 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
       if (dot?.getComponent(Sprite)?.spriteFrame) dot.active = on;
     },
     onTab: f => { handler = f; },
+    onAvatar: f => { avatar = f; },
     setRole(r) {
       if (label("name_label")) label("name_label")!.string = r.name;
       level.string = String(r.lev);

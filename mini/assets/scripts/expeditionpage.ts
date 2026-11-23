@@ -242,12 +242,28 @@ export async function buildExpeditionSupport(parent: Node, dismiss: () => void, 
   const hint = uiLabel(empty, "empoly_empty_text", "", 0, 0, 570, 48, 24, new Color(92, 66, 47));
   place(hint.node, sizeOf(empty).width / 2, -10);
 
+  function selectTab(own: boolean) {
+    tabs.forEach((tab, i) => {
+      const selected = (i === 1) === own;
+      tab.getChildByName("select")!.active = selected;
+      tab.getChildByName("title")!.getComponent(Label)!.color = selected ? new Color(255, 237, 214) : new Color(207, 181, 147);
+    });
+  }
+
   return {
     root,
+    status(message: string) {
+      scroll.clear();
+      scroll.resize(0);
+      selectTab(false);
+      count.active = false;
+      empty.active = true;
+      hint.string = message;
+    },
     async draw(rows: SupportRow[], own: boolean, hired: number, limit: number, reset: boolean) {
       const offset = scroll.offset();
       scroll.clear();
-      tabs.forEach((tab, i) => { tab.getChildByName("select")!.active = (i === 1) === own; });
+      selectTab(own);
       count.active = !own;
       dungeonText(count, `今日已雇佣： ${hired}/${limit}`, 220);
       empty.active = !rows.length;
@@ -270,7 +286,7 @@ export async function buildExpeditionSupport(parent: Node, dismiss: () => void, 
         dungeonText(part("Text_1"), "选择");
         dungeonText(part("Text_1_0"), own ? "已派遣" : "已雇佣");
         part("btn_config").name = `expedition_support_choose_${i + 1}`;
-        dungeonTap(part("btn_config"), select);
+        dungeonTap(part("btn_config"), () => { if (scroll.moved() < 16) select(); });
       }));
       scroll.resize(rows.length ? (rows.length - 1) * 154 + 149 : 0);
       scroll.scrollTo(reset ? 0 : offset);
