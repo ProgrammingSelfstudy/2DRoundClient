@@ -1,6 +1,7 @@
 // The hero formation dialog from hero/form_go_fight_panel. The hero page edits saved teams. The campaign saves its team before starting a fight.
 import { Color, Label, Mask, Node, Sprite, UITransform, Vec3, instantiate, sp, type EventMouse, type EventTouch } from "cc";
 import { ARENA_DEFENSE, ARENA_MIN_HERO_STAR } from "./arenadata";
+import { CHAMPION_FORM } from "./arenaplusdata";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { COMMON_ATLAS, FORM_ATLAS, FORMATIONS, buildFormationHallows, buildFormationHalo, buildFormationPicker, formDialog, formText, isTap } from "./formdialogs";
 import type { HallowsChoice, Halo, HaloRule } from "./formdialogs";
@@ -390,7 +391,7 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
     }
     return slots.indexOf(null);
   }
-  const arenaTeam = (kind: number) => kind === ARENA_DEFENSE || (kind === 0 && options?.arenaAttack);
+  const arenaTeam = (kind: number) => kind === ARENA_DEFENSE || kind === CHAMPION_FORM || (kind === 0 && options?.arenaAttack);
   const arenaHero = (hero: Hero) => hero.star >= ARENA_MIN_HERO_STAR && !!table.base[hero.bid] && !table.removed?.includes(hero.bid);
   const include = (hero: Hero) => listed(table, hero.bid, hero.star)
     && (arenaTeam(team.kind) ? arenaHero(hero) : (options?.include?.(hero) ?? true));
