@@ -17,7 +17,7 @@ export interface Role {
 export interface Assets { coin: number; gold: number; heroExp: number; expeditionMedal: number; klb: number }
 
 // heroes also: 11002 (one hero changed)   role: 10301 (and the level, exp and power the server sends apart: 10302, 10306)   assets: 10302   heroes: 11025
-// bag: 10500 (items), 10501 (equipment)   drama: 13000, 13001   icons: 10922, 10924, 10923
+// bag: 10500 (items), 10501 (equipment)   drama: 13000, 13001   icons: 10922–10925
 export type Topic = "role" | "assets" | "heroes" | "bag" | "drama" | "icons";
 
 const num = (v: unknown) => Number(v ?? 0);
@@ -94,7 +94,7 @@ export class Store {
     session.on(13000, m => this.set("drama", () => { this.drama = m; }));
     session.on(13001, m => this.set("drama", () => { this.drama = { ...(this.drama || {}), ...m }; })); // the new stage after a win: the fields 13000 has too
     for (const cmd of [10922, 10924]) session.on(cmd, m => this.updateIcons((m.act_list as Msg[]) ?? []));
-    session.on(10923, m => this.updateIcons([m]));
+    for (const cmd of [10923, 10925]) session.on(cmd, m => this.updateIcons([m]));
   }
 
   // everything the login read (loadMainCity); the frames that came before the store listened are in it
