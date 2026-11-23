@@ -1,12 +1,12 @@
 // What every feature of the game works with once the player is logged in: the connection, the player's data, the windows.
-import type { Session } from "./shared/session";
+import type { GameplaySession } from "./shared/session";
 import type { Store } from "./store";
 import type { Windows } from "./windows";
 import type { OperationLog } from "./operationlog";
 import { actionErrorMessage } from "./polishstate";
 
 export interface App {
-  session: Session;
+  session: GameplaySession;
   store: Store;
   windows: Windows;
   log: OperationLog;

@@ -47,7 +47,12 @@ export class GameSocket {
       // 1000 is a normal close; 1005 is what a browser reports when a close arrives without a status code. Neither is a fault.
       this.emitState(e.code === 1000 || e.code === 1005 ? `closed-ok (${e.code})` : `closed (${e.code})`);
     };
-    ws.onerror = () => this.ws === ws && this.emitState("error");
+    ws.onerror = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      ws.close(1000, "client closed");
+      this.emitState("error");
+    };
     ws.onmessage = ev => {
       if (this.ws !== ws) return;
       try {

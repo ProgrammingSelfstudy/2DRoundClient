@@ -12,7 +12,6 @@ import {
 } from "../../mini/assets/scripts/dungeonrules.ts";
 import { decode, encode, type Msg } from "../src/proto/codec.ts";
 import { recv } from "../src/proto/schema.ts";
-import type { Session } from "../src/session.ts";
 
 test("material dungeon gates combine level, previous clear, power and paid attempts", () => {
   const coin: StoneKind = { id: 1, name: "金币副本", level: 15, buys: [[0, 0], [0, 0], [1, 50], [3, 50]], stages: [] };
@@ -64,6 +63,7 @@ test("live dungeon battles acknowledge both rounds and read 20006 without a repl
   let round = 1;
   const session = {
     on(cmd: number, fn: (msg: Msg) => void) { handlers.set(cmd, fn); return () => handlers.delete(cmd); },
+    onDisconnect: () => () => {},
     send(cmd: number) {
       sent.push(cmd);
       if (cmd === 20001) handlers.get(20002)!({ action_count: round });
@@ -71,7 +71,7 @@ test("live dungeon battles acknowledge both rounds and read 20006 without a repl
       if (cmd === 20005 && ++round === 2) handlers.get(20002)!({ action_count: round });
       else if (cmd === 20005) handlers.get(20006)!({ combat_type: 14, result: 1 });
     },
-  } as unknown as Session;
+  };
   const frames: number[] = [];
   const scene = {
     async start() {}, show() {}, async play() {},
@@ -80,7 +80,7 @@ test("live dungeon battles acknowledge both rounds and read 20006 without a repl
   } as unknown as BattleScene;
   const feed = new Feed(session, [20002, 20004, 20006]);
   try {
-    assert.deepEqual(await runFight(session, feed, scene, { combat_type: 14 }, 10007, 20006, false), { combat_type: 14, result: 1 });
+    assert.deepEqual(await runFight(feed, scene, { combat_type: 14 }, 10007, 20006, false), { combat_type: 14, result: 1 });
     assert.deepEqual(sent, [20001, 20019, 20005, 20019, 20005]);
     assert.deepEqual(frames, [1, 2]);
   } finally { feed.close(); }

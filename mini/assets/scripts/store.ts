@@ -5,7 +5,7 @@ import type { Hero } from "./herocell";
 import { readGrowthHero, removedHeroIds } from "./herogrowthrules";
 import type { City } from "./shared/city";
 import type { Msg } from "./shared/proto/codec";
-import type { Session } from "./shared/session";
+import type { GameplaySession } from "./shared/session";
 import { EQUIPMENT_BAG, ITEM_BAG, patchBag, readBagSlot, type Slot } from "./inventorymodel";
 export type { Slot } from "./inventorymodel";
 
@@ -38,10 +38,10 @@ export class Store {
 
   private watchers = new Map<Topic, Array<() => void>>();
   private pinned: Topic[] = [];
-  private session: Session;
+  private session: GameplaySession;
   private powerKnown = false;
 
-  constructor(session: Session) {
+  constructor(session: GameplaySession) {
     this.session = session;
     session.on(10301, m => this.set("role", () => this.readRole(m)));
     session.on(10302, m => { this.set("assets", () => this.readAssets(m)); this.set("role", () => { this.role = { ...this.role, lev: num(m.lev), exp: num(m.exp) }; }); });

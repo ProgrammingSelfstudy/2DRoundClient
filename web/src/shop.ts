@@ -63,39 +63,18 @@ export function createShopOrder(section: ShopSection, offer: ShopOffer, count: n
 export type ShopResult = { ok: false; message: string } | { ok: true; amount: number; cost: bigint };
 
 // A reply from an earlier retry can arrive while a different order is pending.
-export function buyShop(session: Pick<Session, "on" | "send">, order: ShopOrder, timeoutMs = 8000): Promise<ShopResult> {
+export async function buyShop(session: Pick<Session, "requestAny">, order: ShopOrder, timeoutMs = 8000): Promise<ShopResult> {
   const { requestID, offer, currencyId, count } = order;
-  return new Promise((resolve, reject) => {
-    const stop = session.on(SHOP_BUY, reply => {
-      if (reply.request_id !== requestID) return;
-      clearTimeout(timer);
-      stop();
-      if (reply.code === 0) {
-        resolve({ ok: false, message: String(reply.msg || "交易未完成") });
-        return;
-      }
-      const amount = Number(reply.amount);
-      const cost = reply.cost;
-      if (reply.code !== 1 || reply.offer_id !== offer.id || reply.item_id !== offer.itemId ||
-        reply.currency_id !== currencyId || amount !== offer.bundle * count || cost !== BigInt(offer.price) * BigInt(count)) {
-        reject(new Error("商城回执与订单不符"));
-        return;
-      }
-      resolve({ ok: true, amount, cost });
-    });
-    const timer = setTimeout(() => {
-      stop();
-      reject(new Error("未收到商城回执"));
-    }, timeoutMs);
-    try {
-      session.send(SHOP_BUY, {
-        request_id: requestID, offer_id: offer.id, item_id: offer.itemId, currency_id: currencyId,
-        bundle: offer.bundle, price: offer.price, count,
-      });
-    } catch (error) {
-      clearTimeout(timer);
-      stop();
-      reject(error);
-    }
-  });
+  const { msg: reply } = await session.requestAny(SHOP_BUY, {
+    request_id: requestID, offer_id: offer.id, item_id: offer.itemId, currency_id: currencyId,
+    bundle: offer.bundle, price: offer.price, count,
+  }, [SHOP_BUY], (_, msg) => msg.request_id === requestID, timeoutMs);
+  if (reply.code === 0) return { ok: false, message: String(reply.msg || "交易未完成") };
+  const amount = Number(reply.amount);
+  const cost = reply.cost;
+  if (reply.code !== 1 || reply.offer_id !== offer.id || reply.item_id !== offer.itemId ||
+    reply.currency_id !== currencyId || amount !== offer.bundle * count || cost !== BigInt(offer.price) * BigInt(count)) {
+    throw new Error("商城回执与订单不符");
+  }
+  return { ok: true, amount, cost };
 }

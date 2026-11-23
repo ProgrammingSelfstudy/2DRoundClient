@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { GameSocket } from "../src/net.ts";
 import { decode, encode, type Msg } from "../src/proto/codec.ts";
 import { recv, send } from "../src/proto/schema.ts";
+import { Session } from "../src/session.ts";
 import {
   buyShop, createShopOrder, readShopCatalog, shopMaxCount, SHOP_BUY, SHOP_CATALOG, type ShopOrder,
 } from "../src/shop.ts";
@@ -28,23 +30,26 @@ test("shop quantity uses server balance, quota and the per-order cap", () => {
 });
 
 function transport() {
-  const listeners = new Set<(reply: Msg) => void>();
+  const listeners = new Set<(state: string) => void>();
   const sent: Msg[] = [];
-  return {
-    on(cmd: number, f: (reply: Msg) => void) {
-      assert.equal(cmd, SHOP_BUY);
-      listeners.add(f);
-      return () => { listeners.delete(f); };
+  const socket = {
+    onFrame(_cmd: number, _msg: Msg) {},
+    watchState(listener: (state: string) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
     },
     send(cmd: number, msg: Msg) {
+      if (cmd === 1197) return;
       assert.equal(cmd, SHOP_BUY);
       sent.push(decode(send[cmd], encode(send[cmd], msg)));
     },
+  };
+  return {
+    session: new Session(socket as unknown as GameSocket),
     reply(msg: Msg) {
-      const reply = decode(recv[SHOP_BUY], encode(recv[SHOP_BUY], msg));
-      listeners.forEach(f => f(reply));
+      socket.onFrame(SHOP_BUY, decode(recv[SHOP_BUY], encode(recv[SHOP_BUY], msg)));
     },
-    size: () => listeners.size,
+    disconnect: () => listeners.forEach(listener => listener("closed (1006)")),
     sent,
   };
 }
@@ -54,29 +59,34 @@ const order: ShopOrder = { ...createShopOrder(section, section.offers[0], 1)!, r
 const receipt = { request_id: order.requestID, code: 1, offer_id: -10152, item_id: 10152, amount: 1, currency_id: 1, cost: 20_000n };
 
 test("retry sends the same confirmed quote and ignores replies for a different request", async () => {
-  const session = transport();
-  await assert.rejects(buyShop(session, order, 10), /未收到商城回执/);
-  assert.equal(session.size(), 0);
+  const { session, sent, reply } = transport();
+  await assert.rejects(buyShop(session, order, 10), /no answer/);
   const retry = buyShop(session, order);
-  assert.deepEqual(session.sent[0], {
+  assert.deepEqual(sent[0], {
     request_id: order.requestID, offer_id: -10152, item_id: 10152, currency_id: 1, bundle: 1, price: 20_000, count: 1,
   });
-  assert.deepEqual(session.sent[1], session.sent[0]);
-  session.reply({ ...receipt, request_id: "00000000000000000000000000000002" });
-  assert.equal(session.size(), 1);
-  session.reply(receipt);
+  assert.deepEqual(sent[1], sent[0]);
+  reply({ ...receipt, request_id: "00000000000000000000000000000002" });
+  reply(receipt);
   assert.deepEqual(await retry, { ok: true, amount: 1, cost: 20_000n });
-  assert.equal(session.size(), 0);
 });
 
 test("purchase only displays success for a receipt that matches the cost and delivery", async () => {
-  const session = transport();
+  const { session, reply } = transport();
   for (const changes of [{ cost: 1n }, { amount: 2 }, { currency_id: 3 }]) {
     const pending = buyShop(session, order);
-    session.reply({ ...receipt, ...changes });
+    reply({ ...receipt, ...changes });
     await assert.rejects(pending, /商城回执与订单不符/);
   }
   const denied = buyShop(session, order);
-  session.reply({ request_id: order.requestID, code: 0, msg: "已达购买上限" });
+  reply({ request_id: order.requestID, code: 0, msg: "已达购买上限" });
   assert.deepEqual(await denied, { ok: false, message: "已达购买上限" });
+});
+
+test("a lost connection rejects an outstanding order without waiting for its receipt timeout", async () => {
+  const { session, disconnect, sent } = transport();
+  const pending = buyShop(session, order);
+  disconnect();
+  await assert.rejects(pending, /connection closed before reply/);
+  assert.equal(sent.length, 1);
 });

@@ -17,6 +17,7 @@ export const expectedCode = (cmd: number, idx: number) => cmd + ((idx + 5) % 16)
 
 type Reply = { cmd: number; msg: Msg };
 type Waiter = (cmd: number, msg: Msg | null, error?: Error) => void;
+export type GameplaySession = Pick<Session, "last" | "on" | "onDisconnect" | "send" | "request" | "requestAny" | "waitFor">;
 
 export class Session {
   readonly sock: GameSocket;
@@ -30,9 +31,7 @@ export class Session {
 
   constructor(sock: GameSocket) {
     this.sock = sock;
-    sock.watchState(state => {
-      if (state === "error" || state.startsWith("closed")) this.rejectPending();
-    });
+    this.onDisconnect(error => this.rejectPending(error));
     sock.onFrame = (cmd, msg) => {
       this.lastFrameAt = Date.now();
       if (msg) this.last.set(cmd, msg);
@@ -57,10 +56,28 @@ export class Session {
     if (!list.length) this.waiters.delete(cmd);
   }
 
-  private rejectPending() {
-    const error = new Error("connection closed before reply");
+  private rejectPending(error = new Error("connection closed before reply")) {
     const pending = new Set(Array.from(this.waiters.values()).flat());
     pending.forEach(waiter => waiter(0, null, error));
+  }
+
+  onDisconnect(listener: (error: Error) => void): () => void {
+    return this.sock.watchState(state => {
+      if (state === "error" || state.startsWith("closed")) listener(new Error("connection closed before reply"));
+    });
+  }
+
+  gameplay(ready: () => boolean): GameplaySession {
+    const check = () => { if (!ready()) throw new Error("not connected"); };
+    return {
+      last: this.last,
+      on: this.on.bind(this),
+      onDisconnect: this.onDisconnect.bind(this),
+      send: (cmd, msg) => { check(); this.send(cmd, msg); },
+      request: async (...args) => { check(); return this.request(...args); },
+      requestAny: async (...args) => { check(); return this.requestAny(...args); },
+      waitFor: async (...args) => { check(); return this.waitFor(...args); },
+    };
   }
 
   // call `f` for every decoded frame of `cmd` from now on (a server push the UI follows, unlike waitFor's single wait);
@@ -106,12 +123,17 @@ export class Session {
 
   // resolve once no frame has arrived for `quietMs` (the server has stopped answering), or after `maxMs`
   quiet(quietMs = 500, maxMs = 6000): Promise<void> {
+    if (!this.sock.isOpen) return Promise.reject(new Error("not connected"));
     const start = Date.now();
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stop = this.onDisconnect(error => { clearTimeout(timer); stop(); reject(error); });
       const tick = () => {
         const now = Date.now();
-        if (now - Math.max(this.lastFrameAt, start) >= quietMs || now - start >= maxMs) resolve();
-        else setTimeout(tick, 50);
+        if (now - Math.max(this.lastFrameAt, start) >= quietMs || now - start >= maxMs) {
+          stop();
+          resolve();
+        } else timer = setTimeout(tick, 50);
       };
       tick();
     });
@@ -141,6 +163,7 @@ export class Session {
 
   // wait for a server push without sending anything
   waitFor(cmd: number, timeoutMs = 8000): Promise<Msg> {
+    if (!this.sock.isOpen) return Promise.reject(new Error("not connected"));
     return this.waitForFrame([cmd], timeoutMs, `no ${cmd} within ${timeoutMs} ms`).then(frame => frame.msg);
   }
 

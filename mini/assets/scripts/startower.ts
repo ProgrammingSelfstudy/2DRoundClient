@@ -279,13 +279,13 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
       let showingResult = false;
       try {
         const scene = await battle.front();
-        if (!isCurrent(at)) return;
+        if (!isCurrent(at) || feed.closed) return;
         const reply = await session.request(11322, { tower: floor }, 11322);
         if (Number(reply.result) !== 1) { app.toast(String(reply.msg)); return; }
         detail.hide();
         const next = await feed.take([20027, 11323]);
         if (next.cmd === 20027 && Number(next.msg.combat_type) !== COMBAT_TOWER) throw new Error("海底监狱战斗未能开始");
-        const settlement = next.cmd === 11323 ? next.msg : await runFight(session, feed, scene, next.msg, data.map, 11323);
+        const settlement = next.cmd === 11323 ? next.msg : await runFight(feed, scene, next.msg, data.map, 11323);
         if (!isCurrent(at)) return;
         const before = state.cleared;
         state.cleared = Number(settlement.max_tower);
@@ -322,7 +322,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
       const restoreFloor = detail.ready()?.root.active ? detail.ready() : null;
       try {
         const scene = await battle.front();
-        if (!isCurrent(at)) return;
+        if (!isCurrent(at) || feed.closed) return;
         const reply = await session.request(20036, { replay_id: id, replay_srv_id: sid }, 20036);
         if (Number(reply.code) !== 1) { app.toast(String(reply.msg)); return; }
         started = true;
@@ -333,12 +333,12 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
         detail.hide();
         const opening = (await feed.take([20027])).msg;
         if (Number(opening.combat_type) !== COMBAT_TOWER) throw new Error("录像类型不匹配");
-        const report = await runFight(session, feed, scene, opening, data.map, 20006);
+        const report = await runFight(feed, scene, opening, data.map, 20006);
         finished = true;
         if (isCurrent(at) && towerRows(report.hurt_statistics).length) await openStatistics(report, String(opening.actor_role_name ?? ""));
       } finally {
-        if (started && !finished) {
-          try { session.send(20062, {}); } catch { /* disconnected during playback */ }
+        if (started && !finished && !feed.closed) {
+          try { feed.send(20062); } catch { /* disconnected during playback */ }
         }
         feed.close();
         battle.hide();

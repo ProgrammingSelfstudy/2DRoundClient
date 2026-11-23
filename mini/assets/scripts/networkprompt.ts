@@ -1,10 +1,15 @@
 const style = `
-.round-network {
+.round-network, .round-network-banner {
   --network-paper: #2a1b13;
   --network-ink: #fff0d5;
   --network-muted: #e1c5a5;
   --network-accent: #efbc72;
   box-sizing: border-box;
+  color: var(--network-ink);
+  background: var(--network-paper);
+  font: 16px/1.5 "Source Sans 3", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.round-network {
   width: min(23rem, calc(100% - 32px));
   max-height: calc(100% - 32px);
   padding: 22px;
@@ -13,9 +18,6 @@ const style = `
   overflow: auto;
   overscroll-behavior: contain;
   color-scheme: dark;
-  color: var(--network-ink);
-  background: var(--network-paper);
-  font: 16px/1.5 "Source Sans 3", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 .round-network::backdrop { background: rgba(16, 10, 7, 0.86); }
 .round-network h2 { margin: 0; font-size: 22px; line-height: 1.3; }
@@ -37,6 +39,20 @@ const style = `
 .round-network button:hover:enabled { background: #ffd89c; }
 .round-network button:focus-visible { outline: 2px solid var(--network-accent); outline-offset: 3px; }
 .round-network button:disabled { background: #533620; color: var(--network-ink); cursor: default; }
+.round-network-banner {
+  position: fixed;
+  inset-inline: 0;
+  top: calc(env(safe-area-inset-top) + 8px);
+  margin: 0 auto;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 3px 10px;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 14px;
+  z-index: 11001;
+  pointer-events: none;
+}
 `;
 
 // HTML controls remain available when the release has no usable game assets.
@@ -52,14 +68,19 @@ export function mountNetworkPrompt(onAction: () => void) {
   const title = dialog.querySelector("h2")!;
   const message = dialog.querySelector("p")!;
   const button = dialog.querySelector("button")!;
+  const banner = document.createElement("div");
+  banner.className = "round-network-banner";
+  banner.setAttribute("role", "status");
+  banner.hidden = true;
   const sheet = document.createElement("style");
   sheet.textContent = style;
   dialog.append(sheet);
-  document.body.append(dialog);
+  document.body.append(dialog, banner);
   dialog.addEventListener("cancel", event => event.preventDefault());
   button.addEventListener("click", onAction);
   return {
     show(heading: string, detail: string, action: string, busy = false) {
+      banner.hidden = true;
       title.textContent = heading;
       message.textContent = detail;
       button.textContent = action;
@@ -67,8 +88,16 @@ export function mountNetworkPrompt(onAction: () => void) {
       if (!dialog.open) dialog.showModal();
       if (!busy) button.focus();
     },
-    hide() { if (dialog.open) dialog.close(); },
-    dispose() { dialog.remove(); },
+    reconnecting() {
+      if (dialog.open) dialog.close();
+      banner.hidden = false;
+      banner.textContent = "正在重新连接…";
+    },
+    hide() {
+      banner.hidden = true;
+      if (dialog.open) dialog.close();
+    },
+    dispose() { dialog.remove(); banner.remove(); },
   };
 }
 

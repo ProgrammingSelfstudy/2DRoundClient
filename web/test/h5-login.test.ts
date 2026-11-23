@@ -35,14 +35,14 @@ test("an unexpected login response is not echoed into errors", async t => {
   await assert.rejects(httpRegister("testh5", "reflected"), /^Error: 注册服务返回异常，请重试$/);
 });
 
-function gateway(roleList: Msg) {
+function gateway(roleList: Msg, entryReply: Msg = { code: 1, timestamp: 1 }) {
   const commands: Array<{ cmd: number; msg: Msg; response: number }> = [];
   const urls: string[] = [];
   const session = {
     open: async (url: string) => { urls.push(url); },
     request: async (cmd: number, msg: Msg, response: number) => {
       commands.push({ cmd, msg, response });
-      return cmd === 1164 ? roleList : { code: 1, timestamp: 1 };
+      return cmd === 1164 ? roleList : entryReply;
     },
   } as unknown as Session;
   return { session, urls, commands };
@@ -84,4 +84,6 @@ test("an explicit credential rejection is distinguished from maintenance", async
   const maintenance = gateway({ code: 4, msg: "服务器维护中" });
   await assert.rejects(enterGame(maintenance.session, url, "testh5", "", noStep, "saved", target),
     e => e instanceof Error && !(e instanceof LoginRejectedError) && e.message === "服务器维护中");
+  const roleDenied = gateway({ code: 1, roles: [target] }, { code: 2, msg: "请先登录" });
+  await assert.rejects(enterGame(roleDenied.session, url, "testh5", "", noStep, "saved", target), LoginRejectedError);
 });

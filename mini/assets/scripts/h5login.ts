@@ -7,10 +7,10 @@ import { buildLoginPage, type LoginPage } from "./loginpage";
 import { mountNetworkPrompt, retryStartup } from "./networkprompt";
 import { H5_OPERATION_LOG_PREFIX, OperationLog } from "./operationlog";
 import { h5Timing } from "./polishtiming";
-import { loadMainCity } from "./shared/city";
+import { loadH5City } from "./shared/city";
 import { enterGame, httpRegister, LoginRejectedError, randomCredentials, type Entered, type RoleIdentity } from "./shared/login";
 import { GameSocket } from "./shared/net";
-import { Reconnect } from "./shared/reconnect";
+import { Reconnect, type ConnectionState } from "./shared/reconnect";
 import { Session } from "./shared/session";
 import { SocialSession } from "./shared/social";
 import { Store } from "./store";
@@ -18,7 +18,7 @@ import { toast } from "./toast";
 import { Windows } from "./windows";
 
 type Release = Awaited<ReturnType<typeof loadRelease>>;
-type SavedLogin = { account: string; token: string } & Partial<RoleIdentity>;
+type SavedLogin = { account: string; token: string; at?: number } & Partial<RoleIdentity>;
 
 export function startupQuery(): URLSearchParams {
   const url = new URL(location.href);
@@ -42,7 +42,7 @@ function savedLogin(): SavedLogin | null {
 
 function forgetLogin(rejected: SavedLogin) {
   const saved = savedLogin();
-  if (saved?.account !== rejected.account || saved.token !== rejected.token) return;
+  if (saved?.account !== rejected.account || saved.token !== rejected.token || saved.at !== rejected.at) return;
   try { localStorage.removeItem("session"); } catch { /* Storage may be blocked. */ }
 }
 
@@ -66,38 +66,19 @@ export async function prepareH5(canvas: Node, preview: boolean) {
   return { log, release, page };
 }
 
-async function loadH5City(session: Session, store: Store) {
-  session.send(10800); // Fetch the inbox during login and reconnect for the city badge.
-  store.load(await loadMainCity(session, () => {}));
-}
-
-function keepConnected(session: Session, store: Store, url: string, account: string, role: Entered) {
-  let needsLogin = false;
-  const prompt = mountNetworkPrompt(() => {
-    if (needsLogin) location.reload();
-    else void reconnect.retry().catch(() => {});
-  });
+function keepConnected(session: Session, url: string, account: string, role: Entered,
+  changed: (state: ConnectionState, message?: string) => void) {
   const reconnect = new Reconnect(session, async () => {
     await enterGame(session, url, account, "", () => {}, role.token, role);
-    await loadH5City(session, store);
-  }, () => !document.hidden && navigator.onLine, (state, message) => {
-    needsLogin = state === "login-required";
-    switch (state) {
-      case "connected": prompt.hide(); break;
-      case "reconnecting": prompt.show("正在重新连接", "正在恢复原角色的游戏进度。", "连接中…", true); break;
-      case "disconnected": prompt.show("游戏连接已断开", message ?? "恢复连接后可以继续游戏。", "重新连接"); break;
-      case "kicked": prompt.show("游戏连接已断开", message!, "重新连接"); break;
-      case "login-required":
-        forgetLogin({ account, token: role.token });
-        prompt.show("请重新登录", message!, "返回登录");
-        break;
-    }
-  });
+    await loadH5City(session, true);
+  }, () => !document.hidden && navigator.onLine, changed);
   document.addEventListener("visibilitychange", reconnect.resume);
   window.addEventListener("pageshow", reconnect.resume);
   window.addEventListener("online", reconnect.resume);
   window.addEventListener("offline", reconnect.disconnect);
+  if (!navigator.onLine) reconnect.disconnect();
   return {
+    get ready() { return reconnect.ready; },
     ensureConnected: reconnect.ensureConnected,
     dispose() {
       document.removeEventListener("visibilitychange", reconnect.resume);
@@ -105,7 +86,6 @@ function keepConnected(session: Session, store: Store, url: string, account: str
       window.removeEventListener("online", reconnect.resume);
       window.removeEventListener("offline", reconnect.disconnect);
       reconnect.dispose();
-      prompt.dispose();
     },
   };
 }
@@ -116,26 +96,34 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
 
   const sock = new GameSocket();
   const session = new Session(sock);
+  let connection: ReturnType<typeof keepConnected> | undefined;
+  const gameplay = session.gameplay(() => connection?.ready === true);
+  const prompt = mountNetworkPrompt(() => {
+    const url = new URL(location.href);
+    url.searchParams.set("fresh", "1");
+    if (url.href === location.href) location.reload();
+    else location.replace(url);
+  });
   let socialStorage: Storage | undefined;
   try { socialStorage = localStorage; } catch { /* Private history is still available for the session. */ }
-  const social = new SocialSession(session, socialStorage);
-  const store = new Store(session);
+  const social = new SocialSession(gameplay, socialStorage);
+  const store = new Store(gameplay);
   sock.onState = state => {
     if (state === "open") log.record("connected");
     else if (state === "error") log.record("connectionError");
     else if (state.startsWith("closed")) log.record("disconnected");
   };
-  let connection: ReturnType<typeof keepConnected> | undefined;
   let disposeFeedback: (() => void) | undefined;
   canvas.once(Node.EventType.NODE_DESTROYED, () => {
     connection?.dispose();
     session.close();
     disposeFeedback?.();
+    prompt.dispose();
   });
 
   const submitFeedback = async (title: string, content: string, operationLog: string): Promise<FeedbackResult> => {
     try {
-      const reply = await session.request(10810, {
+      const reply = await gameplay.request(10810, {
         issue_type: 3, title, content, phone: "", email: "", phone_info: H5_OPERATION_LOG_PREFIX + operationLog, id: 0,
       }, 10810);
       if (Number(reply.code) !== 1) return { status: "rejected", message: String(reply.msg || "提交失败，请稍后重试。") };
@@ -150,6 +138,11 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
   };
 
   let saved = query.get("fresh") ? null : savedLogin();
+  const requireLogin = (message: string, rejected?: SavedLogin) => {
+    if (rejected) forgetLogin(rejected);
+    saved = null;
+    prompt.show("请重新登录", message, "返回登录");
+  };
   let busy = false;
   const setBusy = (value: boolean) => { busy = value; page.setBusy(value); };
   const run = async (resume?: SavedLogin) => {
@@ -160,23 +153,29 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     const loginStartedAt = h5Timing.now();
     log.record(resume ? "resume" : "login");
     setBusy(true);
+    session.reset();
     let windows: Windows | undefined;
+    let entered: SavedLogin | undefined;
     try {
       const role = await enterGame(session, release.wsUrl, account, password, (name, state) => {
         if (state === "doing") page.setStatus(resume ? "正在恢复登录…" : `${name}…`);
       }, resume?.token, savedRole(resume));
-      saved = { account, token: role.token, rid: role.rid, srv_id: role.srv_id };
+      saved = entered = { account, token: role.token, rid: role.rid, srv_id: role.srv_id, at: Date.now() };
       try {
         localStorage.setItem("account", account);
-        localStorage.setItem("session", JSON.stringify({ ...saved, at: Date.now() }));
+        localStorage.setItem("session", JSON.stringify(saved));
       } catch { /* Storage may be blocked. */ }
       page.password.string = "";
       page.setStatus(`已进入游戏：${role.name}，正在加载主城…`);
-      await loadH5City(session, store);
-      connection = keepConnected(session, store, release.wsUrl, account, role);
+      store.load(await loadH5City(session));
+      connection = keepConnected(session, release.wsUrl, account, role, (state, message) => {
+        if (state === "connected") prompt.hide();
+        else if (state === "reconnecting") prompt.reconnecting();
+        else requireLogin(message ?? "请重新登录后继续游戏。", entered);
+      });
       windows = new Windows(canvas);
       const tips = windows.layer("tip");
-      const app: App = { session, store, windows, log, query, ensureConnected: connection.ensureConnected, toast: text => toast(tips, text) };
+      const app: App = { session: gameplay, store, windows, log, query, ensureConnected: connection.ensureConnected, toast: text => toast(tips, text) };
       await enterCity(app, social);
       log.record("city");
       disposeFeedback = mountFeedback({
@@ -197,11 +196,13 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
       session.close();
       windows?.destroy();
       log.record("loginFailed");
-      if (resume && e instanceof LoginRejectedError) {
-        forgetLogin(resume);
-        saved = null;
+      const kick = session.last.get(10310);
+      if (kick || e instanceof LoginRejectedError) {
+        requireLogin(kick ? String(kick.msg || "服务器已断开本次登录。") : (e as Error).message, entered ?? resume);
+      } else {
+        page.setStatus((e as Error).message || "登录失败，请重试", true);
+        prompt.hide();
       }
-      page.setStatus((e as Error).message || "登录失败，请重试", true);
     } finally {
       setBusy(false);
     }

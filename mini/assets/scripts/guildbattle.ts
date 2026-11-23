@@ -31,9 +31,9 @@ export function guildBattle(app: App) {
         throw new Error("公会 Boss 战斗数据有误");
       }
       // BattleController.curBattleResId resolves non-campaign fights through BattleBgData.data_info.
-      return await runFight(session, feed, scene, opening, art.battleMap, 21309);
+      return await runFight(feed, scene, opening, art.battleMap, 21309);
     } catch (err) {
-      if (!accepted) throw err;
+      if (!accepted || feed.closed) throw err;
       // The server committed the attempt before playback. End the stream when the client could
       // not play it, so a scene/asset error can still show the authoritative settlement.
       const skip = await session.request(20062, {}, 20062, 4000).catch(() => undefined);

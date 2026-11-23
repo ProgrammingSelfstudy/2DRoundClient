@@ -1,6 +1,6 @@
 // The login page. The panel (account, password, the buttons) is the original's `login/user_panel`, built from its layout in the release;
 // background and logo are original images of the release too. 720x1280 portrait like the original.
-import { Color, EditBox, Graphics, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment, view } from "cc";
+import { Color, EditBox, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment, view } from "cc";
 import { loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout } from "./ui";
 
@@ -66,11 +66,9 @@ export async function buildLoginPage(canvas: Node, account: string): Promise<Log
     s.spriteFrame = await spriteFrame("boot/first_loading_bg.webp");
     cover();
   } catch (e) {
-    const g = child(root, "bg", 0, 0, W, H).addComponent(Graphics);
-    g.fillColor = rgba(20, 40, 80);
-    g.rect(-W / 2, -H / 2, W, H);
-    g.fill();
     console.error("login background:", e);
+    root.destroy();
+    throw new Error("无法加载登录背景，请重试。");
   }
   try {
     const logo = child(root, "logo", 0, 330, 560, 376);

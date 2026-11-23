@@ -33,9 +33,9 @@ export function dungeonBattle(app: App) {
       const { msg: opening } = await feed.take([20027]);
       if (Number(opening.combat_type) !== combat) throw new Error("副本战斗数据有误");
       const map = combat === STONE_COMBAT ? art.stoneMap : art.expeditionMap;
-      return verify(await runFight(session, feed, scene, opening, map, 20006, false));
+      return verify(await runFight(feed, scene, opening, map, 20006, false));
     } catch (err) {
-      if (!accepted) throw err;
+      if (!accepted || feed.closed) throw err;
       // The original skip command settles the accepted attempt if battle playback fails.
       const skip = await session.request(20062, {}, 20062, 4000).catch(() => undefined);
       if (Number(skip?.code) === 1) {

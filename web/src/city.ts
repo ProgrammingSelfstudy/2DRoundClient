@@ -12,6 +12,8 @@ export const MAIN_CITY_REQUESTS: ReadonlyArray<readonly [number, Msg?]> = [
   [16603, { bid: 991008 }], [16602], [13311], [10503], [11025], [20600], [20601], [20604], [20634], [10906], [10380], [24905], [24900]
 ];
 
+const H5_CITY_BADGE_READS = [10800, 10400, 16400, 20300, 25810, 13008, 10926, 23800];
+
 export interface City {
   role: Msg | undefined;      // 10301
   assets: Msg | undefined;    // 10302
@@ -28,11 +30,15 @@ export interface City {
 export async function loadMainCity(session: Session, step: Step): Promise<City> {
   const name = `拉取主城数据（10300 起共 ${MAIN_CITY_REQUESTS.length} 个请求）`;
   step(name, "doing");
+  let disconnected: Error | undefined;
+  const stop = session.onDisconnect(error => { disconnected = error; });
   try {
     for (const [cmd, msg] of MAIN_CITY_REQUESTS) {
+      if (disconnected) throw disconnected;
       session.send(cmd, msg ?? {});
       await new Promise(r => setTimeout(r, 20)); // the real client sends them back to back; a gap keeps the log readable
     }
+    if (disconnected) throw disconnected;
     await session.quiet();
     const city = readCity(session.last);
     if (!city.role) throw new Error("服务器没有推送角色信息 10301");
@@ -42,7 +48,15 @@ export async function loadMainCity(session: Session, step: Step): Promise<City> 
     console.error(`${name}: ${(e as Error).stack ?? e}`);
     step(name, "fail", (e as Error).message);
     throw e;
+  } finally {
+    stop();
   }
+}
+
+export async function loadH5City(session: Session, refreshing = false): Promise<City> {
+  await Promise.all([session.waitFor(10302), loadMainCity(session, () => {})]);
+  await Promise.all((refreshing ? H5_CITY_BADGE_READS : [10800]).map(cmd => session.request(cmd, {}, cmd)));
+  return readCity(session.last);
 }
 
 export function readCity(last: ReadonlyMap<number, Msg>): City {

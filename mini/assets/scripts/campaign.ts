@@ -24,7 +24,7 @@ export function campaignFeature(app: App, formation: FormationFeature, navigate:
     const b = await buildBattleScene(parent);
     b.onTap(() => b.show(false)); // no controls yet: a tap goes back to the stage page
     return b;
-  }, w => w.show(false));
+  }, w => { w.stop(); w.show(false); });
   const mvp = windows.define("popup", buildMvpWindow, w => { w.root.active = false; }); // 13016: the win window
   const fail = windows.define("popup", buildFailWindow, w => w.close()); // 13016 with result 2: the defeat window
   const reward = windows.define("popup", parent => buildHookReward(parent, () => store.role.faceId), w => w.close()); // 13007: what a quick battle or a hook claim paid
@@ -67,15 +67,15 @@ export function campaignFeature(app: App, formation: FormationFeature, navigate:
       if (Number(reply.code) !== 1) return app.toast(String(reply.msg ?? "")); // no fight: the server says why
       const opening = (await feed.take([20027])).msg;
       const scene = await battle.front();
-      const result = await runFight(session, feed, scene, opening, chapterMap(Number(store.drama?.chapter_id ?? 0)), undefined, undefined,
+      const result = await runFight(feed, scene, opening, chapterMap(Number(store.drama?.chapter_id ?? 0)), undefined, undefined,
         () => h5Timing.firstBattleReady(requestedAt, () => scene.root.isValid && scene.root.activeInHierarchy));
       log.record(Number(result.result) === 1 ? "battleWon" : "battleLost");
       // the win or the defeat window over the battle, then back to the stage page
       if (Number(result.result) === 1) await (await mvp.front()).open(result);
       else await (await fail.front()).open();
-      scene.show(false);
     } finally {
       feed.close();
+      battle.hide();
       fighting = false;
       page.ready()?.pauseHook(false);
       attempt(app, refreshHook);

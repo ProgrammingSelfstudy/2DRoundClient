@@ -152,6 +152,7 @@ export async function enterGame(
   const command = target ? 10193 : 10192;
   await run(`进入游戏（${command}）`, async () => {
     const r = await session.request(command, { rid: role!.rid, srv_id: roleServer }, command);
+    if (r.code === 2) throw new LoginRejectedError(String(r.msg || "请重新登录"));
     if (r.code !== 1) throw new Error(String(r.msg || `失败，code=${r.code}`));
     return { value: r, detail: `服务器时间 ${new Date(Number(r.timestamp) * 1000).toLocaleString()}` };
   });

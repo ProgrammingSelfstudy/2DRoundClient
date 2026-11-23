@@ -392,7 +392,7 @@ export function arenaFeature(app: App, formation: FormationFeature) {
           return;
         }
         try {
-          session.send(20062, {});
+          feed.send(20062);
           w.exit.active = w.skip.active = false;
         } catch {
           app.toast("连接已断开");
@@ -401,10 +401,10 @@ export function arenaFeature(app: App, formation: FormationFeature) {
 
       let outcome: Msg;
       if (auto) {
-        session.send(20062, {});
+        feed.send(20062);
         outcome = (await feed.take([end])).msg;
       } else {
-        outcome = await runFight(session, feed, w.scene, first.msg, data.map, end);
+        outcome = await runFight(feed, w.scene, first.msg, data.map, end);
       }
       finished = true;
       return outcome;
@@ -413,8 +413,8 @@ export function arenaFeature(app: App, formation: FormationFeature) {
       console.warn("竞技场战斗", e);
       if (current(at)) app.toast(accepted ? "播放中断，结算可在战报中查看" : "挑战连接中断，请查看次数和战报");
     } finally {
-      if (accepted && !finished) {
-        try { session.send(20062, {}); } catch { /* the server already saved the challenge */ }
+      if (accepted && !finished && !feed.closed) {
+        try { feed.send(20062); } catch { /* the server already saved the challenge */ }
       }
       feed.close();
       endPlayback = undefined;

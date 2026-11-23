@@ -136,19 +136,20 @@ test("arena battle and replay can finish before the next animation frame", async
         callbacks.set(cmd, callback);
         return () => callbacks.delete(cmd);
       },
+      onDisconnect: () => () => {},
       send(cmd: number) {
         sends.push(cmd);
         if (cmd === 20001) callbacks.get(20002)?.({ action_count: 1, skill_plays: [] });
         if (cmd === 20019) callbacks.get(resultCmd)?.(result);
       },
-    } as unknown as Parameters<typeof runFight>[0];
+    };
     const scene = {
       start: async () => {}, show: () => {}, caption: () => {}, round: () => {},
       playRoundStart: async () => {}, play: async () => assert.fail("playback continued after the result"),
-    } as unknown as Parameters<typeof runFight>[2];
+    } as unknown as Parameters<typeof runFight>[1];
     const feed = new Feed(network, [20002, 20004, resultCmd]);
     try {
-      assert.equal(await runFight(network, feed, scene, { combat_type: 2 }, 10008, resultCmd), result);
+      assert.equal(await runFight(feed, scene, { combat_type: 2 }, 10008, resultCmd), result);
       assert.deepEqual(sends, [20001, 20019]);
     } finally {
       feed.close();
