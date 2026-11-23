@@ -6,7 +6,10 @@ const entries = [
   ["hallows", "神技"], ["voyage", "远航"], ["stronger", "我要变强"], ["map", "章节地图"],
   ["world", "世界等级"], ["quick", "快速作战", "快速挂机"],
   ["arena", "竞技场"], ["rank", "排行榜"], ["guild", "公会"], ["dungeons", "历练", "trials"], ["forge", "锻造"],
-  ["friends", "好友"], ["chat", "聊天"], ["shop", "商城", "商店"], ["stone", "材料副本"], ["endless", "无尽试炼"],
+  ["friends", "好友"], ["chat", "聊天"], ["shop", "商城", "商店"], ["stone", "材料副本"], ["endless", "无尽试炼", "endless_trail", "endlesstrail"],
+  ["escort", "护送", "萌兽寻宝"],
+  ["trainingcamp", "训练营", "practise", "training-camp"],
+  ["smashegg", "砸金蛋", "smash-egg"],
   ["expedition", "英雄远征"], ["practisetower", "兔丼监狱", "修炼塔"], ["mystery", "神秘商店"],
   ["sevenGoal", "七日目标", "七日目标3", "七日目标4"], ["diary", "冒险日记"], ["magicBox", "魔盒秘密"],
   ["travelDiary", "旅行游记"], ["colorChapter", "华彩绘章"], ["starStory", "星梦奇缘"], ["warOrder", "英灵战令"],
@@ -20,6 +23,7 @@ const names = new Map<string, string>(entries.map(([id, title]) => [id, title]))
 const aliases = new Map<string, string>(entries.flatMap(([id, ...labels]) => labels.map(label => [label, id] as const)));
 
 export const WORLD_LEVEL = 60;
+export const ESCORT_LEVEL = 32, CAMP_LEVEL = 20, EGG_LEVEL = 10;
 
 type CompetitiveEntry = "recordings" | "ladder" | "champion" | "weekly-champion";
 const competitiveIcons: Partial<Record<number, CompetitiveEntry>> = { 6: "recordings", 24: "ladder", 14: "champion", 16: "weekly-champion" };
@@ -39,6 +43,9 @@ export type EntryRequirement = { level: number } | { stage: number; stageName: s
 const rules = new Map<string, EntryRequirement>([
   ["world", { level: WORLD_LEVEL }],
   ["quick", { stage: 10020, stageName: "伟大航路2" }],
+  ["escort", { level: ESCORT_LEVEL }],
+  ["trainingcamp", { level: CAMP_LEVEL }],
+  ["smashegg", { level: EGG_LEVEL }],
   ["recordings", { level: 20 }], ["ladder", { level: 55 }], ["champion", { level: 8 }], ["weekly-champion", { level: 55 }],
 ]);
 

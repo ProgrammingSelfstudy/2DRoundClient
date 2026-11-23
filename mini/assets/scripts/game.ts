@@ -13,6 +13,7 @@ import { championFeature } from "./champion";
 import { buildCityScene } from "./citybg";
 import { dailyDungeonFeature, type DungeonSection } from "./dailydungeons";
 import { devtools } from "./devtools";
+import { escortFeature } from "./escort";
 import { formationFeature } from "./formation";
 import { growthActivityFeature } from "./growthactivity";
 import { growthIconFor, growthTarget } from "./growthactivitydata";
@@ -33,6 +34,7 @@ import { shopFeature } from "./shop";
 import { socialFeature } from "./social";
 import { starTowerFeature } from "./startower";
 import { summonFeature } from "./summon";
+import { trainingCampFeature } from "./trainingcamp";
 import type { Win } from "./windows";
 
 const buildingEntries: Readonly<Record<number, string>> = { 1: "shop", 3: "arena", 4: "tower", 5: "summon" };
@@ -64,10 +66,11 @@ export async function enterCity(app: App, social = new SocialSession(app.session
 
   let tab = 1;
   let socialShown = false, welfareShown = false, towerShown = false, summonShown = false, growthShown = false;
+  let escortShown = false, campShown = false;
   const syncCity = () => {
     if (!city.root.isValid) return;
     city.root.active = !socialShown && !welfareShown;
-    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown);
+    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown && !escortShown && !campShown);
   };
   const socialPanel = socialFeature(app, main, social, shown => {
     socialShown = shown;
@@ -80,12 +83,14 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const tower = starTowerFeature(app, formation, shown => { towerShown = shown; syncCity(); });
   const growth = growthActivityFeature(app, target => navigate(target), shown => { growthShown = shown; syncCity(); });
   const dungeons = dailyDungeonFeature(app);
+  const escort = escortFeature(app, shown => { escortShown = shown; syncCity(); });
+  const camp = trainingCampFeature(app, shown => { campShown = shown; syncCity(); });
   const summon = summonFeature(app, shown => { summonShown = shown; syncCity(); },
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
   const shop = shopFeature(app);
   const pay = payFeature(app, heroes.inspectRewardHero);
   const profile = playerProfileFeature(app);
-  const fighting = () => campaign.fighting() || tower.fighting() || arena.fighting() || guild.fighting() || dungeons.fighting();
+  const fighting = () => campaign.fighting() || tower.fighting() || arena.fighting() || guild.fighting() || dungeons.fighting() || escort.fighting() || camp.fighting();
   main.onAvatar(() => { if (tab === 1 && !fighting()) attempt(app, profile.open); });
   main.onRecharge(target => navigate(target));
   city.root.once(Node.EventType.NODE_DESTROYED, mountCityMusic());
@@ -131,6 +136,8 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     summon.close();
     tower.close();
     dungeons.close();
+    escort.close();
+    camp.close();
     shop.close();
     pay.close();
     profile.close();
@@ -162,6 +169,8 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   navigate = target => {
     if (fighting()) return;
     target = payEntryForIcon(Number(target)) ?? entryId(target);
+    if (target !== "escort") escort.close();
+    if (target !== "trainingcamp") camp.close();
     if (growthTarget(target)) {
       const icon = growthIconFor(target, store.icons);
       if (icon === undefined) { app.toast(entryUnavailable(target)); return; }
@@ -192,7 +201,12 @@ export async function enterCity(app: App, social = new SocialSession(app.session
       attempt(app, target === "arena" ? arena.open : arena.openRank);
       return;
     }
-    if (target === "dungeons" || target === "stone" || target === "expedition" || target === "practisetower") { selectTab(5, target); return; }
+    if (target === "dungeons" || target === "stone" || target === "expedition" || target === "practisetower" || target === "endless" || target === "smashegg") { selectTab(5, target); return; }
+    if (target === "escort" || target === "trainingcamp") {
+      selectTab(1);
+      attempt(app, target === "escort" ? escort.open : camp.open);
+      return;
+    }
     if (target === "guild") { selectTab(6); return; }
     arena.close();
     if (target === "friends" || target === "chat") { socialPanel.open(target); return; }

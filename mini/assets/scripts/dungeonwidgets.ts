@@ -137,13 +137,15 @@ export async function dungeonRewardGrid(view: Node, rewards: DungeonReward[], co
   const art = await loadInventoryArt();
   const count = Math.min(columns, rewards.length);
   const rows = Math.ceil(rewards.length / columns);
-  const top = rows === 1 ? height / 2 : pitch / 2;
-  await Promise.all(rewards.map(async (reward, i) => {
+  const halfCell = 59.5 * scale, nameDepth = 29 * scale;
+  const rowPitch = Math.max(pitch, halfCell * 2 + nameDepth);
+  const top = Math.max(halfCell, rows === 1 ? height / 2 : pitch / 2);
+  await Promise.all(rewards.map(async (reward, index) => {
     const cell = await rewardCell(scroll.content, art, reward,
-      width / 2 + (i % columns - (count - 1) / 2) * pitch, -top - Math.floor(i / columns) * pitch, scale, true);
+      width / 2 + (index % columns - (count - 1) / 2) * pitch, -top - Math.floor(index / columns) * rowPitch, scale, true);
     if (preview) dungeonTap(cell, () => preview(reward));
   }));
-  scroll.resize(Math.max(top + (rows - .5) * pitch, height));
+  scroll.resize(rows ? Math.max(top + (rows - 1) * rowPitch + halfCell + nameDepth, height) : height);
 }
 
 export async function dungeonEffect(parent: Node, model: string, action: string, x: number, y: number, loop = false) {

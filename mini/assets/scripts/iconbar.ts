@@ -6,8 +6,10 @@ import { Label, Node, UIOpacity, UITransform, tween, view } from "cc";
 import { ARENA_PLUS_UI } from "./arenaplusdata";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { H } from "./design";
+import { ESCORT_ART, ESCORT_ICON } from "./escortdata";
 import { growthEntry } from "./growthactivitydata";
-import { competitiveIconOpen } from "./polishnav";
+import { CAMP_LEVEL, competitiveIconOpen, ESCORT_LEVEL } from "./polishnav";
+import { CAMP_ART, CAMP_ICON } from "./trainingcampdata";
 import { buildLayout, setRawSprite, type LNode } from "./ui";
 
 // id -> [icon picture, row type, order, name, level to open, open type], from tables/functions.json; open type 1 opens by level alone, 2 (an
@@ -41,6 +43,10 @@ export async function buildIconBar(parent: Node, handle: Node): Promise<IconBar>
     loadJson<FunctionTable>("tables/functions.json"),
     layoutFor("left"), layoutFor("right"),
   ]);
+  if (hasFile(ESCORT_ART)) table[ESCORT_ICON] ??= ["icon_17", 3, 17, "护送", ESCORT_LEVEL, 1];
+  else delete table[ESCORT_ICON];
+  if (hasFile(CAMP_ART)) table[CAMP_ICON] ??= ["icon_36", 3, 36, "训练营", CAMP_LEVEL, 1];
+  else delete table[CAMP_ICON];
   const root = new Node("icon_bar");
   root.layer = parent.layer;
   root.addComponent(UITransform).setContentSize(0, 0);
