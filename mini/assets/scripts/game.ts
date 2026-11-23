@@ -13,6 +13,8 @@ import { championFeature } from "./champion";
 import { buildCityScene } from "./citybg";
 import { dailyDungeonFeature, type DungeonSection } from "./dailydungeons";
 import { devtools } from "./devtools";
+import { festivalActivityFeature } from "./festivalactivity";
+import { FESTIVAL_TABLE } from "./festivalactivitydata";
 import { formationFeature } from "./formation";
 import { growthActivityFeature } from "./growthactivity";
 import { growthIconFor, growthTarget } from "./growthactivitydata";
@@ -24,7 +26,7 @@ import { mailWelfareFeature } from "./mailwelfare";
 import { payFeature } from "./pay";
 import { isPayEntry, payEntryForIcon } from "./paydata";
 import { mountCityPolish } from "./polishcity";
-import { campaignEntry, competitiveIconEntry, entryId, entryLock, entryUnavailable } from "./polishnav";
+import { campaignEntry, competitiveIconEntry, entryId, entryLock, entryUnavailable, festivalIcon, festivalTarget } from "./polishnav";
 import { playerProfileFeature } from "./playerprofile";
 import { mountCityMusic } from "./profileprefs";
 import { recordingsFeature } from "./recordings";
@@ -63,11 +65,11 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const guild = guildFeature(app, formation);
 
   let tab = 1;
-  let socialShown = false, welfareShown = false, towerShown = false, summonShown = false, growthShown = false;
+  let socialShown = false, welfareShown = false, towerShown = false, summonShown = false, growthShown = false, festivalShown = false;
   const syncCity = () => {
     if (!city.root.isValid) return;
     city.root.active = !socialShown && !welfareShown;
-    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown);
+    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown && !festivalShown);
   };
   const socialPanel = socialFeature(app, main, social, shown => {
     socialShown = shown;
@@ -79,6 +81,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   });
   const tower = starTowerFeature(app, formation, shown => { towerShown = shown; syncCity(); });
   const growth = growthActivityFeature(app, target => navigate(target), shown => { growthShown = shown; syncCity(); });
+  const festival = festivalActivityFeature(app, target => navigate(target), shown => { festivalShown = shown; syncCity(); });
   const dungeons = dailyDungeonFeature(app);
   const summon = summonFeature(app, shown => { summonShown = shown; syncCity(); },
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
@@ -107,6 +110,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   main.root.once(Node.EventType.NODE_DESTROYED, () => { stopRole(); stopAssets(); stopIcons(); });
   main.icons.onIcon((id, name) => {
     if (tab !== 1 || fighting() || !main.icons.root.activeInHierarchy) return;
+    if (festivalIcon(id)) { navigate(String(id)); return; }
     if (welfare.openIcon(id) || growth.openIcon(id)) return;
     if (id === 1) { navigate("friends"); return; }
     navigate(payEntryForIcon(id) ?? competitiveIconEntry(id) ?? name);
@@ -128,6 +132,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     socialPanel.close();
     welfare.close();
     growth.close();
+    festival.close();
     summon.close();
     tower.close();
     dungeons.close();
@@ -162,6 +167,18 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   navigate = target => {
     if (fighting()) return;
     target = payEntryForIcon(Number(target)) ?? entryId(target);
+    const activity = festivalTarget(target);
+    if (activity) {
+      if (!store.icons.includes(activity.icon) || !hasFile(FESTIVAL_TABLE)) { app.toast(entryUnavailable(activity.target)); return; }
+      const locked = entryLock(activity.target, { level: store.role.lev, maxStage: Number(store.drama?.max_dun_id ?? 0) });
+      if (locked) { app.toast(locked); return; }
+      if (tab !== 1) selectTab(1);
+      arena.close(); closeCompetitive(); campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); pay.close(); profile.close();
+      socialPanel.close(); welfare.close(); growth.close();
+      festival.open(activity);
+      return;
+    }
+    festival.close();
     if (growthTarget(target)) {
       const icon = growthIconFor(target, store.icons);
       if (icon === undefined) { app.toast(entryUnavailable(target)); return; }

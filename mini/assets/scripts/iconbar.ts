@@ -7,7 +7,7 @@ import { ARENA_PLUS_UI } from "./arenaplusdata";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { H } from "./design";
 import { growthEntry } from "./growthactivitydata";
-import { competitiveIconOpen } from "./polishnav";
+import { competitiveIconOpen, festivalIcon } from "./polishnav";
 import { buildLayout, setRawSprite, type LNode } from "./ui";
 
 // id -> [icon picture, row type, order, name, level to open, open type], from tables/functions.json; open type 1 opens by level alone, 2 (an
@@ -151,8 +151,12 @@ export async function buildIconBar(parent: Node, handle: Node): Promise<IconBar>
     top.removeAllChildren();
     const recoveredArena = hasFile(ARENA_PLUS_UI);
     const open = Object.entries(table)
-      .filter(([id, r]) => !SKIP.has(id) && competitiveIconOpen(Number(id), lev, r[4], (r[5] === 1 && !growthEntry(Number(id))) || pushed.has(id), recoveredArena)
-        && iconLayout(r[1]) && hasFile(`icons/function/${r[0]}.webp`))
+      .filter(([id, r]) => {
+        if (SKIP.has(id) || !iconLayout(r[1]) || !hasFile(`icons/function/${r[0]}.webp`)) return false;
+        const icon = Number(id);
+        if (festivalIcon(icon)) return lev >= r[4] && pushed.has(id);
+        return competitiveIconOpen(icon, lev, r[4], (r[5] === 1 && !growthEntry(icon)) || pushed.has(id), recoveredArena);
+      })
       .map(([id, r]) => ({ id, res: r[0], type: r[1], index: r[2], name: r[3] }))
       .sort((a, b) => a.index - b.index);
     const of = (type: number) => open.filter(o => o.type === type);

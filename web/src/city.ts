@@ -23,7 +23,7 @@ export interface City {
   quests: Msg[];              // 10403
   items: Msg[];               // 10500, the item bag (props, shards, special, elf items by their sub type)
   equips: Msg[];              // 10501, the equipment bag
-  icons: number[];            // ids of the activity icons the server says are open (10922 and 10924: status other than 0)
+  icons: number[];            // ids of the activity icons the server says are open (10922–10925)
   frames: { cmd: number; fields: number }[]; // every command that answered
 }
 
@@ -31,7 +31,10 @@ export async function loadMainCity(session: Session, step: Step): Promise<City> 
   const name = `拉取主城数据（10300 起共 ${MAIN_CITY_REQUESTS.length} 个请求）`;
   step(name, "doing");
   let disconnected: Error | undefined;
-  const stop = session.onDisconnect(error => { disconnected = error; });
+  let icons: number[] = [];
+  const stop = [session.onDisconnect(error => { disconnected = error; }),
+    ...[10922, 10924].map(cmd => session.on(cmd, msg => { icons = applyIconStatuses(icons, (msg.act_list as Msg[]) ?? []); })),
+    ...[10923, 10925].map(cmd => session.on(cmd, msg => { icons = applyIconStatuses(icons, [msg]); }))];
   try {
     for (const [cmd, msg] of MAIN_CITY_REQUESTS) {
       if (disconnected) throw disconnected;
@@ -40,7 +43,7 @@ export async function loadMainCity(session: Session, step: Step): Promise<City> 
     }
     if (disconnected) throw disconnected;
     await session.quiet();
-    const city = readCity(session.last);
+    const city = { ...readCity(session.last), icons };
     if (!city.role) throw new Error("服务器没有推送角色信息 10301");
     step(name, "done", `收到 ${city.frames.length} 种回复；英雄 ${city.partners.length}，任务 ${city.quests.length}`);
     return city;
@@ -49,14 +52,14 @@ export async function loadMainCity(session: Session, step: Step): Promise<City> 
     step(name, "fail", (e as Error).message);
     throw e;
   } finally {
-    stop();
+    stop.forEach(unsubscribe => unsubscribe());
   }
 }
 
 export async function loadH5City(session: Session, refreshing = false): Promise<City> {
-  await Promise.all([session.waitFor(10302), loadMainCity(session, () => {})]);
+  const [, city] = await Promise.all([session.waitFor(10302), loadMainCity(session, () => {})]);
   await Promise.all((refreshing ? H5_CITY_BADGE_READS : [10800]).map(cmd => session.request(cmd, {}, cmd)));
-  return readCity(session.last);
+  return { ...readCity(session.last), icons: city.icons };
 }
 
 export function readCity(last: ReadonlyMap<number, Msg>): City {
