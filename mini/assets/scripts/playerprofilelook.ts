@@ -20,9 +20,11 @@ interface LookRow { id: number; owned: boolean; activate?: boolean; expire?: num
 interface Choice { row: LookRow; show(selected: boolean, used: boolean): void }
 
 function selection(use: Node, submit: PickLook, allowRemove = false) {
-  let choices: Choice[] = [], selected: LookRow | undefined, current = 0;
+  let choices: Choice[] = [];
+  let selected: LookRow | undefined;
+  let current = 0;
   function mark() {
-    for (const { row, show } of choices) show(row.id === selected?.id, row.id === current);
+    choices.forEach(({ row, show }) => show(row.id === selected?.id, row.id === current));
     const wearing = !!selected?.owned && selected.id === current;
     caption(use, selected?.activate ? "激 活" : wearing && allowRemove ? "卸 下" : selected && !selected.owned ? "前往获取" : "更 换");
     dimControl(use, !selected || (!selected.owned && !selected.activate) || (wearing && !allowRemove));
