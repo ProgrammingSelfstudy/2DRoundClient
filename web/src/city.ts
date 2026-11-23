@@ -75,12 +75,17 @@ export function readCity(last: ReadonlyMap<number, Msg>): City {
   };
 }
 
-// 10922 (asked at login) and 10924 both list {id, status}; status 0 is "not open". The same id in both is one icon.
-function openIcons(last: ReadonlyMap<number, Msg>): number[] {
-  const ids = new Set<number>();
-  for (const cmd of [10922, 10924]) {
-    const list = last.get(cmd)?.act_list as Msg[] | undefined;
-    if (list) for (const a of list) if (Number(a.status) !== 0) ids.add(Number(a.id)); // no `?? []` in a for-of: Creator's compiler fails on it
-  }
+export function applyIconStatuses(open: readonly number[], rows: readonly Msg[]): number[] {
+  const ids = new Set(open);
+  rows.forEach(row => {
+    const id = Number(row.id), status = Number(row.status);
+    if (!Number.isInteger(id) || id <= 0) return;
+    if (status === 0) ids.delete(id);
+    else if (status > 0) ids.add(id);
+  });
   return Array.from(ids);
+}
+
+function openIcons(last: ReadonlyMap<number, Msg>): number[] {
+  return [10922, 10924].reduce((open: number[], cmd) => applyIconStatuses(open, (last.get(cmd)?.act_list as Msg[]) ?? []), []);
 }

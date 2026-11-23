@@ -3,7 +3,7 @@
 // reads the store and watches its topic; it does not keep its own copy and nobody has to tell it to refresh.
 import type { Hero } from "./herocell";
 import { readGrowthHero, removedHeroIds } from "./herogrowthrules";
-import type { City } from "./shared/city";
+import { applyIconStatuses, type City } from "./shared/city";
 import type { Msg } from "./shared/proto/codec";
 import type { GameplaySession } from "./shared/session";
 import { EQUIPMENT_BAG, ITEM_BAG, patchBag, readBagSlot, type Slot } from "./inventorymodel";
@@ -92,13 +92,8 @@ export class Store {
     }));
     session.on(13000, m => this.set("drama", () => { this.drama = m; }));
     session.on(13001, m => this.set("drama", () => { this.drama = { ...(this.drama || {}), ...m }; })); // the new stage after a win: the fields 13000 has too
-    session.on(10922, () => this.set("icons", () => this.readIcons()));
-    session.on(10924, () => this.set("icons", () => this.readIcons()));
-    session.on(10923, m => this.set("icons", () => {
-      const id = num(m.id);
-      this.icons = this.icons.filter(i => i !== id);
-      if (num(m.status) !== 0) this.icons.push(id);
-    }));
+    for (const cmd of [10922, 10924]) session.on(cmd, m => this.updateIcons((m.act_list as Msg[]) ?? []));
+    session.on(10923, m => this.updateIcons([m]));
   }
 
   // everything the login read (loadMainCity); the frames that came before the store listened are in it
@@ -114,7 +109,7 @@ export class Store {
     if (heroes) this.readHeroes(heroes);
     this.set("bag", () => { this.items = city.items.map(readBagSlot); this.equips = city.equips.map(readBagSlot); });
     this.drama = city.drama;
-    this.icons = city.icons.slice();
+    this.set("icons", () => { this.icons = city.icons.slice(); });
   }
 
   // call `f` whenever the topic changes; the function it returns stops the calls
@@ -205,14 +200,8 @@ export class Store {
     this.heroCap = num(m.num);
   }
 
-  // 10922 (asked at login) and 10924 both list {id, status}; status 0 is "not open". The same id in both is one icon.
-  private readIcons() {
-    const ids: number[] = [];
-    for (const cmd of [10922, 10924]) {
-      const list = this.session.last.get(cmd)?.act_list as Msg[] | undefined;
-      if (list) for (const a of list) if (num(a.status) !== 0 && ids.indexOf(num(a.id)) < 0) ids.push(num(a.id));
-    }
-    this.icons = ids;
+  private updateIcons(rows: Msg[]) {
+    this.set("icons", () => { this.icons = applyIconStatuses(this.icons, rows); });
   }
 }
 

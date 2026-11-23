@@ -5,6 +5,7 @@
 import { Label, Node, UIOpacity, UITransform, tween, view } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { H } from "./design";
+import { growthEntry } from "./growthactivitydata";
 import { buildLayout, setRawSprite, type LNode } from "./ui";
 
 // id -> [icon picture, row type, order, name, level to open, open type], from tables/functions.json; open type 1 opens by level alone, 2 (an
@@ -147,8 +148,8 @@ export async function buildIconBar(parent: Node, handle: Node): Promise<IconBar>
     column.removeAllChildren();
     top.removeAllChildren();
     const open = Object.entries(table)
-      .filter(([id, r]) => !SKIP.has(id) && r[4] <= lev && (r[5] === 1 || pushed.has(id))
-        && iconLayout(r[1]) && hasFile(`icons/function/${r[0]}.webp`))
+      .filter(([id, row]) => !SKIP.has(id) && row[4] <= lev && (pushed.has(id) || (row[5] === 1 && !growthEntry(Number(id))))
+        && iconLayout(row[1]) && hasFile(`icons/function/${row[0]}.webp`))
       .map(([id, r]) => ({ id, res: r[0], type: r[1], index: r[2], name: r[3] }))
       .sort((a, b) => a.index - b.index);
     const of = (type: number) => open.filter(o => o.type === type);

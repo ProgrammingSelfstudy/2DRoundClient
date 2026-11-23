@@ -11,6 +11,8 @@ import { buildCityScene } from "./citybg";
 import { dailyDungeonFeature, type DungeonSection } from "./dailydungeons";
 import { devtools } from "./devtools";
 import { formationFeature } from "./formation";
+import { growthActivityFeature } from "./growthactivity";
+import { growthIconFor, growthTarget } from "./growthactivitydata";
 import { guildFeature } from "./guild";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
@@ -45,11 +47,11 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const guild = guildFeature(app, formation);
 
   let tab = 1;
-  let socialShown = false, welfareShown = false, towerShown = false, summonShown = false;
+  let socialShown = false, welfareShown = false, towerShown = false, summonShown = false, growthShown = false;
   const syncCity = () => {
     if (!city.root.isValid) return;
     city.root.active = !socialShown && !welfareShown;
-    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown);
+    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown);
   };
   const socialPanel = socialFeature(app, main, social, shown => {
     socialShown = shown;
@@ -60,6 +62,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     syncCity();
   });
   const tower = starTowerFeature(app, formation, shown => { towerShown = shown; syncCity(); });
+  const growth = growthActivityFeature(app, target => navigate(target), shown => { growthShown = shown; syncCity(); });
   const dungeons = dailyDungeonFeature(app);
   const summon = summonFeature(app, shown => { summonShown = shown; syncCity(); },
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
@@ -86,7 +89,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   main.root.once(Node.EventType.NODE_DESTROYED, () => { stopRole(); stopAssets(); stopIcons(); });
   main.icons.onIcon((id, name) => {
     if (tab !== 1 || fighting() || !main.icons.root.activeInHierarchy) return;
-    if (welfare.openIcon(id)) return;
+    if (welfare.openIcon(id) || growth.openIcon(id)) return;
     if (id === 1) { navigate("friends"); return; }
     navigate(name);
   });
@@ -105,6 +108,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     campaign.modules.cancel();
     socialPanel.close();
     welfare.close();
+    growth.close();
     summon.close();
     tower.close();
     dungeons.close();
@@ -138,6 +142,13 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   navigate = target => {
     if (fighting()) return;
     target = entryId(target);
+    if (growthTarget(target)) {
+      const icon = growthIconFor(target, store.icons);
+      if (icon === undefined) { app.toast(entryUnavailable(target)); return; }
+      if (tab !== 1) selectTab(1);
+      growth.openIcon(icon);
+      return;
+    }
     const locked = entryLock(target, { level: store.role.lev, maxStage: Number(store.drama?.max_dun_id ?? 0) });
     if (locked) { app.toast(locked); return; }
     if (target === "rank" && !hasFile(ARENA_UI)) { app.toast(entryUnavailable(target)); return; }
