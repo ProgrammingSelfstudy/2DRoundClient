@@ -1,5 +1,6 @@
-"""Forward the development login API without logging query strings."""
+"""Forward the development login API and payment pages without logging credentials or order numbers."""
 
+import re
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -7,6 +8,8 @@ from urllib.request import Request, urlopen
 PREFIX = "/loginapi"
 ACCOUNT_SUFFIXES = ("/userlogin/userLogins2", "/userlogin/userLogins", "/userlogin/userRegs")
 MAX_ACCOUNT_FORM = 8 << 10
+MAX_PAY_PROOF = 2 << 20
+PAY_PATH = re.compile(r"/pay/(order|status|proof)/[A-Za-z0-9_-]{1,96}")
 
 
 def request_path(target):
@@ -18,14 +21,34 @@ def is_account_post(target):
     return path.startswith(PREFIX + "/") and path.endswith(ACCOUNT_SUFFIXES)
 
 
+def is_pay_request(target):
+    path = request_path(target).removeprefix(PREFIX)
+    return path == "/pay" or path.startswith("/pay/")
+
+
+def logged_path(target):
+    path = request_path(target)
+    if is_pay_request(path):
+        return "/pay/[redacted]"
+    return path
+
+
 def login_response(handler, base):
     auth = request_path(handler.path).endswith(ACCOUNT_SUFFIXES + ("/userlogin/yxmmdasba",))
+    payment = is_pay_request(handler.path)
+    target = request_path(handler.path).removeprefix(PREFIX) if payment else handler.path[len(PREFIX):]
+    if payment:
+        route = PAY_PATH.fullmatch(target)
+        if not route:
+            return handler.send_error(404)
+        if handler.command != ("POST" if route.group(1) == "proof" else "GET"):
+            return handler.send_error(405)
 
     def reply(status, body, headers):
         handler.send_response(status)
         handler.send_header("Content-Type", headers.get("Content-Type", "text/plain; charset=utf-8"))
         handler.send_header("Content-Length", str(len(body)))
-        cache = "no-store" if auth else headers.get("Cache-Control")
+        cache = "no-store" if auth or payment else headers.get("Cache-Control")
         if cache:
             handler.send_header("Cache-Control", cache)
         if headers.get("Allow"):
@@ -40,16 +63,17 @@ def login_response(handler, base):
             length = int(handler.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if not 0 <= length <= MAX_ACCOUNT_FORM:
-            return reply(413 if length > MAX_ACCOUNT_FORM else 400, b"invalid account form length", {})
+        limit = MAX_PAY_PROOF if payment else MAX_ACCOUNT_FORM
+        if not 0 <= length <= limit:
+            return reply(413 if length > limit else 400, b"invalid request body length", {})
         form = handler.rfile.read(length)
         if len(form) != length:
-            return reply(400, b"incomplete account form", {})
+            return reply(400, b"incomplete request body", {})
         content_type = handler.headers.get("Content-Type")
         if content_type:
             headers["Content-Type"] = content_type
 
-    req = Request(base + handler.path[len(PREFIX):], data=form, headers=headers, method=handler.command)
+    req = Request(base + target, data=form, headers=headers, method=handler.command)
     try:
         try:
             response = urlopen(req, timeout=8)

@@ -27,7 +27,7 @@ printf 'Creator exit %s\n' "$creator_exit"
 
 ### 叠加本次 H5 资源
 
-以已经验证的竞技场叠加包作为底包。该底包同时包含升星、背包、商店、邮件福利、社交、公会和副本。使用 Python 3、Pillow 和 LuaJIT 导出原版 CSB、图集、骨骼和 Lua 表。召唤表读取同一后端版本的 `internal/game/data/summon.json`。
+以已经验证的竞技场叠加包作为底包。该底包同时包含升星、背包、商店、邮件福利、社交、公会和副本。使用 Python 3、Pillow 和 LuaJIT 导出原版 CSB、图集、骨骼和 Lua 表。召唤和充值活动表读取同一后端版本的 `internal/game/data/`。
 
 ```sh
 original="$asset_root/source/restored-source"
@@ -38,9 +38,10 @@ mkdir "$work/tables"
 python3 pipeline/build_campaign_ui.py "$original" "$base" "$work/campaign"
 python3 pipeline/build_star_tower_ui.py "$original" "$base" "$work/tower"
 python3 pipeline/build_summon_ui.py "$original" "$base" "$work/summon" "$server_root/internal/game/data/summon.json"
+python3 pipeline/build_pay_ui.py "$original" "$base" "$work/pay" "$server_root/internal/game/data"
 python3 pipeline/build_polish_ui.py "$original" "$base" "$work/polish"
 
-for group in campaign tower summon; do
+for group in campaign tower summon pay; do
   python3 pipeline/apply_release_overlay.py "$base" "$work/$group" "$work/tables" "$work/with-$group" --version dev54 --preserve-existing
   base="$work/with-$group"
 done
@@ -50,6 +51,7 @@ python3 pipeline/apply_release_overlay.py "$work/polished" "$work/growth" "$work
 ```
 
 前三份叠加只填补缺失逻辑路径，保留已验证的共用窗口、任务列表和战斗结算布局。`polish` 用带样式字段的导出更新主城 HUD、主线按钮和英雄包，补入原版收益宝箱和引导手势。`growth` 补入目标/成长活动的原版 CSB、图集和 Lua 配表。使用 `$work/release/dev54` 作为发布资源目录。
+前四份叠加只填补缺失逻辑路径，保留已验证的共用窗口、任务列表和战斗结算布局。最后一份用带样式字段的导出更新主城 HUD、主线按钮和英雄包三个布局，补入原版收益宝箱和引导手势。使用 `$work/release/dev54` 作为发布资源目录。
 
 | 界面 | 原版 Lua | CSB 和图片 |
 |---|---|---|
@@ -86,6 +88,7 @@ export COCOS_TYPESCRIPT="$creator_app/Contents/Resources/app.asar.unpacked/node_
 export ARENA_RELEASE="$test_release" BACKPACK_RELEASE="$test_release" DUNGEON_RELEASE="$test_release" GUILD_RELEASE="$test_release"
 export HERO_GROWTH_RELEASE="$test_release" MAIL_WELFARE_RELEASE="$test_release" SHOP_RELEASE="$test_release" SOCIAL_RELEASE="$test_release"
 export POLISH_RELEASE="$test_release" GROWTH_ACTIVITY_RELEASE="$test_release"
+export PAY_RELEASE="$test_release" POLISH_RELEASE="$test_release"
 (cd web && CAPTURES="$capture_root" ASSETS="$asset_root" npm test)
 ```
 

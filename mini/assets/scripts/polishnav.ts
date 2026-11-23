@@ -10,6 +10,10 @@ const entries = [
   ["expedition", "英雄远征"], ["practisetower", "兔丼监狱", "修炼塔"], ["mystery", "神秘商店"],
   ["sevenGoal", "七日目标", "七日目标3", "七日目标4"], ["diary", "冒险日记"], ["magicBox", "魔盒秘密"],
   ["travelDiary", "旅行游记"], ["colorChapter", "华彩绘章"], ["starStory", "星梦奇缘"], ["warOrder", "英灵战令"],
+  ["recharge", "充值"], ["klb", "礼包展示", "快乐币"], ["vip", "VIP", "VIP等级"], ["privilege", "特权商城"],
+  ["specialVip", "VIP特权"], ["dayCharge", "每日首充"], ["dailyGift", "每日礼包"],
+  ["firstCharge", "超值首充", "首充"], ["fund", "超值基金"], ["limitedGift", "限时礼包"],
+  ["dimeGift", "0.1元礼包"], ["yuanGift", "1元礼包", "一元礼包"], ["dealGift", "钜惠礼包", "巨惠礼包"], ["stoneShop", "海楼石商城"],
 ] as const;
 const names = new Map<string, string>(entries.map(([id, title]) => [id, title]));
 const aliases = new Map<string, string>(entries.flatMap(([id, ...labels]) => labels.map(label => [label, id] as const)));

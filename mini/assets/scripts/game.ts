@@ -17,6 +17,8 @@ import { guildFeature } from "./guild";
 import { heroFeature } from "./heroes";
 import { buildMainPage } from "./mainpage";
 import { mailWelfareFeature } from "./mailwelfare";
+import { payFeature } from "./pay";
+import { isPayEntry, payEntryForIcon } from "./paydata";
 import { mountCityPolish } from "./polishcity";
 import { campaignEntry, entryId, entryLock, entryUnavailable } from "./polishnav";
 import { playerProfileFeature } from "./playerprofile";
@@ -67,9 +69,11 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const summon = summonFeature(app, shown => { summonShown = shown; syncCity(); },
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
   const shop = shopFeature(app);
+  const pay = payFeature(app, heroes.inspectRewardHero);
   const profile = playerProfileFeature(app);
   const fighting = () => campaign.fighting() || tower.fighting() || arena.fighting() || guild.fighting() || dungeons.fighting();
   main.onAvatar(() => { if (tab === 1 && !fighting()) attempt(app, profile.open); });
+  main.onRecharge(target => navigate(target));
   city.root.once(Node.EventType.NODE_DESTROYED, mountCityMusic());
   city.onBuilding(bd => {
     if (tab !== 1 || fighting()) return;
@@ -91,7 +95,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     if (tab !== 1 || fighting() || !main.icons.root.activeInHierarchy) return;
     if (welfare.openIcon(id) || growth.openIcon(id)) return;
     if (id === 1) { navigate("friends"); return; }
-    navigate(name);
+    navigate(payEntryForIcon(id) ?? name);
   });
 
   // Training, Guild and Hallows manage their own windows.
@@ -113,6 +117,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     tower.close();
     dungeons.close();
     shop.close();
+    pay.close();
     profile.close();
     if (t === 1) log.record("city");
     else if (t === 2) log.record("heroes");
@@ -141,7 +146,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   main.onTab(selectTab);
   navigate = target => {
     if (fighting()) return;
-    target = entryId(target);
+    target = payEntryForIcon(Number(target)) ?? entryId(target);
     if (growthTarget(target)) {
       const icon = growthIconFor(target, store.icons);
       if (icon === undefined) { app.toast(entryUnavailable(target)); return; }
@@ -151,6 +156,13 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     }
     const locked = entryLock(target, { level: store.role.lev, maxStage: Number(store.drama?.max_dun_id ?? 0) });
     if (locked) { app.toast(locked); return; }
+    if (isPayEntry(target)) {
+      arena.close(); campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); profile.close();
+      socialPanel.close(); welfare.close();
+      attempt(app, () => pay.open(target));
+      return;
+    }
+    pay.close();
     if (target === "rank" && !hasFile(ARENA_UI)) { app.toast(entryUnavailable(target)); return; }
     if (target === "arena" || target === "rank") {
       campaign.modules.cancel(); summon.close(); tower.close(); shop.close();
