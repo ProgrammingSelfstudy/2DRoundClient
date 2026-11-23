@@ -16,14 +16,14 @@
 ## 图标栏（74）
 已接：好友(1)、邮件(2)、福利/签到(12)、八天登陆(508)、排行榜(5)、日常(3)、录像馆(6)、冠军赛(14)、周冠军赛(16)、天梯争霸(24)、护送(17)、训练营(36)，充值族 15 项（人工收款码）。底部页签另有英雄、背包、闯关、历练、公会、神技。历练子页见[历练内部](#历练内部)。
 
-客户端已接、待服务端发布开放状态：七日目标(503/604/605)、冒险日记(1503/602)、魔盒秘密(603)、旅行游记(2503)、华彩绘章(3503)、星梦奇缘(4503)、英灵战令(617)，以及下文列出的 17 个登录、节日、回归和季节活动图标。
+客户端已接、待服务端发布开放状态：冲榜活动(108)、七日目标(503/604/605)、冒险日记(1503/602)、魔盒秘密(603)、旅行游记(2503)、华彩绘章(3503)、星梦奇缘(4503)、英灵战令(617)，以及下文列出的 17 个登录、节日、回归和季节活动图标。
 
 另有下文列出的 15 个充值、VIP 和付费活动入口；未开放的商品只展示原版窗口。
 
 未接，按类：
 - 玩法：顶上战争(18)、公会战(22)、巅峰冠军赛(26)、协力段位赛(812)、扫一扫(30)
 - 目标/成长活动：冒险战纪(608)（其余成长活动客户端已接，等服务端开放）
-- 其他活动：合服活动总入口(21，不是合服登录 909)、冲榜(108)
+- 其他活动：合服活动总入口(21，不是合服登录 909)
 - 付费/礼包：新服限购(513)、限时钜惠(802)、强力橙武(905)、全套神装(906)
 - 其他：游戏中心(111)、下载有礼(100)、实名送礼(110)、风王降临(504)、勇者征召(606)、勇者夺宝(607)、圣夜奇境(805)、新年瑞兽(807)、水色悠梦(134)
 
@@ -43,6 +43,55 @@
 - **原版资源**：`pipeline/build_growth_activity_ui.py` 通过 `csb_tree.py` 和原版 plist/图片导出布局，按原 Lua 导出 `tables/growth_activities.json`。只显示服务端返回的目标，英雄及英雄碎片限制为五星起。以 `dev54-h5` 为底包验证新增/更新 47 个逻辑文件，`missing-original-resources.json` 为 `[]`；缺图时保留原空槽，不画替代图。不复刻旧玩法的开箱动画或战令纵向等级进度动画。
 - **服务端待补**：当前 `internal/game/loginday.go` 的 `10922/10924` 只发布 508，`10925` 对这些活动返回关闭。按活跃周期发布相应 ID，切期/结束显式关闭旧入口，并在按 ID 查询时返回一致状态。原版 `602` 对应期数 2/5/8/10/12，`603` 对应 3/6/9/11/13；旧皮肤别名由运营按需开放。仅在 `warorder.go` 的 `25300` 有有效赛季时发布 617，或先明确改用 `287xx` 的独立状态。部分两类任务仍缺事件，`sevengoal` 缺累计充值入账，需服务端补齐后才能完成这些目标。
 - **验证**：按 `H5_BUILD_AND_TIMING.md` 叠加资源，使用 `GROWTH_ACTIVITY_RELEASE`、`COCOS_JS_DIR`、`COCOS_TYPESCRIPT` 运行 `web/test/growthactivity.test.ts`。夹具使用原版 CSB、Cocos 命中测试和真实协议编解码，覆盖全部 10 个入口、关闭推送以及任务/等级/进阶领取。
+
+## 开服冲榜（七天排行 / daysrank）
+
+原版「冲榜活动」图标 `108` 仅在 `store.icons` 中有开放状态且达到原图标的 6 级门槛时显示。`?module=daysrank`（也可用 `108`）服从相同限制。`10922/10924` 列表及 `10923/10925` 单项更新沿用共用状态；关闭 `108` 会同时收起冲榜、说明和详细排行。七个页签依次为剧情冲刺、爬塔达人、寻宝专家、最强伙伴、武道宗师、无尽试炼、超神阵容。
+
+| 协议 | H5 行为 |
+|---|---|
+| `22700` | 请求本服（`is_cluster=0`）已开放的榜及 `end_time`；不以「七天」或页签日序推算截止。当前服务端七榜统一结算于开服第 12 个北京时间日历日末。 |
+| `22701` | 按榜 ID 请求前三、详细排行（最多 20 名）和自己的 `rank`（0 显示「未上榜」）。详细排行只用活动回包中的名次、姓名和等级，不查询普通实时榜或捏造积分。`1169` 校时，截止后显示「已结束」并禁领。 |
+| `22703` / `22702` | 打开及领取回包后请求 14 个目标；按原 Lua 分到七榜，每榜两个，不把目标改写成同榜指标。客户端接收 `22702` 增量，当前服务端未发送。进度和可领奖状态以服务端为准，原样移除已领行。 |
+| `22704` | 发送 `quest_id`，只允许已达成且未到期的目标；领取期间挡重复点击，断线不重放，下一次领取前重读目标状态。实际道具及资产由服务端更新。名次奖由服务端发邮件，窗口只预览每个档位。 |
+
+**原版布局与缺项。** `pipeline/build_daysrank_ui.py` 通过 `csb_tree.py` 转出 `action_seven_rank_window/tab/item`，详细排行沿用原 `rank/rank_window`。预览和任务表取自 `days_rank_data.lua`，素材取自原版图片和 plist。横向页签按容器左下 `(10 + 133i, 2)` 放置；底部列表裁剪 `686×222`，从顶边放 `686×124` 行；`320×100` 奖励条按 `10/4` 左／上边距排列 `119×0.7` 的道具格，间隔 6，第一名奖励条另外上移 20。详细排行裁剪区是面板左下 `(45,170)` 起的 `640×430`，行距 126。低于五星的英雄和英雄碎片不显示；恢复版道具表没有 `10008`、`10102`、`70003` 的图标映射，保留三个道具 ID 对应的空格；缺失的玩家头像也留空，不画替代图。未接跨服榜、冠军挂饰/角色模型、玩家资料和奖励光效。幸运探宝在 H5 没有可跳转入口，其余「前往」及充值按钮走现有导航。
+
+**服务端待补（此改动未修改服务端）。**
+- `10922/10924/10925` 发布真实的 `108` 开关，变化时发 `10923`。用一致的开服窗口校验查询和领取，明确原表 `close_shop_time`（第 9 天关图标）与现用第 12 天结算的关系。
+- 补圣器精华消耗、星命、神界探索、宝石、蓝钻消费累计与 `22702` 推送；当前 14 个目标中只有 2 个通关和 2 个英雄突破目标可推进。限制 `22704` 只领取榜 1–7 的 14 个目标，核对旧道具 ID，原子保存已领状态和发奖。
+- 最强伙伴、阵容战力和突破任务按 H5 规则筛掉低星英雄；统一同分规则和阵容战力口径（原说明为历史上阵战力，当前按现有五个最高战力英雄计算）。在截止点冻结并幂等发邮件，而非用截止后的首次访问数据；补发 `rank_title1–7` 对应的称号。
+
+**本地叠加。** 以下从 `dev54-h5` 重组前置片段；已有合并包时，设置 `ASSETS`、`OUT` 并创建空的 `"$OUT/tables"` 后，可把 `BASE` 指向该包并执行最后两个命令。前置片段目录是本机已生成的产物，其他机器替换为同一功能的片段路径。
+
+```sh
+ASSETS=/Users/test0/Documents/code/2DRoundAssets
+OUT=$(mktemp -d /private/tmp/daysrank-h5.XXXXXX)
+mkdir "$OUT/tables"
+cp -cR "$ASSETS/build/dev54-h5" "$OUT/base"
+BASE="$OUT/base"
+for OVERLAY in /private/tmp/practisetower-release.PHxReI/fragment \
+  /private/tmp/round-growth.Eyfyf9/polished-overlay \
+  /private/tmp/h5-pay-final.eZIuHz/fragment \
+  /private/tmp/arenaplus-qa.SSxALT/fragment \
+  /private/tmp/festival-qa.qANWFA/festival \
+  /private/tmp/planesafk-h5.zFfEFk/planesafk-overlay \
+  /private/tmp/exploration-ui.prgwph/endless-final \
+  /private/tmp/exploration-ui.prgwph/escort \
+  /private/tmp/exploration-ui.prgwph/trainingcamp \
+  /private/tmp/exploration-ui.prgwph/smashegg-final; do
+  STEP=$(mktemp -d "$OUT/step.XXXXXX")
+  rmdir "$STEP"
+  python3 -B pipeline/apply_release_overlay.py "$BASE" "$OVERLAY" "$OUT/tables" "$STEP" --version dev54 || exit 1
+  BASE="$STEP"
+done
+PYTHONPATH=/private/tmp/guild-python.0mk8e702 python3 -B pipeline/build_daysrank_ui.py \
+  "$ASSETS/source/restored-source" "$BASE" "$OUT/daysrank"
+python3 -B pipeline/apply_release_overlay.py "$BASE" "$OUT/daysrank" "$OUT/tables" \
+  "$OUT/dev54-daysrank" --version dev54 --preserve-existing
+```
+
+此基包新增 12 条逻辑路径，`missing-original-resources.json` 为 `[]`（上述三个 ID 没有可解析的道具映射）。按 [H5 构建步骤](H5_BUILD_AND_TIMING.md) 同步共享 TS 并类型检查；以 `DAYSRANK_RELEASE="$OUT/dev54-daysrank"` 和 `COCOS_JS_DIR`、`COCOS_TYPESCRIPT` 在 `web/` 运行 `npm test`。`web/test/daysrank.test.ts` 用原版 CSB、Cocos 命中测试及实际协议编解码验证七榜切换、任务领取、推送关闭，以及列表首尾和奖励条的裁剪。
 
 ## 登录、节日、回归与季节活动
 

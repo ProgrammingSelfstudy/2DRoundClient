@@ -56,9 +56,9 @@ export function list<T>(viewport: Node, pitch: number, file: string, draw: (row:
   const scroll = dungeonScroll(viewport);
   let rendered: string | undefined;
   let revision = 0;
-  return (items: readonly T[]) => {
+  return (items: readonly T[], reset = false) => {
     const key = JSON.stringify(items);
-    if (key === rendered) return;
+    if (key === rendered) { if (reset) scroll.scrollTo(0); return; }
     rendered = key;
     const request = ++revision;
     const batch = new Node("activity_rows");
@@ -70,7 +70,7 @@ export function list<T>(viewport: Node, pitch: number, file: string, draw: (row:
       await draw(row, item);
     }))).then(() => {
       if (request !== revision || !viewport.isValid) { batch.destroy(); return; }
-      const offset = scroll.offset();
+      const offset = reset ? 0 : scroll.offset();
       scroll.clear();
       scroll.content.addChild(batch);
       scroll.resize(top * 2 + items.length * pitch);
