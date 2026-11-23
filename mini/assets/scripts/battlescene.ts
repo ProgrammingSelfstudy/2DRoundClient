@@ -49,7 +49,7 @@ export interface CastInfo { landed: number[]; hits: number[]; model: string; ani
 // A fighter's position node holds the body (flipped for the second group; one Spine per action file, only the playing one shown), a
 // hit-point bar and the floating numbers, which must not be flipped with the body.
 interface BattleVitals {
-  hp: number; hpMax: number; bar: Graphics; buffs: Map<number, number>; status: Label;
+  hp: number; hpMax: number; bar?: Graphics; buffs: Map<number, number>; status: Label;
 }
 interface Fighter {
   group: number; type: number; bid: number; model: string; root: Node; body: Node; above: Node; below: Node; vitals: BattleVitals | null;
@@ -61,7 +61,8 @@ interface Fighter {
   files: Map<string, Promise<sp.Skeleton | null>>;
 }
 
-export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" | "hook" = "battle", unitModels?: Models["u"]): Promise<BattleScene> {
+export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" | "hook" = "battle", unitModels?: Models["u"],
+  originalOnly = false): Promise<BattleScene> {
   const preview = mode === "preview";
   const hook = mode === "hook";
   const [, models, fx, fxRes, buffTable, skillNames] = await Promise.all([
@@ -89,17 +90,18 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     return n;
   };
   // the ground picture is transparent in its lowest 114 rows (the original's battle UI covers them); a floor in its colour keeps the city scene from showing there
-  const floorNode = layer("floor", 0, 0);
-  const floor = floorNode.addComponent(Graphics);
-  floor.fillColor = new Color(118, 124, 58, 255);
-  floor.rect(0, 0, W, 170);
-  floor.fill();
+  if (!originalOnly) {
+    const floor = layer("floor", 0, 0).addComponent(Graphics);
+    floor.fillColor = new Color(118, 124, 58, 255);
+    floor.rect(0, 0, W, 170);
+    floor.fill();
+  }
   const single = layer("single_background", 0, 0);
   const far = layer("far", 0, FAR_Y), ground = layer("ground", 0, GROUND_Y), blackLayer = layer("black", 0, 0), fxBelow = layer("fx_below", 0, ROLE_LAYER_Y), roles = layer("roles", 0, ROLE_LAYER_Y), fxAbove = layer("fx_above", 0, ROLE_LAYER_Y);
   // the effect layers sit as high as the role layer (battle_scene_view.lua: effect_layer_1 and _2 at map_init_y), so a scene effect's place is
   // counted from the fighters' ground line, not from the bottom of the screen
   // the darkening of a big skill (BattleSceneNewView.setBlack: a black layer over the map, under the fighters, fading in over 0.2 s)
-  const blackG = blackLayer.addComponent(Graphics);
+  const blackG = originalOnly ? undefined : blackLayer.addComponent(Graphics);
   const blackOpacity = blackLayer.addComponent(UIOpacity);
   blackLayer.active = false;
   const top = layer("top", 0, 0); // the result banner, above the fighters
@@ -179,6 +181,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
 
   const drawBar = (f: Fighter, vitals: BattleVitals) => {
     const g = vitals.bar;
+    if (!g) return;
     g.clear();
     g.fillColor = new Color(30, 20, 10, 200);
     g.rect(-BAR_W / 2 - 1, -1, BAR_W + 2, BAR_H + 2);
@@ -304,6 +307,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
 
   // a fighter whose model the release does not carry stands as a disc with its name, so the fight can still be followed
   const placeholder = (f: Fighter, name: string) => {
+    if (originalOnly) return;
     const headPath = `icons/head/${f.bid}.webp`;
     if (preview && f.type === OBJECT_PARTNER && hasFile(headPath)) {
       const head = new Node("preview_portrait");
@@ -519,6 +523,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
 
   let hidden: Fighter[] = []; // the fighters a black screen keeps out of sight until it ends
   const blackOn = (alpha: number, others: Fighter[]) => {
+    if (!blackG) return;
     blackG.clear();
     blackG.fillColor = new Color(0, 0, 0, alpha);
     if (preview) blackG.rect(-W / 2, -H / 2, W * 2, H * 2);
@@ -707,7 +712,8 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
           barNode.addComponent(UITransform);
           barNode.setPosition(0, 130, 0);
           fr.addChild(barNode);
-          vitals = { hp: Number(o.hp), hpMax: Math.max(1, Number(o.hp_max)), bar: barNode.addComponent(Graphics), buffs: new Map(), status: statusLabel(fr) };
+          vitals = { hp: Number(o.hp), hpMax: Math.max(1, Number(o.hp_max)), bar: originalOnly ? undefined : barNode.addComponent(Graphics),
+            buffs: new Map(), status: statusLabel(fr) };
           // SpineRenderer.setupUI only creates enemy HP UI in the normal (idle) battle.
           // Keep local vitals for hits/deaths; hiding the UI must not skip combat state updates.
           if (hook && group === 1) {

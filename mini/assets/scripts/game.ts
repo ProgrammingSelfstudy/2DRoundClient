@@ -3,10 +3,13 @@
 import { Node, screen } from "cc";
 import { App, attempt } from "./app";
 import { arenaFeature } from "./arena";
+import { arenaCombatFeature } from "./arenacombat";
 import { ARENA_UI } from "./arenadata";
+import { ARENA_PLUS_UI, type ArenaPlusArt } from "./arenaplusdata";
 import { inventoryFeature } from "./inventoryfeature";
 import { campaignFeature } from "./campaign";
-import { hasFile } from "./cdn";
+import { hasFile, loadJson } from "./cdn";
+import { championFeature } from "./champion";
 import { buildCityScene } from "./citybg";
 import { dailyDungeonFeature, type DungeonSection } from "./dailydungeons";
 import { devtools } from "./devtools";
@@ -15,14 +18,16 @@ import { growthActivityFeature } from "./growthactivity";
 import { growthIconFor, growthTarget } from "./growthactivitydata";
 import { guildFeature } from "./guild";
 import { heroFeature } from "./heroes";
+import { ladderFeature } from "./ladder";
 import { buildMainPage } from "./mainpage";
 import { mailWelfareFeature } from "./mailwelfare";
 import { payFeature } from "./pay";
 import { isPayEntry, payEntryForIcon } from "./paydata";
 import { mountCityPolish } from "./polishcity";
-import { campaignEntry, entryId, entryLock, entryUnavailable } from "./polishnav";
+import { campaignEntry, competitiveIconEntry, entryId, entryLock, entryUnavailable } from "./polishnav";
 import { playerProfileFeature } from "./playerprofile";
 import { mountCityMusic } from "./profileprefs";
+import { recordingsFeature } from "./recordings";
 import { SocialSession } from "./shared/social";
 import { shopFeature } from "./shop";
 import { socialFeature } from "./social";
@@ -40,8 +45,17 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   city.root.once(Node.EventType.NODE_DESTROYED, () => screen.off("window-resize", city.relayout));
 
   const formation = formationFeature(app);
-  const arena = arenaFeature(app, formation);
+  const combat = arenaCombatFeature(app);
+  const arena = arenaFeature(app, formation, combat);
   let navigate = (_target: string) => {};
+  let arenaPlusArt: Promise<ArenaPlusArt> | undefined;
+  const art = () => arenaPlusArt ??= loadJson<ArenaPlusArt>(ARENA_PLUS_UI).catch(error => { arenaPlusArt = undefined; throw error; });
+  const competitive = {
+    recordings: recordingsFeature(app, combat, art), ladder: ladderFeature(app, formation, combat, art),
+    champion: championFeature(app, formation, combat, art, "local", () => navigate("arena")),
+    "weekly-champion": championFeature(app, formation, combat, art, "weekly", () => navigate("arena")),
+  };
+  const closeCompetitive = (except?: string) => Object.entries(competitive).forEach(([entry, feature]) => { if (entry !== except) feature.close(); });
   const campaign = campaignFeature(app, formation, target => navigate(target), () => cityPolish.challenge());
   const inventory = inventoryFeature(app, () => navigate("heroes"));
   const heroes = heroFeature(app, formation, inventory.gear);
@@ -95,7 +109,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     if (tab !== 1 || fighting() || !main.icons.root.activeInHierarchy) return;
     if (welfare.openIcon(id) || growth.openIcon(id)) return;
     if (id === 1) { navigate("friends"); return; }
-    navigate(payEntryForIcon(id) ?? name);
+    navigate(payEntryForIcon(id) ?? competitiveIconEntry(id) ?? name);
   });
 
   // Training, Guild and Hallows manage their own windows.
@@ -108,6 +122,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     tab = t;
     cityPolish.showTab(t === 1 ? 1 : 0);
     arena.close();
+    closeCompetitive();
     guild.close();
     campaign.modules.cancel();
     socialPanel.close();
@@ -164,6 +179,14 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     }
     pay.close();
     if (target === "rank" && !hasFile(ARENA_UI)) { app.toast(entryUnavailable(target)); return; }
+    if (target === "recordings" || target === "ladder" || target === "champion" || target === "weekly-champion") {
+      if (!hasFile(ARENA_PLUS_UI)) { app.toast(entryUnavailable(target)); return; }
+      arena.close(); closeCompetitive(target);
+      campaign.modules.cancel(); summon.close(); tower.close(); shop.close();
+      attempt(app, competitive[target].open);
+      return;
+    }
+    closeCompetitive();
     if (target === "arena" || target === "rank") {
       campaign.modules.cancel(); summon.close(); tower.close(); shop.close();
       attempt(app, target === "arena" ? arena.open : arena.openRank);

@@ -1,5 +1,6 @@
 import { Node } from "cc";
 import { attempt, type App } from "./app";
+import { arenaCombatFeature } from "./arenacombat";
 import {
   ARENA_COMBAT, ARENA_DEFENSE, ARENA_LEVEL, ARENA_UI, arenaApi, arenaAttemptCost, arenaChestStatus, arenaRefreshSeconds,
   arenaResult, arenaTicketCount, type ArenaArt, type ArenaLobby, type ArenaOpponent, type ArenaRewards, type Ranking,
@@ -7,32 +8,25 @@ import {
 import { buildArenaPage } from "./arenapage";
 import { buildArenaOpponent, buildArenaPurchase, buildArenaReports, buildArenaResult, buildArenaStats } from "./arenapanels";
 import { buildGlobalRank, buildRankMenu } from "./arenarank";
-import { BATTLE, arenaLine, arenaTap } from "./arenawidgets";
-import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
 import { hasFile, loadJson } from "./cdn";
-import { H, W } from "./design";
 import type { FormationFeature } from "./formation";
-import { WHITE, uiImage } from "./moduleui";
 import type { Msg } from "./shared/proto/codec";
-import { blockInput } from "./ui";
 
 const OK = 1;
 const REFRESH_COOLDOWN = 3;
-const CHALLENGE_RESULT = 20210, REPLAY_END = 20006;
+const CHALLENGE_RESULT = 20210;
 
-export function arenaFeature(app: App, formation: FormationFeature) {
+export function arenaFeature(app: App, formation: FormationFeature, combat = arenaCombatFeature(app)) {
   const { session, store, windows } = app;
   const api = arenaApi(session);
   const tap = (f: () => Promise<unknown>) => attempt(app, f);
   const tickets = () => arenaTicketCount(store.items);
-  let opened = false, busy = false, fighting = false, generation = 0, rankGeneration = 0;
+  let opened = false, busy = false, generation = 0, rankGeneration = 0;
   let lobby: ArenaLobby | null = null, rewardState: ArenaRewards | null = null;
   let settlement: Msg | undefined;
   let refreshUntil = 0;
   let tick: ReturnType<typeof setInterval> | undefined;
   let skipNext = false, reportAttention = Number(session.last.get(20223)?.flag) === 1;
-  let endPlayback: (() => void) | undefined;
   let artwork: Promise<ArenaArt> | undefined;
   const art = () => artwork ??= loadJson<ArenaArt>(ARENA_UI).catch(e => { artwork = undefined; throw e; });
 
@@ -59,18 +53,6 @@ export function arenaFeature(app: App, formation: FormationFeature) {
     return buildGlobalRank(parent, id => stages[id]?.[0] ?? `关卡 ${id}`, () => globalRank.hide());
   }, w => { ++rankGeneration; w.show(false); });
 
-  const battle = windows.define("popup", async parent => {
-    const scene = await buildBattleScene(parent, "battle");
-    blockInput(scene.root, W, H);
-    const [skip, exit] = await Promise.all([
-      uiImage(scene.root, "arena_skip", BATTLE, "battle_10028.png", W - 41, H / 2 + 175, 78, 49, [20, 24, 1, 2]),
-      uiImage(scene.root, "arena_exit_replay", BATTLE, "battle_exit.png", W - 60, H - 140),
-    ]);
-    arenaLine(skip, "skip_label", "跳过", 39, 24, 74, 24, WHITE);
-    for (const button of [skip, exit]) arenaTap(button, () => endPlayback?.());
-    return { root: scene.root, scene, skip, exit };
-  }, w => { w.scene.stop(); w.scene.show(false); });
-
   const current = (at: number) => opened && at === generation;
   const cooldown = () => arenaRefreshSeconds(refreshUntil / 1000, performance.now() / 1000);
   const attemptCost = () => arenaAttemptCost(lobby?.standing.free ?? 0, tickets());
@@ -92,7 +74,7 @@ export function arenaFeature(app: App, formation: FormationFeature) {
     opened = busy = false;
     lobby = rewardState = null;
     clearInterval(tick);
-    for (const win of [page, detail, purchase, reports, result, stats, rankMenu, globalRank, battle]) win.hide();
+    for (const win of [page, detail, purchase, reports, result, stats, rankMenu, globalRank]) win.hide();
   }
 
   const stopBag = store.watch("bag", paint);
@@ -339,7 +321,17 @@ export function arenaFeature(app: App, formation: FormationFeature) {
       const data = await art();
       const canSkip = (rewardState?.fights ?? 0) >= data.skipCount;
       const auto = canSkip && skipNext;
-      const outcome = await play(at, () => api.challenge(o, auto), CHALLENGE_RESULT, data, auto, canSkip);
+      let started = false, outcome: Msg | undefined;
+      try {
+        outcome = await combat.play({ request: () => api.challenge(o, auto), end: CHALLENGE_RESULT, map: data.map,
+          expected: ARENA_COMBAT, auto, isCurrent: () => current(at), onAccepted: () => { started = true; }, skip() {
+            if (!canSkip) app.toast(`本赛季中挑战达${data.skipCount}次后可跳过战斗`);
+            return canSkip;
+          } });
+      } catch (error) {
+        console.warn("竞技场战斗", error);
+        if (current(at)) app.toast(started ? "播放中断，结算可在战报中查看" : "挑战连接中断，请查看次数和战报");
+      }
       if (!current(at)) return;
       await readArena(at);
       if (!current(at) || !outcome) return;
@@ -364,64 +356,8 @@ export function arenaFeature(app: App, formation: FormationFeature) {
 
   async function replay(id: number) {
     if (id <= 0) { app.toast("暂无录像"); return; }
-    await exclusive(async at => { await play(at, () => api.replay(id), REPLAY_END, await art()); });
+    await exclusive(async at => { await combat.replay(id, "", (await art()).map, () => current(at), ARENA_COMBAT, false); });
   }
 
-  async function play(at: number, request: () => Promise<Msg>, end: number, data: ArenaArt, auto = false, canSkip = false) {
-    const w = await battle.front();
-    if (!current(at)) return;
-    const feed = new Feed(session, [20027, 20002, 20004, end]);
-    let accepted = false, finished = false;
-    fighting = true;
-    try {
-      const reply = await request();
-      if (Number(reply.code) !== OK) { app.toast(String(reply.msg || "战斗未能开始")); return; }
-      accepted = true;
-      const first = await feed.take([20027, end]);
-      if (first.cmd === end) { finished = true; return first.msg; }
-      if (Number(first.msg.combat_type) !== ARENA_COMBAT) {
-        accepted = false;
-        throw new Error("收到的战斗类型不匹配");
-      }
-
-      w.exit.active = end === REPLAY_END;
-      w.skip.active = end === CHALLENGE_RESULT;
-      endPlayback = () => {
-        if (end === CHALLENGE_RESULT && !canSkip) {
-          app.toast(`本赛季中挑战达${data.skipCount}次后可跳过战斗`);
-          return;
-        }
-        try {
-          feed.send(20062);
-          w.exit.active = w.skip.active = false;
-        } catch {
-          app.toast("连接已断开");
-        }
-      };
-
-      let outcome: Msg;
-      if (auto) {
-        feed.send(20062);
-        outcome = (await feed.take([end])).msg;
-      } else {
-        outcome = await runFight(feed, w.scene, first.msg, data.map, end);
-      }
-      finished = true;
-      return outcome;
-    } catch (e) {
-      if (end === REPLAY_END) throw e;
-      console.warn("竞技场战斗", e);
-      if (current(at)) app.toast(accepted ? "播放中断，结算可在战报中查看" : "挑战连接中断，请查看次数和战报");
-    } finally {
-      if (accepted && !finished && !feed.closed) {
-        try { feed.send(20062); } catch { /* the server already saved the challenge */ }
-      }
-      feed.close();
-      endPlayback = undefined;
-      battle.hide();
-      fighting = false;
-    }
-  }
-
-  return { open, openRank, close, fighting: () => fighting };
+  return { open, openRank, close, fighting: combat.fighting };
 }

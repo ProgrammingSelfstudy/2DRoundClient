@@ -3,9 +3,11 @@
 // the table alone; an activity icon shows once the server lists it as open (setPushed).
 // Types 3 and 4 (the bottom row and the column above the handle) fold away behind the round "+" handle, as MainUiView.shrinkBtnContainer does.
 import { Label, Node, UIOpacity, UITransform, tween, view } from "cc";
+import { ARENA_PLUS_UI } from "./arenaplusdata";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { H } from "./design";
 import { growthEntry } from "./growthactivitydata";
+import { competitiveIconOpen } from "./polishnav";
 import { buildLayout, setRawSprite, type LNode } from "./ui";
 
 // id -> [icon picture, row type, order, name, level to open, open type], from tables/functions.json; open type 1 opens by level alone, 2 (an
@@ -147,9 +149,10 @@ export async function buildIconBar(parent: Node, handle: Node): Promise<IconBar>
     row.removeAllChildren();
     column.removeAllChildren();
     top.removeAllChildren();
+    const recoveredArena = hasFile(ARENA_PLUS_UI);
     const open = Object.entries(table)
-      .filter(([id, row]) => !SKIP.has(id) && row[4] <= lev && (pushed.has(id) || (row[5] === 1 && !growthEntry(Number(id))))
-        && iconLayout(row[1]) && hasFile(`icons/function/${row[0]}.webp`))
+      .filter(([id, r]) => !SKIP.has(id) && competitiveIconOpen(Number(id), lev, r[4], (r[5] === 1 && !growthEntry(Number(id))) || pushed.has(id), recoveredArena)
+        && iconLayout(r[1]) && hasFile(`icons/function/${r[0]}.webp`))
       .map(([id, r]) => ({ id, res: r[0], type: r[1], index: r[2], name: r[3] }))
       .sort((a, b) => a.index - b.index);
     const of = (type: number) => open.filter(o => o.type === type);

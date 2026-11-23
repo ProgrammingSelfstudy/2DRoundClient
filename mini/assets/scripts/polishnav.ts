@@ -14,11 +14,21 @@ const entries = [
   ["specialVip", "VIP特权"], ["dayCharge", "每日首充"], ["dailyGift", "每日礼包"],
   ["firstCharge", "超值首充", "首充"], ["fund", "超值基金"], ["limitedGift", "限时礼包"],
   ["dimeGift", "0.1元礼包"], ["yuanGift", "1元礼包", "一元礼包"], ["dealGift", "钜惠礼包", "巨惠礼包"], ["stoneShop", "海楼石商城"],
+  ["recordings", "录像馆"], ["ladder", "天梯争霸", "跨服天梯"], ["champion", "冠军赛"], ["weekly-champion", "周冠军赛"],
 ] as const;
 const names = new Map<string, string>(entries.map(([id, title]) => [id, title]));
 const aliases = new Map<string, string>(entries.flatMap(([id, ...labels]) => labels.map(label => [label, id] as const)));
 
 export const WORLD_LEVEL = 60;
+
+type CompetitiveEntry = "recordings" | "ladder" | "champion" | "weekly-champion";
+const competitiveIcons: Partial<Record<number, CompetitiveEntry>> = { 6: "recordings", 24: "ladder", 14: "champion", 16: "weekly-champion" };
+export const competitiveIconEntry = (id: number) => competitiveIcons[id];
+export function competitiveIconOpen(id: number, playerLevel: number, originalLevel: number, originalOpen: boolean, recovered: boolean) {
+  const entry = competitiveIconEntry(id);
+  const level = recovered && entry === "ladder" ? 55 : originalLevel;
+  return playerLevel >= level && (originalOpen || !!entry && recovered);
+}
 
 export function entryId(target: string): string {
   const name = target.trim().replace(/图标$/, "");
@@ -29,6 +39,7 @@ export type EntryRequirement = { level: number } | { stage: number; stageName: s
 const rules = new Map<string, EntryRequirement>([
   ["world", { level: WORLD_LEVEL }],
   ["quick", { stage: 10020, stageName: "伟大航路2" }],
+  ["recordings", { level: 20 }], ["ladder", { level: 55 }], ["champion", { level: 8 }], ["weekly-champion", { level: 55 }],
 ]);
 
 export function entryLock(target: string, progress: { level: number; maxStage: number }, requirement = rules.get(entryId(target))): string | undefined {
