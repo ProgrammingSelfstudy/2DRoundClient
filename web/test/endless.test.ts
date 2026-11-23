@@ -93,6 +93,14 @@ test("the original endless card opens, claims, and plays consecutive waves with 
   assertInside(node("itemBG", card), node("scoreView", menu));
   await click("itemBG", card);
   const home = node("endlesstrail_main_window");
+  const assertSupportButton = () => {
+    const button = node("friend_btn", home);
+    assert.ok(button.getComponent(cc.Sprite)?.spriteFrame);
+    assert.equal(node("label", button).getComponent(cc.Label).string, "好友助阵");
+    assert.ok(!findActive(button.parent, "Image_16"), "the empty support bubble must stay hidden");
+    assert.ok(!findActive(button.parent, "friend_container"));
+  };
+  assertSupportButton();
   await click("info_touch", home);
   const rewards = node("endlesstrail_reward_window"), view = node("viewport", rewards);
   assertInside(node("endless_reward_1", view), view);
@@ -124,6 +132,7 @@ test("the original endless card opens, claims, and plays consecutive waves with 
   clears = 200;
   await click("itemBG", card);
   await click("tab_btn_2", home);
+  assertSupportButton();
   await click("ack_btn", home);
   const rotating = node("formation_panel"), roster = node("lay_scrollview", rotating);
   assert.deepEqual(formations, [7, 35]);

@@ -30,7 +30,7 @@ export async function buildEndlessPage(parent: Node, art: EndlessArt, actions: A
   tabs.forEach((tab, index) => dungeonTap(tab, () => actions.tab(index === 1)));
   const items = await loadInventoryArt();
   const panels = await Promise.all(["window", "camp_panel"].map(async (suffix, index) => {
-    const panel = await dungeonLayout(at("container"), ENDLESS_LAYOUT + suffix);
+    const panel = await dungeonLayout(at("container"), ENDLESS_LAYOUT + suffix, ["Image_16", "friend_container"]);
     const get = nodeAt(panel.byName);
     place(panel.root, 0, 0);
     place(get("top_panel"), 0, 1043);
