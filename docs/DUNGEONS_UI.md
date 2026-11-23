@@ -18,7 +18,7 @@
 
 - 第 5 个底部页签的标题按恢复版 Lua 显示「海贼试炼」。第 6 个是公会入口。英雄副本是日常副本的类型 2，关卡为 301–309，和其他材料副本共用 13030–13032。
 - 恢复版的历练第三张「长环岛冒险」由 `esecsice_controller.lua` 转入 `PlanesafkController:sender28601`，对应 `planesafk/planesafk_main_window.csb`。旧版英雄远征由 `heroexpedit` 的 244xx 协议和视图提供。这次沿用第三张原图及原卡片，在原说明位置标出「英雄远征」。`adventure/adventure_main_window.csb` 是另一套冒险。无尽试炼与霸气修炼对应 `endlesstrail/endlesstrail_main_window.csb`、`primus/primus_main_window.csb`，点击提示「暂未开放」。
-- `practisetower/practise_tower_window.csb` 是修炼塔。现有海底监狱走 `startower/star_tower_main.csb`，从主城及 `?module=tower` 进入，其独立资源叠加见 [PATHS.md](PATHS.md)。
+- `practisetower/practise_tower_window.csb` 是[修炼塔（兔丼监狱）](#修炼塔兔丼监狱)。现有海底监狱走 `startower/star_tower_main.csb`，从主城及 `?module=tower` 进入，其独立资源叠加见 [PATHS.md](PATHS.md)。
 - 日常挑战先按 11211／11212 读写服务端当前采用的主线阵容，再发 13031。扫荡读取 12742 掉落、13030 次数及背包推送。付费确认后重读次数和价格。远征读 24400／24401，守卫布阵读取 24409 并按 24403 提交位置、英雄 ID 和借将所属角色及区服。
 - H5 筛选依据现有服务端规则判断实际星级，支持已升到五星的英雄及五星模板的觉醒形态。初始英雄为索隆（和之国，70501）。英雄副本的预览合并原 29903／29904／29905 数量为 29905，实际结算以服务端掉落和背包推送为准。现有 `web/src/proto` 字段已覆盖这些流程。
 
@@ -42,3 +42,47 @@ Web 夹具使用 `DUNGEON_RELEASE` 指向上面的目录、`COCOS_JS_DIR` 指向
 - 恢复包里找到的是写有「长环岛冒险」的第三张入口图。旧版「英雄远征」独立入口横幅缺失。
 - 八个原 NPC 的 `action2.png` 缺失，分别为 `H30029`、`H30032`、`H30037`、`H30049`、`H30052`、`H30057`、`H31052`、`H31061`。清单见 `dungeons-fragment/missing-original-resources.json`。135 个配置单位均定位到原模型的待机素材。
 - 远征商店、远征录像播放及其他历练玩法属于本期范围外。远征录像按钮显示原空列表提示。海底监狱的独立叠加包按既有流程发布。
+
+## 修炼塔（兔丼监狱）
+
+恢复版从节日活动的 `action/view/action_practise_tower_panel.lua` 进入，既不占用历练原四张卡，也不是主城 4 号建筑「海底监狱」。H5 将原活动面板接在「海贼试炼」列表末尾，点击「前往挑战」进入；也可用 `?module=practisetower` 直达。没有此资源叠加的版本保留原四张卡。
+
+| 界面 | 原版来源 |
+| --- | --- |
+| 入口 | `action/action_practise_tower_panel.csb`、`actionpractisetower/actionpractisetower.plist`、`bigbg/action/txt_cn_pt.png`。 |
+| 塔身、楼层 | `practisetower/practise_tower_window.csb`、`practise_tower_item.csb`、`practisetower.plist`、`practisetower_bg_2.png`。`holiday_practise_tower_data.lua` 提供 40 层、推荐战力、奖励及预览单位，`unit_data*.lua` 定位原 Boss 模型。 |
+| 布阵和战斗 | `hero/form_go_fight_panel.csb` 和 `hero/formation_select_panel.csb`；`battle_bg_data.lua` 为战斗类型 43 指定地图 11007，战斗复用 `battleflow.ts`。 |
+| 结算及排名 | `practisetower_result_window.lua` 使用 `battle/battle_result_view.csb`，复用原胜负效果 `E51300/E51301` 及 `battle_result_showinfo.csb`。排名两页使用 `practise_tower_rank_{window,panel,item}.csb` 和 `practise_tower_awards_{panel,item}.csb`。 |
+
+- 从当前层继续挑战。显示 Boss 剩余血量、下一层预览、锁定层、已通关标记、下一档里程碑奖励和原道具详情。首通奖励由服务端自动入账；排行奖励页只预览配置档位。
+- 独立布阵类型 **39**，只列实际达到五星的合格英雄（沿用 H5 现有筛选）。推荐战力不足只提示，玩家仍可确认挑战。剩余次数及战斗结果以服务端为准。
+- 每日 4 次免费、最多购买 4 次，每次 100 钻石，购买时最多持有 8 次。失败且仍可重试时，「重新挑战」撤销刚才一战的 Boss 血量变化并返还该次机会，再打开同层布阵；每日上限 15 次。它不是清塔重置，也不是扫荡。
+
+### 协议
+
+| ID | 用途 |
+| --- | --- |
+| `29100` | 查询／接收推送：已过楼层、Boss 血量百分比、剩余挑战／购买次数、活动截止时间、自身排名和可否撤销上一战。 |
+| `29101`、`29102` | 提交当前楼层、阵型和位置；接收挑战确认和结算（`flag=1` 胜，其余按未通关处理），含伤害、首通奖励及剩余重试次数。 |
+| `29103`、`29104` | 撤销上一战／购买一次挑战，确认后读取服务端的新状态。 |
+| `29105`、`29106` | 查询排行和自己的记录／接收自身排名更新。 |
+| `11025`、`11211`、`11212` | 英雄列表；读取、保存修炼塔阵容。 |
+| `20027`、`20001`、`20002`、`20019`、`20004`、`20005` | 战斗开场、就绪和回合播放／确认；已确认的本场播放失败且连接仍在时，用 `20062` 请求直接结算，不重发挑战。 |
+| `10302`、`10500` | 共享 Store 消费的货币／背包更新。首通后端也可能刷新其他背包分类。 |
+
+原版 `29107` 为入口埋点，服务端无实际操作，H5 不发送。原版 `sweepCount` 只是刷新楼层显示，没有扫荡或手动领取首通奖励的入口／协议。当前后端用同一个 `502306` 狱卒结算所有楼层（战斗显示服务端单位，塔内预览显示原配置模型），未实现神技、排行榜录像、活动排期和排行发奖；不显示未提供的录像入口。待办见独立的[服务端提交备注](PRACTISETOWER_SERVER_FOLLOWUP.md)。
+
+### 资源与验证
+
+在上文完整 `dev54-dungeons` 基础包上叠加；脚本通过 `csb_tree.py` 转换原 CSB，提取原 plist、图像、模型与 Lua 数值，不改基础包。实测新增 16 条路径（含 8 份新增布局和 `tables/practise_tower_ui.json`），无缺失资源。
+
+```sh
+ASSETS=/Users/test0/Documents/code/2DRoundAssets
+BASE=/tmp/dungeons-ui-release.JZsZxz/dev54-dungeons
+OUT="$(mktemp -d /tmp/practisetower-release.XXXXXX)"
+python3 -B pipeline/build_practise_tower_ui.py "$ASSETS/source/restored-source" "$BASE" "$OUT/fragment"
+mkdir "$OUT/tables"
+python3 -B pipeline/apply_release_overlay.py "$BASE" "$OUT/fragment" "$OUT/tables" "$OUT/dev54-practisetower" --version dev54
+```
+
+在 `web/` 下，用前文的 `COCOS_JS_DIR`、`COCOS_TYPESCRIPT`、`CAPTURES`、`ASSETS`，并令 `PRACTISE_TOWER_RELEASE`、`DUNGEON_RELEASE` 指向合并包，运行 `node --experimental-strip-types --no-warnings --test test/practisetower.test.ts test/dailydungeons.test.ts test/dungeonflow.test.ts`。Creator 类型检查和 10 项针对性用例通过，包括真实 Cocos 点击、购买取消／确认、五星布阵、失败回滚、首通发奖和排行。当前沙箱无法绑定 Go 测试所需的本地端口；Creator `web-mobile` CLI 启动即返回 134，未生成本次构建。

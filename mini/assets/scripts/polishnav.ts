@@ -7,7 +7,7 @@ const entries = [
   ["world", "世界等级"], ["quick", "快速作战", "快速挂机"],
   ["arena", "竞技场"], ["rank", "排行榜"], ["guild", "公会"], ["dungeons", "历练", "trials"], ["forge", "锻造"],
   ["friends", "好友"], ["chat", "聊天"], ["shop", "商城", "商店"], ["stone", "材料副本"], ["endless", "无尽试炼"],
-  ["expedition", "英雄远征"], ["mystery", "神秘商店"],
+  ["expedition", "英雄远征"], ["practisetower", "兔丼监狱", "修炼塔"], ["mystery", "神秘商店"],
 ] as const;
 const names = new Map<string, string>(entries.map(([id, title]) => [id, title]));
 const aliases = new Map<string, string>(entries.flatMap(([id, ...labels]) => labels.map(label => [label, id] as const)));

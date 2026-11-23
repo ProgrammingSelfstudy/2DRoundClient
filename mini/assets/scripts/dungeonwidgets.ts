@@ -128,7 +128,8 @@ export async function expeditionBadge() {
   };
 }
 
-export async function dungeonRewardGrid(view: Node, rewards: DungeonReward[], columns: number, pitch: number, scale: number) {
+export async function dungeonRewardGrid(view: Node, rewards: DungeonReward[], columns: number, pitch: number, scale: number,
+  preview?: (item: DungeonReward) => void) {
   const { width, height } = sizeOf(view);
   const viewport = uiNode(view, "reward_viewport", 0, 0, width, height);
   place(viewport, width / 2, height / 2);
@@ -137,8 +138,11 @@ export async function dungeonRewardGrid(view: Node, rewards: DungeonReward[], co
   const count = Math.min(columns, rewards.length);
   const rows = Math.ceil(rewards.length / columns);
   const top = rows === 1 ? height / 2 : pitch / 2;
-  await Promise.all(rewards.map((reward, i) => rewardCell(scroll.content, art, reward,
-    width / 2 + (i % columns - (count - 1) / 2) * pitch, -top - Math.floor(i / columns) * pitch, scale, true)));
+  await Promise.all(rewards.map(async (reward, i) => {
+    const cell = await rewardCell(scroll.content, art, reward,
+      width / 2 + (i % columns - (count - 1) / 2) * pitch, -top - Math.floor(i / columns) * pitch, scale, true);
+    if (preview) dungeonTap(cell, () => preview(reward));
+  }));
   scroll.resize(Math.max(top + (rows - .5) * pitch, height));
 }
 
