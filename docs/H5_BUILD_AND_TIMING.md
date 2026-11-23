@@ -44,10 +44,12 @@ for group in campaign tower summon; do
   python3 pipeline/apply_release_overlay.py "$base" "$work/$group" "$work/tables" "$work/with-$group" --version dev54 --preserve-existing
   base="$work/with-$group"
 done
-python3 pipeline/apply_release_overlay.py "$base" "$work/polish" "$work/tables" "$work/release/dev54" --version dev54
+python3 pipeline/apply_release_overlay.py "$base" "$work/polish" "$work/tables" "$work/polished" --version dev54
+python3 pipeline/build_growth_activity_ui.py "$original" "$work/polished" "$work/growth"
+python3 pipeline/apply_release_overlay.py "$work/polished" "$work/growth" "$work/tables" "$work/release/dev54" --version dev54
 ```
 
-前三份叠加只填补缺失逻辑路径，保留已验证的共用窗口、任务列表和战斗结算布局。最后一份用带样式字段的导出更新主城 HUD、主线按钮和英雄包三个布局，补入原版收益宝箱和引导手势。使用 `$work/release/dev54` 作为发布资源目录。
+前三份叠加只填补缺失逻辑路径，保留已验证的共用窗口、任务列表和战斗结算布局。`polish` 用带样式字段的导出更新主城 HUD、主线按钮和英雄包，补入原版收益宝箱和引导手势。`growth` 补入目标/成长活动的原版 CSB、图集和 Lua 配表。使用 `$work/release/dev54` 作为发布资源目录。
 
 | 界面 | 原版 Lua | CSB 和图片 |
 |---|---|---|
@@ -57,6 +59,7 @@ python3 pipeline/apply_release_overlay.py "$base" "$work/polish" "$work/tables" 
 | 闯关和奖励入口 | `battle_drama/view/battle_drama_top_view.lua` 及 `task/`、`hallows/`、`voyage/` 的对应窗口 | `battle/{battle_button_list,battle_resources_collect}.csb`、`battledrama/`、`task/` 等原版布局，`battledrama.plist`、`mainui.plist`、章节 `small_map.jpg` 和挂机箱 `E31324` |
 | 英雄包空态 | `hero/view/hero_bag_window.lua` | `hero/hero_bag_window.csb` 的 `no_vedio_label`、`no_vedio_image` 和 `bigbg_3.png` |
 | 海底监狱 | `startower/view/star_tower_{window,main_window,item,award_window,video_window}.lua` | `startower/star_tower_*.csb`、`startower.plist` 及原版大图 |
+| 目标/成长活动 | `action/view/action_seven_goal_window.lua`、`sevengoal/view/` 和 `neworderaction/view/` | `action/action_seven_goal_*.csb`、`seven_goal/`、`neworderaction/` 和对应原版图集/活动大图 |
 | 高级召唤 | `newpartnersummon/view/newpartnersummon_window.lua`、`partnersummon/view/partnersummon_gain_window.lua`、`partnersummon/partnersummon_controller.lua` | `newpartnersummon/newpartnersummon_window.csb`、`partnersummon/partnersummon_hero_info.csb`、`seerpalace/seerpalace_preview_window.csb`、`common/common_explain_view.csb`，两套召唤图集和原版背景、Spine 特效 |
 | H5 召唤拒绝弹窗 | 原版召唤用 `CommonAlert.show` 显示确认和名单不足。`chat/chat_controller.lua` 接收 `12741`，`role/role_controller.lua` 接收 `12745` 并调用道具来源提示 | H5 统一使用 `common/common_alert.csb`，包括 `common_1039` 窗体、`common_1024` 标题底图和 `common_1017` 确定按钮。票券文案取道具名及服务端的 `need_num`、`num` |
 
@@ -82,7 +85,7 @@ test_release="$work/release/dev54"
 export COCOS_TYPESCRIPT="$creator_app/Contents/Resources/app.asar.unpacked/node_modules/typescript/lib/typescript.js"
 export ARENA_RELEASE="$test_release" BACKPACK_RELEASE="$test_release" DUNGEON_RELEASE="$test_release" GUILD_RELEASE="$test_release"
 export HERO_GROWTH_RELEASE="$test_release" MAIL_WELFARE_RELEASE="$test_release" SHOP_RELEASE="$test_release" SOCIAL_RELEASE="$test_release"
-export POLISH_RELEASE="$test_release"
+export POLISH_RELEASE="$test_release" GROWTH_ACTIVITY_RELEASE="$test_release"
 (cd web && CAPTURES="$capture_root" ASSETS="$asset_root" npm test)
 ```
 
