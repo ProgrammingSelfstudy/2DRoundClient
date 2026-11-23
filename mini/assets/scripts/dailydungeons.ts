@@ -1,6 +1,7 @@
 import { Node, type EventTouch } from "cc";
 import { attempt, type App } from "./app";
 import { Feed } from "./battleflow";
+import { hasFile } from "./cdn";
 import { dungeonBattle, EXPEDITION_COMBAT, STONE_COMBAT } from "./dungeonbattle";
 import { dungeonArt, dungeonPartners, type ExpeditionPoint, type TrainingEntry } from "./dungeondata";
 import { buildStonePage, buildTrainingPage } from "./dungeonpage";
@@ -13,17 +14,20 @@ import { expeditionBadge } from "./dungeonwidgets";
 import { buildExpeditionBox, buildExpeditionGuard, buildExpeditionMap, buildExpeditionModes, buildExpeditionSupport } from "./expeditionpage";
 import { expeditionShopFeature } from "./expeditionshop";
 import { buildFormPanel, type Formation } from "./formpanel";
+import { planesAfkFeature } from "./planesafk";
+import { PLANES_AFK_UI } from "./planesafkdata";
 import { practiseTowerFeature } from "./practisetower";
 import type { Msg } from "./shared/proto/codec";
 import { buildTowerStatistics } from "./startowerstatistics";
 
-export type DungeonSection = "dungeons" | "stone" | "expedition" | "practisetower";
+export type DungeonSection = "dungeons" | "stone" | "expedition" | "practisetower" | "planesafk";
 type Current = () => boolean;
 
 export function dailyDungeonFeature(app: App) {
   const { session, store, windows } = app;
   const battle = dungeonBattle(app);
   const practise = practiseTowerFeature(app);
+  const planes = planesAfkFeature(app, resetToTraining);
   const expeditionShop = expeditionShopFeature(app);
   const tap = (fn: () => Promise<unknown>) => attempt(app, fn);
   let generation = 0, pending: number | undefined;
@@ -34,7 +38,8 @@ export function dailyDungeonFeature(app: App) {
   let lastTeam: Msg | undefined;
   const loanIds = new Map<string, number>();
 
-  const page = windows.define("page", async parent => buildTrainingPage(parent, await dungeonArt(), entry => tap(() => openEntry(entry)), practise.entry),
+  const page = windows.define("page", async parent => buildTrainingPage(parent, await dungeonArt(), entry => tap(() => openEntry(entry)),
+    practise.entry, hasFile(PLANES_AFK_UI)),
     w => { w.root.active = false; });
   const daily = windows.define("popup", async parent => buildStonePage(parent, await dungeonArt(), {
     back: resetToTraining,
@@ -90,6 +95,7 @@ export function dailyDungeonFeature(app: App) {
     [daily, map, modes, guard, box, support, confirm, rule, win, loss, statistics, gains, form].forEach(w => w.hide());
     expeditionShop.close();
     practise.close();
+    planes.close();
     battle.close();
   }
 
@@ -112,7 +118,7 @@ export function dailyDungeonFeature(app: App) {
     if (next === "practisetower") await practise.open();
     else if (next !== "dungeons") {
       const original = art.entries.find(entry => entry.target === (next === "stone" ? 2 : 3));
-      if (original) await openEntry(original);
+      if (original) await openEntry(original, next === "planesafk" || next === "expedition" ? next : undefined);
     }
   }
 
@@ -143,7 +149,7 @@ export function dailyDungeonFeature(app: App) {
     }
   }
 
-  async function openEntry(entry: TrainingEntry) {
+  async function openEntry(entry: TrainingEntry, third = hasFile(PLANES_AFK_UI) ? "planesafk" : "expedition") {
     if (section !== "dungeons" || pending !== undefined) return;
     if (entry.target !== 2 && entry.target !== 3) { app.toast("暂未开放"); return; }
     if (store.role.lev < entry.level) { app.toast(entry.lock); return; }
@@ -157,6 +163,8 @@ export function dailyDungeonFeature(app: App) {
         if (!current()) return;
         section = "stone";
         modal.root.active = true;
+      } else if (third === "planesafk") {
+        if (await planes.open() && current()) section = "planesafk";
       } else {
         const modal = await map.front();
         if (!current()) return;
@@ -500,7 +508,7 @@ export function dailyDungeonFeature(app: App) {
     if (current()) await view.open(loot, current);
   }
 
-  return { open, close, fighting: () => fighting || practise.fighting() };
+  return { open, close, fighting: () => fighting || practise.fighting() || planes.fighting() };
 }
 
 function requireSuccess(reply: Msg, fallback: string) {

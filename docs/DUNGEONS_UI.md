@@ -1,6 +1,6 @@
 # H5 历练与副本原版对照
 
-原版视图 Lua 从 `2DRoundAssets/source/restored-source/outputs/lua-restored-paths/0zWHhlnBORyiROK6lvI6VBn6vAbJRQqS/` 读取。数据表来自同一恢复包里的 `readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW/`。下表的 CSB 路径相对于原版 `SI4YKjtXKGfkpPZhfeZcJEE6b4gGZbox/`，图像和图集路径相对于 `resource/`。
+原版视图 Lua 从 `2DRoundAssets/source/restored-source/outputs/lua-restored-paths/0zWHhlnBORyiROK6lvI6VBn6vAbJRQqS/` 读取。数据表来自同一恢复包里的 `outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW/`。下表的 CSB 路径相对于原版 `SI4YKjtXKGfkpPZhfeZcJEE6b4gGZbox/`，图像和图集路径相对于 `resource/`。
 
 | 界面 | 原版 Lua 与 CSB | 原图及运行时布置 |
 | --- | --- | --- |
@@ -17,7 +17,7 @@
 ## 入口和服务端
 
 - 第 5 个底部页签的标题按恢复版 Lua 显示「海贼试炼」。第 6 个是公会入口。英雄副本是日常副本的类型 2，关卡为 301–309，和其他材料副本共用 13030–13032。
-- 恢复版的历练第三张「长环岛冒险」由 `esecsice_controller.lua` 转入 `PlanesafkController:sender28601`，对应 `planesafk/planesafk_main_window.csb`。旧版英雄远征由 `heroexpedit` 的 244xx 协议和视图提供。这次沿用第三张原图及原卡片，在原说明位置标出「英雄远征」。`adventure/adventure_main_window.csb` 是另一套冒险。无尽试炼与霸气修炼对应 `endlesstrail/endlesstrail_main_window.csb`、`primus/primus_main_window.csb`，点击提示「暂未开放」。
+- 恢复版的历练第三张「长环岛冒险」由 `esecsice_controller.lua` 转入 `PlanesafkController:sender28601`，对应 `planesafk/planesafk_main_window.csb`。装有长环岛资源叠加时走 `286xx`，不装时保留原来的「英雄远征」入口说明及 `244xx` 接线；也可用 `?module=expedition` 进入旧远征。`adventure/adventure_main_window.csb` 是另一套冒险。无尽试炼与霸气修炼对应 `endlesstrail/endlesstrail_main_window.csb`、`primus/primus_main_window.csb`，点击提示「暂未开放」。
 - `practisetower/practise_tower_window.csb` 是[修炼塔（兔丼监狱）](#修炼塔兔丼监狱)。现有海底监狱走 `startower/star_tower_main.csb`，从主城及 `?module=tower` 进入，其独立资源叠加见 [PATHS.md](PATHS.md)。
 - 日常挑战先按 11211／11212 读写服务端当前采用的主线阵容，再发 13031。扫荡读取 12742 掉落、13030 次数及背包推送。付费确认后重读次数和价格。远征读 24400／24401，守卫布阵读取 24409 并按 24403 提交位置、英雄 ID 和借将所属角色及区服。
 - H5 筛选依据现有服务端规则判断实际星级，支持已升到五星的英雄及五星模板的觉醒形态。初始英雄为索隆（和之国，70501）。英雄副本的预览合并原 29903／29904／29905 数量为 29905，实际结算以服务端掉落和背包推送为准。现有 `web/src/proto` 字段已覆盖这些流程。
@@ -42,6 +42,18 @@ Web 夹具使用 `DUNGEON_RELEASE` 指向上面的目录、`COCOS_JS_DIR` 指向
 - 恢复包里找到的是写有「长环岛冒险」的第三张入口图。旧版「英雄远征」独立入口横幅缺失。
 - 八个原 NPC 的 `action2.png` 缺失，分别为 `H30029`、`H30032`、`H30037`、`H30049`、`H30052`、`H30057`、`H31052`、`H31061`。清单见 `dungeons-fragment/missing-original-resources.json`。135 个配置单位均定位到原模型的待机素材。
 - 远征商店、远征录像播放及其他历练玩法属于本期范围外。远征录像按钮显示原空列表提示。海底监狱的独立叠加包按既有流程发布。
+
+## 长环岛冒险布局
+
+参照 `planesafk/view/` 和 `planes/view/` 的 Lua，运行时坐标自容器左下角换算成 Cocos 本地坐标；滚动内容以左上角定位。协议、资源叠加及缺项见 [H5 功能状态](H5_FEATURE_STATUS.md#长环岛冒险)。
+
+| 界面 | 原版来源及布局 |
+| --- | --- |
+| 地图、入口和楼层 | `esercise/esercise_item.csb` 第三幅原图，`planesafk/planesafk_main_window.csb` 及 `planes_map.plist`。地图可视区域宽 720、高 1080 加高屏补偿；路线纵向步长 140，保留底部与首领端余量；HUD 固定在可视区，不随路线拖动。`planesafk_choose_difficulty_panel.csb` 使用原难度按钮、图片与横向奖励格。 |
+| 英雄、回复和复活 | `planes/planes_hero_list_panel.csb` 与 `planes_board_window.csb` 及公用原头像格。英雄列表五列使用原版 0.9 缩放；回复／复活四列使用独立裁切窗，滚动范围按所有行计算。 |
+| 守卫、布阵、胜负 | `planes_master_info.csb`、`hero/form_go_fight_panel.csb`、`guildboss/guildboss_result_window.csb`、`battle_fail_view.csb`、`battle_result_showinfo.csb`。头像、原竖排奖励格及结算栏各用自己的容器，战斗复用类型 40 原背景 11005。 |
+| 遗物、雇佣和旅行商人 | `planes_buff_chose.csb`／`planes_buff_list.csb` 使用 195×362 遗物卡和原三列间距；`planes_hire_hero_window.csb` 使用 597×141 原候选行及 5 px 间距；`planesafk_evt_shop_panel.csb` 使用原 125×194 商品卡，在 600 px 宽可视区内按 150 px 间距定位四格。 |
+| 征战之证、掉落与完成 | `planesafk_orderaction_window.csb`／`planesafk_orderaction_reward_item.csb` 逐级使用原 720×139 奖励行。宝箱和本轮总掉落沿用 `mainui/item_exhibition_view.csb`；末层领箱展示掉落后打开原 `planesafk_result_panel.csb`，未接任务数据的奖励成就位留空。 |
 
 ## 修炼塔（兔丼监狱）
 

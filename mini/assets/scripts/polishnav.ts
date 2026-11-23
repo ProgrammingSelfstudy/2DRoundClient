@@ -7,7 +7,7 @@ const entries = [
   ["world", "世界等级"], ["quick", "快速作战", "快速挂机"],
   ["arena", "竞技场"], ["rank", "排行榜"], ["guild", "公会"], ["dungeons", "历练", "trials"], ["forge", "锻造"],
   ["friends", "好友"], ["chat", "聊天"], ["shop", "商城", "商店"], ["stone", "材料副本"], ["endless", "无尽试炼"],
-  ["expedition", "英雄远征"], ["practisetower", "兔丼监狱", "修炼塔"], ["mystery", "神秘商店"],
+  ["expedition", "英雄远征"], ["planesafk", "长环岛冒险"], ["practisetower", "兔丼监狱", "修炼塔"], ["mystery", "神秘商店"],
   ["sevenGoal", "七日目标", "七日目标3", "七日目标4"], ["diary", "冒险日记"], ["magicBox", "魔盒秘密"],
   ["travelDiary", "旅行游记"], ["colorChapter", "华彩绘章"], ["starStory", "星梦奇缘"], ["warOrder", "英灵战令"],
   ["recharge", "充值"], ["klb", "礼包展示", "快乐币"], ["vip", "VIP", "VIP等级"], ["privilege", "特权商城"],
@@ -39,6 +39,7 @@ export type EntryRequirement = { level: number } | { stage: number; stageName: s
 const rules = new Map<string, EntryRequirement>([
   ["world", { level: WORLD_LEVEL }],
   ["quick", { stage: 10020, stageName: "伟大航路2" }],
+  ["planesafk", { level: 30 }],
   ["recordings", { level: 20 }], ["ladder", { level: 55 }], ["champion", { level: 8 }], ["weekly-champion", { level: 55 }],
 ]);
 
