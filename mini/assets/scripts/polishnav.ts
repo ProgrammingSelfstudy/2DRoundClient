@@ -8,6 +8,10 @@ const entries = [
   ["arena", "竞技场"], ["rank", "排行榜"], ["guild", "公会"], ["dungeons", "历练", "trials"], ["forge", "锻造"],
   ["friends", "好友"], ["chat", "聊天"], ["shop", "商城", "商店"], ["stone", "材料副本"], ["endless", "无尽试炼"],
   ["expedition", "英雄远征"], ["mystery", "神秘商店"],
+  ["recharge", "充值"], ["klb", "礼包展示", "快乐币"], ["vip", "VIP", "VIP等级"], ["privilege", "特权商城"],
+  ["specialVip", "VIP特权"], ["dayCharge", "每日首充"], ["dailyGift", "每日礼包"],
+  ["firstCharge", "超值首充", "首充"], ["fund", "超值基金"], ["limitedGift", "限时礼包"],
+  ["dimeGift", "0.1元礼包"], ["yuanGift", "1元礼包", "一元礼包"], ["dealGift", "钜惠礼包", "巨惠礼包"], ["stoneShop", "海楼石商城"],
 ] as const;
 const names = new Map<string, string>(entries.map(([id, title]) => [id, title]));
 const aliases = new Map<string, string>(entries.flatMap(([id, ...labels]) => labels.map(label => [label, id] as const)));

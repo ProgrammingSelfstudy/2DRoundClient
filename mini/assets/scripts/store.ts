@@ -11,10 +11,10 @@ export type { Slot } from "./inventorymodel";
 
 export interface Role {
   rid: number; srvId: string; name: string; guildName: string; sex: number; firstRename: boolean;
-  lev: number; exp: number; expMax: number; power: number; vipLev: number; faceId: number; fans: number;
+  lev: number; exp: number; expMax: number; power: number; vipLev: number; vipExp: number; faceId: number; fans: number;
   autoPK: boolean; avatarFrameId: number; backdropId: number; titleId: number; boardAccess: number;
 }
-export interface Assets { coin: number; gold: number; heroExp: number; expeditionMedal: number }
+export interface Assets { coin: number; gold: number; heroExp: number; expeditionMedal: number; klb: number }
 
 // heroes also: 11002 (one hero changed)   role: 10301 (and the level, exp and power the server sends apart: 10302, 10306)   assets: 10302   heroes: 11025
 // bag: 10500 (items), 10501 (equipment)   drama: 13000, 13001   icons: 10922, 10924, 10923
@@ -25,10 +25,10 @@ const num = (v: unknown) => Number(v ?? 0);
 export class Store {
   role: Role = {
     rid: 0, srvId: "", name: "", guildName: "", sex: 2, firstRename: false,
-    lev: 0, exp: 0, expMax: 0, power: 0, vipLev: 0, faceId: 0, fans: 0,
+    lev: 0, exp: 0, expMax: 0, power: 0, vipLev: 0, vipExp: 0, faceId: 0, fans: 0,
     autoPK: false, avatarFrameId: 0, backdropId: 0, titleId: 0, boardAccess: 1,
   };
-  assets: Assets = { coin: 0, gold: 0, heroExp: 0, expeditionMedal: 0 };
+  assets: Assets = { coin: 0, gold: 0, heroExp: 0, expeditionMedal: 0, klb: 0 };
   heroes: Hero[] = [];
   heroCap = 0; // the hero bag's capacity
   items: Slot[] = [];
@@ -45,6 +45,7 @@ export class Store {
     this.session = session;
     session.on(10301, m => this.set("role", () => this.readRole(m)));
     session.on(10302, m => { this.set("assets", () => this.readAssets(m)); this.set("role", () => { this.role = { ...this.role, lev: num(m.lev), exp: num(m.exp) }; }); });
+    session.on(10303, m => this.set("assets", () => { this.assets = { ...this.assets, klb: num(m.klb) }; }));
     session.on(10306, m => {
       const power = num(m.power);
       if (power > 0) this.set("role", () => this.setPower(power));
@@ -107,6 +108,8 @@ export class Store {
     const role = last.get(10301), assets = last.get(10302), power = last.get(10306), heroes = last.get(11025);
     if (role) this.readRole(role, false);
     if (assets) { this.readAssets(assets); this.role = { ...this.role, lev: num(assets.lev) || this.role.lev, exp: num(assets.exp) }; }
+    const klb = last.get(10303);
+    if (klb) this.assets = { ...this.assets, klb: num(klb.klb) };
     if (!this.powerKnown) {
       const initialPower = num(power?.power) || num(role?.power);
       if (initialPower > 0) this.setPower(initialPower);
@@ -167,7 +170,7 @@ export class Store {
     this.role = {
       ...this.role, rid: num(m.rid), srvId: String(m.srv_id ?? ""), name: String(m.name ?? ""),
       guildName: String(m.gname ?? ""), sex: num(m.sex), firstRename: num(m.is_first_rename) === 1,
-      lev: num(m.lev), expMax: num(m.exp_max), vipLev: num(m.vip_lev), faceId: num(m.face_id), fans: num(m.fans_num),
+      lev: num(m.lev), expMax: num(m.exp_max), vipLev: num(m.vip_lev), vipExp: num(m.vip_exp), faceId: num(m.face_id), fans: num(m.fans_num),
       autoPK: num(m.auto_pk) === 1, avatarFrameId: num(m.avatar_base_id), backdropId: num(m.backdrop_id),
       boardAccess: num(m.room_bbs_set) === 2 ? 2 : 1,
     };
@@ -196,7 +199,7 @@ export class Store {
   }
 
   private readAssets(m: Msg) {
-    this.assets = { coin: num(m.coin), gold: num(m.gold), heroExp: num(m.hero_exp), expeditionMedal: num(m.expedition_medal) };
+    this.assets = { ...this.assets, coin: num(m.coin), gold: num(m.gold), heroExp: num(m.hero_exp), expeditionMedal: num(m.expedition_medal) };
   }
 
   private readHeroes(m: Msg) {

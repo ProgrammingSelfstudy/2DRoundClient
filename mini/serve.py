@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the Creator web build and forward /loginapi/* to the login HTTP service, so the page needs no CORS.
+"""Serve the Creator web build, proxying /loginapi/* and the manual order pages to login HTTP.
 
 Also serves /cdn/* from a release folder (2DRoundAssets/build/<version>), the stand-in for the real CDN: files named by content hash are
 immutable, so they get a long cache lifetime; the manifest does not.
@@ -11,7 +11,7 @@ import json
 import mimetypes
 import os
 import sys
-from login_proxy import is_account_post, login_response, request_path
+from login_proxy import is_account_post, is_pay_request, logged_path, login_response
 
 LOGIN = "http://127.0.0.1:8081"
 CDN = None
@@ -25,7 +25,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*a, directory=ROOT, **k)
 
     def log_request(self, code="-", size="-"):
-        self.log_message("%s %s %s %s", self.command, request_path(getattr(self, "path", "")), code, size)
+        self.log_message("%s %s %s %s", self.command, logged_path(getattr(self, "path", "")), code, size)
 
     def cdn(self):
         rel = self.path[len("/cdn/"):].split("?")[0]
@@ -70,7 +70,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if is_account_post(self.path):
+        if is_account_post(self.path) or is_pay_request(self.path):
             return login_response(self, LOGIN)
         if self.path.split("?")[0] != "/tune/skill_tune.json":
             return self.send_error(404)
@@ -105,7 +105,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/cdn/"):
             return self.cdn()
-        if self.path.startswith("/loginapi/"):
+        if self.path.startswith("/loginapi/") or is_pay_request(self.path):
             return login_response(self, LOGIN)
         super().do_GET()
 

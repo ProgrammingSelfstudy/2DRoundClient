@@ -140,6 +140,7 @@ export interface MainPage {
   select(tab: number): void;
   onTab(f: (tab: number) => void): void;
   onAvatar(f: () => void): void;
+  onRecharge(f: (target: "recharge" | "klb") => void): void;
 }
 
 export async function buildMainPage(canvas: Node): Promise<MainPage> {
@@ -203,6 +204,10 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     buildVipNumber(by.get("info_container")!),
   ]);
   let avatar = () => {};
+  let recharge = (_target: "recharge" | "klb") => {};
+  for (const [name, target] of [["gold_touch", "recharge"], ["klb_touch", "klb"]] as const) {
+    by.get(name)?.on(Node.EventType.TOUCH_END, event => { if (isTap(event, 16)) recharge(target); });
+  }
   let roleFrame: ProfileFrame | undefined;
   let frameLookup = 0;
   let currentFace = 0;
@@ -226,6 +231,7 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
     },
     onTab: f => { handler = f; },
     onAvatar: f => { avatar = f; },
+    onRecharge: listener => { recharge = listener; },
     setRole(r) {
       if (label("name_label")) label("name_label")!.string = r.name;
       level.string = String(r.lev);
@@ -244,11 +250,10 @@ export async function buildMainPage(canvas: Node): Promise<MainPage> {
       const bar = by.get("exp_bar")?.getComponent(Sprite);
       if (bar && r.expMax > 0) bar.fillRange = Math.min(1, r.exp / r.expMax);
     },
-    // the bar shows three currencies (icons of items 2, 3 and 41); which 10302 field the third is has not been matched to the original yet
     setAssets(a) {
       label("wealth_label_1")!.string = num(a.coin);
       label("wealth_label_2")!.string = num(a.gold);
-      label("wealth_label_3")!.string = num(a.heroExp);
+      label("wealth_label_3")!.string = num(a.klb);
     },
   };
 }
