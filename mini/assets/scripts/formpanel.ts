@@ -19,6 +19,7 @@ export interface FormOptions {
   onlyTab?: string;
   arenaAttack?: boolean;
   hideHallows?: boolean;
+  maxHeroes?: number;
   tip?: string;
   include?(hero: Hero): boolean;
   decorate?(cell: Node, hero: Hero): void;
@@ -399,6 +400,7 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
     const index = team.slots.findIndex(s => s?.partner_id === h.partner_id);
     if (index >= 0) team.slots[index] = null;
     else {
+      if (team.slots.filter(Boolean).length >= (options?.maxHeroes ?? SLOT_COUNT)) { notify("上阵人数已满"); return; }
       const blocked = options?.blocked?.(h, team.slots);
       if (blocked) { notify(blocked); return; }
       if (team.slots.some(s => s?.bid === h.bid)) { notify("同一英雄不可重复上阵"); return; }
@@ -415,6 +417,7 @@ export async function buildFormPanel(canvas: Node, notify: (text: string) => voi
     const slots: (Hero | null)[] = Array(SLOT_COUNT).fill(null);
     const bids = new Set<number>();
     for (const hero of candidates) {
+      if (bids.size >= (options?.maxHeroes ?? SLOT_COUNT)) break;
       if (bids.has(hero.bid)) continue;
       const pos = preferredPosition(hero, slots);
       if (pos < 0) break;

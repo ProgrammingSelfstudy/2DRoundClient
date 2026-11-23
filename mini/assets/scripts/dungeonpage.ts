@@ -18,7 +18,7 @@ const STAGE_ROW = 125;
 const TAB_STEP = 140;
 
 export async function buildTrainingPage(parent: Node, art: DungeonArt, open: (entry: TrainingEntry) => void,
-  buildExtra?: (parent: Node) => Promise<Node | undefined>) {
+  buildExtra?: (parent: Node) => Promise<Node | undefined>, planesAfk = false) {
   const { root, byName } = await dungeonWindow(parent, "esercise/esercise_window", false);
   blockInput(root, W, H);
   const background = byName.get("bg")!;
@@ -39,7 +39,7 @@ export async function buildTrainingPage(parent: Node, art: DungeonArt, open: (en
     place(card.byName.get("Image_1")!, 75, 126);
     place(caption, 80, 126);
     caption.active = true;
-    dungeonText(caption, entry.target === 3 ? "英雄远征 · " + entry.desc : entry.desc, 480);
+    dungeonText(caption, entry.target === 3 && !planesAfk ? "英雄远征 · " + entry.desc : entry.desc, 480);
     const loot = Array.from(new Set(entry.items.map(id => id === 29904 ? 29905 : id)));
     await Promise.all(loot.map((bid, index) => rewardCell(body, items, [bid, 0], 108 + 98 * index, 59, .7)));
     dungeonTap(image, () => open(entry));
