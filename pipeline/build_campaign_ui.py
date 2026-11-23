@@ -12,6 +12,7 @@ import re
 import sys
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
@@ -19,6 +20,14 @@ from csb_tree import tree
 from build_release import atlas_json
 from skel_to_json import convert, convert_json
 from lua_ui_data import table, Literal
+
+
+class ImageThumbnailFallback(NamedTuple):
+    """Use a verified alternate image as a thumbnail when the primary is absent."""
+
+    primary: str
+    source: str
+    size: tuple[int, int]
 
 
 def campaign_tables(lua):
@@ -53,17 +62,19 @@ def campaign_inputs(lua):
 
 def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui", layout_styles=False):
     import plistlib
-    from PIL import Image
+    from PIL import Image, ImageOps
     sys.path.insert(0, str(original / "outputs/recovery-tools"))
     from resource_hash import resource_hash
     assert not output.exists(), f"Output already exists: {output}"
     output.mkdir(parents=True)
     raw = original / "outputs/apk-extracted/assets/HASH"
     old = json.loads((base / "manifest.web.json").read_text())
-    known = {v["src"]: k for k, v in old["files"].items() if "src" in v}
+    known = {v["src"]: k for k, v in old["files"].items() if "src" in v and not v.get("thumbnail")}
     decoded = {Path(r["source"]).stem: r for r in json.loads((original / "outputs/decrypted-assets/manifest.json").read_text()) if r.get("status") == "decoded"}
     files, seen, missing = {}, set(), []
     lua = original / "outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
+    layouts, resources, models, tables = inputs(lua)
+    thumbnails = {entry.primary: entry for entry in resources if isinstance(entry, ImageThumbnailFallback)}
 
     def original_file(source):
         h = resource_hash(source)
@@ -122,6 +133,9 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
         logical = ("ui/" + source[len("resource/"):].rsplit(".", 1)[0] + ".json") if source.endswith(".plist") else image_path(source)
         if source in known:
             return known[source]
+        fallback = thumbnails.get(source)
+        if fallback and logical in old["files"]:
+            return logical
         if source in seen:
             return logical
         seen.add(source)
@@ -138,13 +152,28 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
             size = list(Image.open(io.BytesIO(image[0])).size)
             put(logical, json.dumps(atlas_json(pl, texture, size), separators=(",", ":")).encode(), "json", source)
         else:
-            image = decoded_image(source)
+            original_source = source
+            image = decoded_image(original_source)
+            if image is None and fallback:
+                original_source = fallback.source
+                image = decoded_image(original_source)
+                if image:
+                    with Image.open(io.BytesIO(image[0])) as photo:
+                        fitted = ImageOps.pad(photo.convert("RGBA"), fallback.size, Image.Resampling.LANCZOS,
+                                              color=(0, 0, 0, 0))
+                    body = io.BytesIO()
+                    fitted.save(body, "WEBP", lossless=True)
+                    image = body.getvalue(), "webp"
             if not image:
                 missing.append(source)
                 return ""
             data, ext = image
-            w, h = Image.open(io.BytesIO(data)).size
-            put(logical, data, ext, source, w=w, h=h)
+            with Image.open(io.BytesIO(data)) as decoded_picture:
+                width, height = decoded_picture.size
+            info = {"w": width, "h": height}
+            if original_source != source:
+                info["thumbnail"] = True
+            put(logical, data, ext, original_source, **info)
         return logical
 
     def layout(suffix):
@@ -198,11 +227,10 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
             put(prefix + act + ".atlas", atlas, "atlas", a)
             put(prefix + act + ".json", json.dumps(data, separators=(",", ":")).encode(), "json", source)
 
-    layouts, resources, models, tables = inputs(lua)
     for p in dict.fromkeys(layouts):
         layout(p)
-    for p in dict.fromkeys(resources):
-        resource(p)
+    for source in dict.fromkeys(entry.primary if isinstance(entry, ImageThumbnailFallback) else entry for entry in resources):
+        resource(source)
     for name, action in dict.fromkeys(models):
         model(name, action)
     for logical, data in tables.items():

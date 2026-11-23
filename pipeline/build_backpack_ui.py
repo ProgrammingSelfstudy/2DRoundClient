@@ -12,7 +12,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
 from build_campaign_ui import build
-from items_table import table as item_table
+from build_item_icons import item_icon_resources
 from lua_ui_data import Literal, table
 
 
@@ -31,7 +31,7 @@ def inputs(lua):
         "resource/common/common.plist", "resource/bigbg/bigbg_2.jpg",
         "resource/bigbg/pattern/pattern_3.png", "resource/bigbg/bigbg_3.png",
     ]
-    resources.extend(f"resource/item/{icon}.png" for icon in sorted({row[1] for row in item_table(str(lua)).values()}))
+    resources.extend(item_icon_resources(lua))
 
     # Each item_data module has its own field order. Read it from the restored getter.
     fields = ("type_desc", "use_desc", "lev", "eqm_jie", "eqm_star", "camp_type")
