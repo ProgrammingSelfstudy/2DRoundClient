@@ -39,6 +39,7 @@ const style = `
 .round-network button:hover:enabled { background: #ffd89c; }
 .round-network button:focus-visible { outline: 2px solid var(--network-accent); outline-offset: 3px; }
 .round-network button:disabled { background: #533620; color: var(--network-ink); cursor: default; }
+.round-network-banner[hidden] { display: none; }
 .round-network-banner {
   position: fixed;
   inset-inline: 0;
