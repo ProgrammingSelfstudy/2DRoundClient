@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const SHARED = ["proto/codec.ts", "proto/frame.ts", "md5.ts", "net.ts", "session.ts", "login.ts", "city.ts", "reconnect.ts", "shop.ts"];
+const SHARED = ["proto/codec.ts", "proto/frame.ts", "md5.ts", "net.ts", "session.ts", "login.ts", "city.ts", "reconnect.ts", "shop.ts", "daysrank.ts"];
 
 test("shared files do not spread iterators", () => {
   const bad: string[] = [];

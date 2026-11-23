@@ -8,7 +8,7 @@ import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { H } from "./design";
 import { ESCORT_ART, ESCORT_ICON } from "./escortdata";
 import { growthEntry } from "./growthactivitydata";
-import { CAMP_LEVEL, competitiveIconOpen, ESCORT_LEVEL, festivalIcon } from "./polishnav";
+import { CAMP_LEVEL, competitiveIconOpen, DAYSRANK_ICON, ESCORT_LEVEL, festivalIcon } from "./polishnav";
 import { CAMP_ART, CAMP_ICON } from "./trainingcampdata";
 import { buildLayout, setRawSprite, type LNode } from "./ui";
 
@@ -160,7 +160,7 @@ export async function buildIconBar(parent: Node, handle: Node): Promise<IconBar>
       .filter(([id, r]) => {
         if (SKIP.has(id) || !iconLayout(r[1]) || !hasFile(`icons/function/${r[0]}.webp`)) return false;
         const icon = Number(id);
-        if (festivalIcon(icon)) return lev >= r[4] && pushed.has(id);
+        if (icon === DAYSRANK_ICON || festivalIcon(icon)) return lev >= r[4] && pushed.has(id);
         return competitiveIconOpen(icon, lev, r[4], (r[5] === 1 && !growthEntry(icon)) || pushed.has(id), recoveredArena);
       })
       .map(([id, r]) => ({ id, res: r[0], type: r[1], index: r[2], name: r[3] }))

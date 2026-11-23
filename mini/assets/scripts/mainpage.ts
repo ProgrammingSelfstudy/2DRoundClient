@@ -32,7 +32,8 @@ function addSprite(parent: Node, name: string, frame?: SpriteFrame): Sprite {
   return sprite;
 }
 
-export async function buildPlayerHead(holder: Node, withAvatarBorder = true, style?: { matte: SpriteFrame; rim: SpriteFrame }): Promise<(faceId: number, decoration?: ProfileFrame) => void> {
+export async function buildPlayerHead(holder: Node, withAvatarBorder = true, style?: { matte: SpriteFrame; rim: SpriteFrame },
+  allowFallback = true): Promise<(faceId: number, decoration?: ProfileFrame) => void> {
   const [matte, border] = await Promise.all([
     style?.matte ?? atlasFrame(COMMON_ATLAS, "common_1032.png"),
     withAvatarBorder && hasFile(DEFAULT_BORDER) ? spriteFrame(DEFAULT_BORDER).catch(() => null) : null,
@@ -75,10 +76,12 @@ export async function buildPlayerHead(holder: Node, withAvatarBorder = true, sty
     }
     const id = faceId > 10000000 ? Math.floor(faceId / 10000) : faceId;
     const requested = `icons/head/${id}.webp`;
-    const path = id && id !== 30000 && hasFile(requested) ? requested : DEFAULT_FACE;
+    const path = id && id !== 30000 && hasFile(requested) ? requested : allowFallback ? DEFAULT_FACE : "";
     if (path === facePath) return;
     facePath = path;
-    const image = path === DEFAULT_FACE ? spriteFrame(path) : spriteFrame(path).catch(() => spriteFrame(DEFAULT_FACE));
+    if (!allowFallback) portrait.spriteFrame = null;
+    if (!path) return;
+    const image = allowFallback && path !== DEFAULT_FACE ? spriteFrame(path).catch(() => spriteFrame(DEFAULT_FACE)) : spriteFrame(path);
     void image.then(frame => {
       if (!portrait.isValid || facePath !== path) return;
       portrait.spriteFrame = frame;
