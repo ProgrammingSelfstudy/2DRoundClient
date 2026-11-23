@@ -18,7 +18,7 @@ const STAGE_ROW = 125;
 const TAB_STEP = 140;
 
 export async function buildTrainingPage(parent: Node, art: DungeonArt, open: (entry: TrainingEntry) => void,
-  buildExtra?: (parent: Node) => Promise<Node | undefined>, planesAfk = false) {
+  buildExtras: ((parent: Node) => Promise<Node | undefined>)[] = [], endlessAvailable = () => false, planesAfk = false) {
   const { root, byName } = await dungeonWindow(parent, "esercise/esercise_window", false);
   blockInput(root, W, H);
   const background = byName.get("bg")!;
@@ -45,20 +45,22 @@ export async function buildTrainingPage(parent: Node, art: DungeonArt, open: (en
     dungeonTap(image, () => open(entry));
     return { entry, mask: card.byName.get("limitMask")!, label: card.byName.get("textLimitLev")! };
   }));
-  const extra = await buildExtra?.(scroll.content);
-  const end = TRAINING_TOP + cards.length * (TRAINING_ROW + TRAINING_GAP);
-  if (extra) {
+  const extras = await Promise.all(buildExtras.map(build => build(scroll.content)));
+  let end = TRAINING_TOP + cards.length * (TRAINING_ROW + TRAINING_GAP);
+  extras.forEach(extra => {
+    if (!extra) return;
     const scale = 658 / sizeOf(extra).width;
     const height = sizeOf(extra).height * scale;
     extra.setScale(scale, scale, 1);
     extra.setPosition(29, -end - height, 0);
-    scroll.resize(end + height + TRAINING_TOP);
-  } else scroll.resize(end - TRAINING_GAP + TRAINING_TOP);
+    end += height + TRAINING_GAP;
+  });
+  scroll.resize(end - TRAINING_GAP + TRAINING_TOP);
   return {
     root,
     render(level: number) {
       cards.forEach(({ entry, mask, label }) => {
-        const available = entry.target === 2 || entry.target === 3;
+        const available = entry.target === 2 || entry.target === 3 || entry.target === 1 && endlessAvailable();
         mask.active = label.active = !available || level < entry.level;
         dungeonText(label, available ? entry.lock : "暂未开放", 290);
       });

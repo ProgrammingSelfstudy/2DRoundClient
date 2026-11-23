@@ -18,6 +18,7 @@
 
 - 第 5 个底部页签的标题按恢复版 Lua 显示「海贼试炼」。第 6 个是公会入口。英雄副本是日常副本的类型 2，关卡为 301–309，和其他材料副本共用 13030–13032。
 - 恢复版的历练第三张「长环岛冒险」由 `esecsice_controller.lua` 转入 `PlanesafkController:sender28601`，对应 `planesafk/planesafk_main_window.csb`。装有长环岛资源叠加时走 `286xx`，不装时保留原来的「英雄远征」入口说明及 `244xx` 接线；也可用 `?module=expedition` 进入旧远征。`adventure/adventure_main_window.csb` 是另一套冒险。无尽试炼与霸气修炼对应 `endlesstrail/endlesstrail_main_window.csb`、`primus/primus_main_window.csb`，点击提示「暂未开放」。
+- 历练末尾另有修炼塔和砸金蛋原版资源入口；主城另有护送及训练营原版图标。四项探索玩法的完整叠加命令、协议及待补项见 [新增探索玩法](H5_FEATURE_STATUS.md#新增探索玩法)。
 - `practisetower/practise_tower_window.csb` 是[修炼塔（兔丼监狱）](#修炼塔兔丼监狱)。现有海底监狱走 `startower/star_tower_main.csb`，从主城及 `?module=tower` 进入，其独立资源叠加见 [PATHS.md](PATHS.md)。
 - 日常挑战先按 11211／11212 读写服务端当前采用的主线阵容，再发 13031。扫荡读取 12742 掉落、13030 次数及背包推送。付费确认后重读次数和价格。远征读 24400／24401，守卫布阵读取 24409 并按 24403 提交位置、英雄 ID 和借将所属角色及区服。
 - H5 筛选依据现有服务端规则判断实际星级，支持已升到五星的英雄及五星模板的觉醒形态。初始英雄为索隆（和之国，70501）。英雄副本的预览合并原 29903／29904／29905 数量为 29905，实际结算以服务端掉落和背包推送为准。现有 `web/src/proto` 字段已覆盖这些流程。

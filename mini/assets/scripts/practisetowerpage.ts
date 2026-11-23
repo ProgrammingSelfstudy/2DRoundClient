@@ -27,7 +27,7 @@ export function practiseLabel(parent: Node, name: string, x: number, y: number, 
   return label;
 }
 
-export async function practiseLoot(parent: Node, count: number, scale: number, preview: (item: DungeonReward) => void, floor = false) {
+export async function practiseLoot(parent: Node, count: number, scale: number, preview: (item: DungeonReward) => void, floor = false, gap = 5) {
   const inventory = await loadInventoryArt();
   const cells = await Promise.all(Array.from({ length: count }, () => buildGoodsCell(parent, inventory, scale)));
   const marks = floor ? await Promise.all(cells.map(async ({ root }) => {
@@ -48,7 +48,7 @@ export async function practiseLoot(parent: Node, count: number, scale: number, p
       if (marks) marks[i].active = earned;
       const [base_id, quantity] = item;
       cell.root.name = `reward_${base_id}`;
-      cell.move(width / 2 + (i - (items.length - 1) / 2) * (119 * scale + 5), height / 2);
+      cell.move(width / 2 + (i - (items.length - 1) / 2) * (119 * scale + gap), height / 2);
       cell.show({ id: 0, base_id, quantity, bind: 1 }, { count: true });
     });
   };

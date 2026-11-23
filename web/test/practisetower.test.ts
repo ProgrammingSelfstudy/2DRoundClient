@@ -73,7 +73,7 @@ test("Cocos clicks the holiday entry, buys a fight, rolls back a loss, then clea
   const actor = { pos: 6, group: 1, owner_id: player.rid, owner_srv_id: player.srv_id, object_type: 2,
     object_id: hero.partner_id, object_bid: hero.bid, object_name: "索隆(和之国)", star: hero.star, lev: hero.lev, hp: 2800n, hp_max: 2800n };
   const plays: { map: number; enemyHP: bigint }[] = [];
-  const { cc, canvas, load, tapCenter, wheel, settle, assertInside, setVisibleHeight } = await cocosFixture({
+  const { cc, canvas, load, tapCenter, wheel, settle, bounds, assertInside, setVisibleHeight } = await cocosFixture({
     ...options, designOrigin: true,
     battleScene(engine, parent, mode, units) {
       assert.equal(mode, "battle");
@@ -192,6 +192,8 @@ test("Cocos clicks the holiday entry, buys a fight, rolls back a loss, then clea
   const training = node("esercise_window"), list = node("scoreView", training);
   node("training_entry_1", training);
   wheel(list, -4000);
+  const egg = findActive(training, "training_entry_smashegg");
+  if (egg) wheel(list, bounds(egg).top - bounds(egg).bottom + 18);
   await settle();
   const card = node("training_entry_practisetower", training);
   assertInside(node("fight_btn", card), list);

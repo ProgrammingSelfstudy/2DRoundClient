@@ -165,7 +165,8 @@ function offerList(viewport: Node, kind: "market" | "points" | "prestige", tree:
   };
 }
 
-async function buyDialog(parent: Node, art: InventoryArt, coins: ReadonlyMap<number, SpriteFrame>, actions: Actions) {
+export async function buildShopBuyDialog(parent: Node, art: InventoryArt, coins: ReadonlyMap<number, SpriteFrame>,
+  actions: Pick<Actions, "buy">, buyCurrency = MARKET) {
   let draft: { section: ShopSection; offer: ShopOffer; count: number; max: number } | undefined;
   const w = await inventoryWindow(parent, layouts.buy, dismiss);
   w.root.name = "confirm_order";
@@ -218,10 +219,10 @@ async function buyDialog(parent: Node, art: InventoryArt, coins: ReadonlyMap<num
   caption(node("max_btn"), "最大");
 
   return {
-    dismiss,
+    root: w.root, dismiss,
     open(section: ShopSection, offer: ShopOffer, max: number) {
       draft = { section, offer, count: 1, max };
-      const verb = section.currencyId === MARKET ? "购买" : "兑换";
+      const verb = section.currencyId === buyCurrency ? "购买" : "兑换";
       setText(node("title_label"), verb, 133);
       setText(node("buy_count_title"), `${verb}数量：`, 115, true);
       setText(node("name"), offer.name, 320, true);
@@ -326,7 +327,7 @@ export async function buildShopPage(parent: Node, actions: Actions) {
       touch(button, () => { camp = i; draw(); });
       return button.getChildByName("select_image")!;
     });
-    const confirm = await buyDialog(root, art, coins, actions);
+    const confirm = await buildShopBuyDialog(root, art, coins, actions);
     const renderMarket = offerList(marketView, "market", marketCell, art, coins, empty, actions, choose);
     const renderPoints = offerList(pointsView, "points", exchangeCell, art, coins, empty, actions, choose);
     const renderPrestige = offerList(prestigeNode("list_panel"), "prestige", exchangeCell, art, coins, empty, actions, choose);
@@ -452,7 +453,7 @@ export async function buildExpeditionShopPage(parent: Node, actions: Actions) {
     coin.setPosition(coin.position.x, coin.position.y + 4);
     coin.getComponent(Sprite)!.spriteFrame = medal;
 
-    const confirm = await buyDialog(root, art, coins, actions);
+    const confirm = await buildShopBuyDialog(root, art, coins, actions);
     const list = viewport(points.byName.get("scrollCon")!, "expedition_goods", 0, 8, 622, 648);
     const renderOffers = offerList(list, "points", exchangeCell, art, coins, empty, actions, (section, offer) => {
       if (!root.active || state.loading || state.loadFailed || state.buying || !state.sections.includes(section)) return;

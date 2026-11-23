@@ -11,6 +11,7 @@ import {
   stoneAttempts, stoneGate, supportKey, type DungeonReward, type StoneKind, type StoneStage,
 } from "./dungeonrules";
 import { expeditionBadge } from "./dungeonwidgets";
+import { endlessAvailable, endlessFeature } from "./endless";
 import { buildExpeditionBox, buildExpeditionGuard, buildExpeditionMap, buildExpeditionModes, buildExpeditionSupport } from "./expeditionpage";
 import { expeditionShopFeature } from "./expeditionshop";
 import { buildFormPanel, type Formation } from "./formpanel";
@@ -18,9 +19,10 @@ import { planesAfkFeature } from "./planesafk";
 import { PLANES_AFK_UI } from "./planesafkdata";
 import { practiseTowerFeature } from "./practisetower";
 import type { Msg } from "./shared/proto/codec";
+import { smasheggFeature } from "./smashegg";
 import { buildTowerStatistics } from "./startowerstatistics";
 
-export type DungeonSection = "dungeons" | "stone" | "expedition" | "practisetower" | "planesafk";
+export type DungeonSection = "dungeons" | "stone" | "expedition" | "practisetower" | "planesafk" | "endless" | "smashegg";
 type Current = () => boolean;
 
 export function dailyDungeonFeature(app: App) {
@@ -28,6 +30,8 @@ export function dailyDungeonFeature(app: App) {
   const battle = dungeonBattle(app);
   const practise = practiseTowerFeature(app);
   const planes = planesAfkFeature(app, resetToTraining);
+  const endless = endlessFeature(app);
+  const egg = smasheggFeature(app);
   const expeditionShop = expeditionShopFeature(app);
   const tap = (fn: () => Promise<unknown>) => attempt(app, fn);
   let generation = 0, pending: number | undefined;
@@ -38,8 +42,7 @@ export function dailyDungeonFeature(app: App) {
   let lastTeam: Msg | undefined;
   const loanIds = new Map<string, number>();
 
-  const page = windows.define("page", async parent => buildTrainingPage(parent, await dungeonArt(), entry => tap(() => openEntry(entry)),
-    practise.entry, hasFile(PLANES_AFK_UI)),
+  const page = windows.define("page", async parent => buildTrainingPage(parent, await dungeonArt(), entry => tap(() => openEntry(entry)), [practise.entry, egg.entry], endlessAvailable, hasFile(PLANES_AFK_UI)),
     w => { w.root.active = false; });
   const daily = windows.define("popup", async parent => buildStonePage(parent, await dungeonArt(), {
     back: resetToTraining,
@@ -96,6 +99,8 @@ export function dailyDungeonFeature(app: App) {
     expeditionShop.close();
     practise.close();
     planes.close();
+    endless.close();
+    egg.close();
     battle.close();
   }
 
@@ -116,6 +121,8 @@ export function dailyDungeonFeature(app: App) {
     menu.render(store.role.lev);
     menu.root.active = true;
     if (next === "practisetower") await practise.open();
+    else if (next === "endless") await endless.open();
+    else if (next === "smashegg") await egg.open();
     else if (next !== "dungeons") {
       const original = art.entries.find(entry => entry.target === (next === "stone" ? 2 : 3));
       if (original) await openEntry(original, next === "planesafk" || next === "expedition" ? next : undefined);
@@ -151,6 +158,7 @@ export function dailyDungeonFeature(app: App) {
 
   async function openEntry(entry: TrainingEntry, third = hasFile(PLANES_AFK_UI) ? "planesafk" : "expedition") {
     if (section !== "dungeons" || pending !== undefined) return;
+    if (entry.target === 1) { await endless.open(); return; }
     if (entry.target !== 2 && entry.target !== 3) { app.toast("暂未开放"); return; }
     if (store.role.lev < entry.level) { app.toast(entry.lock); return; }
     await work(async current => {
@@ -508,7 +516,7 @@ export function dailyDungeonFeature(app: App) {
     if (current()) await view.open(loot, current);
   }
 
-  return { open, close, fighting: () => fighting || practise.fighting() || planes.fighting() };
+  return { open, close, fighting: () => fighting || practise.fighting() || planes.fighting() || endless.fighting() };
 }
 
 function requireSuccess(reply: Msg, fallback: string) {
