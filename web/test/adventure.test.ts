@@ -6,7 +6,7 @@ import { cocosFixture, findActive } from "./fixtures/cocos.mjs";
 
 const releaseDir = process.env.ADVENTURE_RELEASE;
 
-test("空岛冒险 picks its heroes, draws the 5 × 5 floor, opens a guard, plays the quiz and shows the floor result", {
+test("空岛冒险 picks its heroes, draws the 5 × 5 floor, opens a guard, plays the quiz and rock paper scissors and shows the floor result", {
   skip: !releaseDir && "Set ADVENTURE_RELEASE to a release with the sky island overlay",
 }, async context => {
   const { canvas, cc, load, tapAt, tapCenter, settle, assertInside } = await cocosFixture({
@@ -73,6 +73,7 @@ test("空岛冒险 picks its heroes, draws the 5 × 5 floor, opens a guard, play
                 step++;
               }
             }
+            if (room === 3 && action === 1) this.push(20621, { sel_val: 1, ret_val: 3, ret: 1, items: [{ bid: 1, num: 100000, move_to: 0 }] });
             this.push(cmd, { code: 1, msg: "", room_id: room, action });
             return;
           }
@@ -142,6 +143,38 @@ test("空岛冒险 picks its heroes, draws the 5 × 5 floor, opens a guard, play
   assert.ok(notices.includes("还差一道就能全对啦，加油！"), notices.join(" / "));
   const answers = requests.filter(r => r.cmd === 20620 && Number(r.body.room_id) === 2 && Number(r.body.action) === 1);
   assert.deepEqual(answers.map(r => (r.body.ext_list as Msg[])[0].val), [1, 1, 2]);
+
+  // the quiz's rewards (item_exhibition_view) stay up until confirmed
+  await wait(300);
+  await settle();
+  await click("confirm_btn", node("item_exhibition_view"));
+  assert.equal(findActive(canvas, "item_exhibition_view"), undefined);
+
+  // rock paper scissors: a hand first, then a stake (either order, like the original); the line comes before the rewards
+  sock.push(20603, { room_list: [{ id: 3, status: 2, lock: 0, evt_id: 100122, res_id: 3 }] });
+  await settle();
+  await click("container", node("adventure_room_3", grid));
+  const guess = node("adventure_finger_guessing_view");
+  await click("Button_1", guess);
+  assert.equal(requests.filter(r => Number(r.body.room_id) === 3).length, 0);
+  await click("item_button_1", guess);
+  const played = requests.filter(r => r.cmd === 20620 && Number(r.body.room_id) === 3);
+  assert.equal(played.length, 1);
+  assert.deepEqual((played[0].body.ext_list as Msg[]).map(row => [Number(row.type), Number(row.val)]).sort(), [[1, 1], [2, 1]]);
+  await click("Button_2", guess); // picks after sending change nothing
+  assert.equal(requests.filter(r => r.cmd === 20620 && Number(r.body.room_id) === 3).length, 1);
+  await wait(2000);
+  await settle();
+  node("adventure_finger_guessing_view");
+  assert.equal(node("guess_desc", guess).getComponent(cc.Label).string, "愿赌服输，你赢了");
+  await wait(1200);
+  await settle();
+  assert.equal(findActive(canvas, "adventure_finger_guessing_view"), undefined);
+
+  // a reward room's line (12741) as a plain notice
+  sock.push(12741, { msg: "获得<assets=1/><div fontcolor=#289b14>32000</div>" });
+  await wait(50);
+  assert.ok(notices.includes("获得贝里32000"), notices.join(" / "));
 
   // the floor result lists what the floor paid
   sock.push(20606, { items_list: [{ bid: 1, num: 161000 }, { bid: 22, num: 36000 }], vip_buff: 0 });

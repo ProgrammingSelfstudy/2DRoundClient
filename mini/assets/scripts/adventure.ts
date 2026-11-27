@@ -7,11 +7,11 @@ import {
 } from "./adventuredata";
 import { buildAdventureMap } from "./adventurepage";
 import {
-  buildAnswer, buildAnswerStart, buildFloorResult, buildGuess, buildMerchant, buildNpc, buildOtherNpc, buildTreasure,
+  buildAnswer, buildAnswerStart, buildFloorResult, buildGuess, GUESS_CLOSE_DELAY, buildMerchant, buildNpc, buildOtherNpc, buildTreasure,
 } from "./adventureevents";
 import { buildAdventureChallenge, buildAdventureEntry, buildAdventureForm } from "./adventurewindows";
 import { buildBoxRewards, buildIslandShop, buildShotKill, buildUseHp, potionHolding } from "./adventurepotions";
-import { hasFile } from "./cdn";
+import { hasFile, loadJson } from "./cdn";
 import { attempt, type App } from "./app";
 import { Feed, runFight } from "./battleflow";
 import { buildBattleScene } from "./battlescene";
@@ -19,6 +19,8 @@ import { H, W } from "./design";
 import { dungeonPartners } from "./dungeondata";
 import { buildDungeonConfirm, buildDungeonGains, buildDungeonRuleTip, buildDungeonSettlement } from "./dungeonresults";
 import type { PartnerTable } from "./herocell";
+import { itemName } from "./inventorydialog";
+import type { ItemTable } from "./inventorymodel";
 import type { Msg } from "./shared/proto/codec";
 import { blockInput } from "./ui";
 
@@ -84,6 +86,14 @@ export function adventureFeature(app: App, onClose: () => void) {
     const current = visit;
     await (await gains.front()).open(loot as [number, number][], () => visit === current);
   }
+  // the room lines name assets as <assets=bid/>; the item table is in a lazily loaded group, so the line never waits for it
+  let itemTable: ItemTable | undefined, itemLoad: Promise<void> | undefined;
+  const ASSET_NAMES: Record<number, string> = { 1: "贝里", 3: "钻石", 5: "船长经验", 22: "英雄经验" };
+  function gainLine(markup: string) {
+    itemLoad ??= loadJson<ItemTable>("tables/items.json").then(table => { itemTable = table; }, () => { itemLoad = undefined; });
+    return markup.replace(/<assets=(\d+)\s*\/>/g, (_, bid) => itemTable ? itemName(itemTable, Number(bid)) : ASSET_NAMES[Number(bid)] ?? "")
+      .replace(/<[^>]*>/g, "");
+  }
   function closeEvent() { eventView = undefined; challenge = undefined; dialog.hide(); }
   async function eventHost() {
     const host = await dialog.front();
@@ -116,6 +126,8 @@ export function adventureFeature(app: App, onClose: () => void) {
     session.on(20609, msg => { if (visit) { visit.skills = readSkills(msg); paint(); } }),
     session.on(20634, msg => { if (visit) { visit.boxes = msg; paint(); } }),
     session.on(20624, msg => challenge?.hp(Number(msg.hp_per))),
+    // what a room paid (12741 获得<assets=1/>32000 or 获得<div…>name</div>…), shown as a plain line like the original's tip
+    session.on(12741, msg => { const text = visit ? gainLine(String(msg.msg ?? "")) : ""; if (text) app.toast(text); }),
     session.on(20606, msg => { if (visit) void tap(async () => { closeEvent(); await buildFloorResult(await eventHost(), msg, closeEvent); }); }),
     ...[20621, 20623, 20627, 20628, 20630, 20631].map(cmd => session.on(cmd, msg => eventView?.on[cmd]?.(msg))),
   ];
@@ -234,7 +246,7 @@ export function adventureFeature(app: App, onClose: () => void) {
       }
       case EVT.guess: {
         const view = await buildGuess(await eventHost(), art, event, (bet, finger) => tap(() => act(room, 1, [{ type: 2, val: bet }, { type: 1, val: finger }])), closeEvent);
-        eventView = { room: room.id, on: { 20621: msg => { view.result(msg); setTimeout(() => { if (eventView?.room === room.id) finish(msg, ""); }, 1500); } } };
+        eventView = { room: room.id, on: { 20621: msg => { view.result(msg); setTimeout(() => { if (eventView?.room === room.id) finish(msg, ""); }, GUESS_CLOSE_DELAY); } } };
         return;
       }
       case EVT.box: {
@@ -303,7 +315,9 @@ export function adventureFeature(app: App, onClose: () => void) {
   }
 
   async function openShop() {
-    const shop = await buildIslandShop(await eventHost(), id => tap(async () => {
+    const shop = await buildIslandShop(await eventHost(), (id, question) => tap(async () => {
+      if (!question) { app.toast("该物品已被购买"); return; }
+      if (!await (await confirm.front()).open(question)) return;
       const reply = await request(20633, { id });
       if (reply.msg) app.toast(String(reply.msg));
       await shop.update(((await request(20632)).list as Msg[] | undefined) ?? []);

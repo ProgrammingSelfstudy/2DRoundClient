@@ -2,7 +2,7 @@
 // AdventureEvtAnswerWindow), the npcs (AdventureEvtNpcView, AdventureEvtOtherNpcWindow), rock paper scissors
 // (AdventureEvtFighterGuessWindow), the ancient treasure (AdventureEvtBoxWindow), the merchant (AdventureEvtShopView) and the
 // floor result (AdventureFloorResultWindow). Positions are the original Lua's, from the lower left of the parent.
-import { Color, HorizontalTextAlignment, Label, Node, Sprite, VerticalTextAlignment } from "cc";
+import { Color, HorizontalTextAlignment, Label, Node, Sprite, Tween, tween, Vec3, VerticalTextAlignment } from "cc";
 import { ADVENTURE_LAYOUT, rows, type AdventureArt, type AdventureEvent, type AdventureNpcOption, type AdventureRoom } from "./adventuredata";
 import { adventureFrame, adventureImage, adventureSpine } from "./adventurepage";
 import { atlasFrame } from "./cdn";
@@ -199,6 +199,24 @@ export async function buildOtherNpc(parent: Node, art: AdventureArt, event: Adve
 }
 
 // AdventureEvtFighterGuessWindow: 请下注 (the stakes of the event's lose) then 请出拳; 20621 tells the result
+// AdventureEvtFighterGuessWindow: pick a stake and a hand in either order (tapping a pick again drops it), both start
+// dim (setBright(false)) and light up when picked; the guide 请下注 slides next to the hands as 请出拳 once a stake is
+// picked. With both picked it sends 20620. The answer types the line out from 0.8 s and closes with the rewards at 3 s.
+// The two hands (effect 134 = E50082) are not in the recovered package and stay empty.
+const STAKE_FRAMES: [string, string][] = [
+  ["adventure_17.png", "adventure_16.png"], ["adventure_19.png", "adventure_18.png"],
+  ["adventure_13.png", "adventure_12.png"], ["adventure_15.png", "adventure_14.png"],
+];
+const HAND_FRAMES: [string, string] = ["adventure_55.png", "adventure_56.png"];
+export const GUESS_LINE_DELAY = 800, GUESS_CLOSE_DELAY = 3000;
+
+function setBright(node: Node, [bright, dim]: [string, string], on: boolean) {
+  void atlasFrame(ATLAS, on ? bright : dim).then(frame => {
+    const sprite = node.isValid ? node.getComponent(Sprite) : null;
+    if (sprite) sprite.spriteFrame = frame;
+  }, () => {});
+}
+
 export async function buildGuess(parent: Node, art: AdventureArt, event: AdventureEvent, play: (bet: number, finger: number) => void, close: Close) {
   const { root, byName } = await popup(parent, "finger_guessing_view", close);
   const body = byName.get("root")!;
@@ -207,28 +225,66 @@ export async function buildGuess(parent: Node, art: AdventureArt, event: Adventu
   void adventureImage(byName.get("role_bg")!, "bg/bigbg_22.webp");
   const rule = art.const.describe_mora;
   dungeonText(byName.get("desc_label")!, typeof rule === "string" ? rule : "胜利获得2倍奖励,平局获得1倍奖励,失败无奖励", 600);
+  const guideBox = byName.get("guide_container")!;
+  const home = guideBox.position.clone();
+  // the original moves the guide to (123, 425) of the same parent; the layout puts it at (85, 578.39)
+  const aside = new Vec3(home.x + 123 - 85, home.y + 425 - 578.39, home.z);
   const guide = byName.get("guide_label")!.getComponent(Label)!;
   guide.overflow = Label.Overflow.NONE; // the layout's 69px box is narrower than 请下注 at 24px
   guide.string = "请下注";
+  const slide = (to: Vec3, text: string) => {
+    guideBox.active = true;
+    Tween.stopAllByTarget(guideBox);
+    tween(guideBox).to(0.4, { position: to }).call(() => { guide.string = text; }).start();
+  };
   const words = paragraph(body, "guess_desc", event.desc, 240, 880, 340, 24);
   const stakes = event.lose ?? [];
-  let bet = 0;
-  [1, 2, 3, 4].forEach(i => {
-    const button = byName.get(`item_button_${i}`)!;
-    button.active = i <= stakes.length;
-    const label = button.getChildByName("item_label")?.getComponent(Label);
-    if (label && stakes[i - 1]) label.string = moneyText(stakes[i - 1][1]);
-    dungeonTap(button, () => { bet = i; guide.string = "请出拳"; });
-  });
-  [1, 2, 3].forEach(finger => dungeonTap(byName.get(`Button_${finger}`)!, () => {
-    if (!bet) { guide.string = "请下注"; return; }
+  let bet = 0, finger = 0, sent = false;
+  const stakeButtons = [1, 2, 3, 4].map(i => byName.get(`item_button_${i}`)!);
+  const handButtons = [1, 2, 3].map(i => byName.get(`Button_${i}`)!);
+  const send = () => {
+    if (sent || !bet || !finger) return;
+    sent = true;
+    guideBox.active = false;
     play(bet, finger);
-  }));
+  };
+  stakeButtons.forEach((button, index) => {
+    const i = index + 1;
+    button.active = i <= stakes.length;
+    setBright(button, STAKE_FRAMES[index], false);
+    const label = button.getChildByName("item_label")?.getComponent(Label);
+    if (label && stakes[index]) label.string = moneyText(stakes[index][1]);
+    dungeonTap(button, () => {
+      if (sent) return;
+      if (bet) setBright(stakeButtons[bet - 1], STAKE_FRAMES[bet - 1], false);
+      if (bet === i) { bet = 0; slide(home, "请下注"); return; }
+      bet = i;
+      setBright(button, STAKE_FRAMES[index], true);
+      slide(aside, "请出拳");
+      send();
+    });
+  });
+  handButtons.forEach((button, index) => {
+    const i = index + 1;
+    setBright(button, HAND_FRAMES, false);
+    dungeonTap(button, () => {
+      if (sent) return;
+      if (finger) setBright(handButtons[finger - 1], HAND_FRAMES, false);
+      if (finger === i) { finger = 0; return; }
+      finger = i;
+      setBright(button, HAND_FRAMES, true);
+      send();
+    });
+  });
   return {
     root,
     result(msg: Msg) {
       const ret = Number(msg.ret);
-      words.string = ret === 1 ? "愿赌服输，你赢了" : ret === 0 ? "趁你没输，赶紧回去吧" : "小子，回去练练再来";
+      const line = ret === 1 ? "愿赌服输，你赢了" : ret === 0 ? "趁你没输，赶紧回去吧" : "小子，回去练练再来";
+      // showStr: one more character every 0.1 s
+      setTimeout(() => Array.from(line).forEach((_, n) => setTimeout(() => {
+        if (words.isValid) words.string = Array.from(line).slice(0, n + 1).join("");
+      }, 100 * (n + 1))), GUESS_LINE_DELAY);
     },
   };
 }

@@ -133,8 +133,9 @@ export async function buildBoxRewards(parent: Node, art: AdventureArt, msg: Msg 
   return { root };
 }
 
-// AdventureShopWindow: 冒险商城, two goods a row with their price, discount and sold mark
-export async function buildIslandShop(parent: Node, buy: (id: number) => void, close: Close) {
+// AdventureShopWindow: 冒险商城, two goods a row with their price, discount and sold mark. A tap asks first
+// (selectItemHandle: 是否消耗<price>购买<name>x<num>); a sold good only says so (question is empty)
+export async function buildIslandShop(parent: Node, buy: (id: number, question: string) => void, close: Close) {
   const { root, byName } = await popup(parent, "shop_window", close);
   dungeonText(byName.get("win_title")!, "冒险商城", 200);
   dungeonTap(byName.get("close_btn")!, close);
@@ -160,7 +161,8 @@ export async function buildIslandShop(parent: Node, buy: (id: number) => void, c
         const off = Number(good.discount);
         if (off > 0 && off < 10) uiLabel(card, "discount", `${off}折`, -130, 38, 60, 30, 22, new Color(214, 60, 60));
         if (sold) uiLabel(card, "sold", "已售罄", 0, 0, 120, 40, 28, new Color(150, 150, 150));
-        dungeonTap(card, () => { if (!sold) buy(Number(good.id)); });
+        const ask = `是否消耗${price.string}购买${itemName(items.items, bid)}x${Number(good.num)}`;
+        dungeonTap(card, () => buy(Number(good.id), sold ? "" : ask));
       }));
       scroll.resize(Math.ceil(list.length / 2) * 150 + 10);
     },
