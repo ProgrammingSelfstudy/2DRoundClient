@@ -92,7 +92,10 @@ test("砸金蛋 uses its own 历练 card and preserves purchases, reveals, and o
   const menu = node("scoreView", node("esercise_window"));
   wheel(menu, -100000);
   assertInside(node("training_entry_smashegg", menu), menu);
-  wheel(menu, 100);
+  // with the sky island card (the release has its table) the list ends one card later
+  const sky = findActive(menu, "adventure_entry");
+  if (sky) assertInside(sky, menu);
+  wheel(menu, sky ? 100 + 214 * 658 / 687 + 20 : 100);
   assertInside(node("training_entry_practisetower", menu), menu);
   wheel(menu, -100000);
   await click("training_entry_smashegg", menu);

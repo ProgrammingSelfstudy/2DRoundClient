@@ -10,6 +10,7 @@ import {
   buildAnswer, buildAnswerStart, buildFloorResult, buildGuess, buildMerchant, buildNpc, buildOtherNpc, buildTreasure,
 } from "./adventureevents";
 import { buildAdventureChallenge, buildAdventureEntry, buildAdventureForm } from "./adventurewindows";
+import { buildBoxRewards, buildIslandShop, buildShotKill, buildUseHp, potionHolding } from "./adventurepotions";
 import { hasFile } from "./cdn";
 import { attempt, type App } from "./app";
 import { Feed, runFight } from "./battleflow";
@@ -44,10 +45,10 @@ export function adventureFeature(app: App, onClose: () => void) {
       back: () => { if (!fighting) close(); },
       room: room => tap(() => openRoom(room)),
       hero: hero => tap(() => choose(hero)),
-      skill: () => app.toast("药剂暂未开放"),
-      box: () => app.toast("回合宝箱暂未开放"),
-      shop: () => app.toast("冒险商城暂未开放"),
-      buffs: () => app.toast(visit?.boxes ? "暂无属性加成" : "暂无属性加成"),
+      skill: index => tap(() => useSkill(index)),
+      box: (status: number) => tap(() => roundBox(status)),
+      shop: () => tap(openShop),
+      buffs: (node: Node, event: EventTouch) => tap(() => showBuffs(node, event)),
       rules: (node: Node, event: EventTouch) => tap(async () => (await rule.front()).open(art.explain.join("\n"), node, event, 560)),
       rank: () => app.toast("排行暂未开放"),
     });
@@ -152,7 +153,7 @@ export function adventureFeature(app: App, onClose: () => void) {
     const view = await page.front();
     if (serial !== opening || !visit) return;
     view.root.active = true;
-    await Promise.all([request(20602), request(20609), request(20634)]);
+    await Promise.all([request(20602), request(20609), request(20634), request(20601)]);
     paint();
     stopClock();
     clock = setInterval(() => {
@@ -249,6 +250,76 @@ export function adventureFeature(app: App, onClose: () => void) {
       }
     }
     app.toast("该事件暂未开放");
+  }
+
+  // AdventureMainWindow.handleSkillChoose: 1 生命药剂 on a hero, 2 驱魂药剂 on a guard, 3 召唤商人 at once (20607)
+  async function useSkill(index: number) {
+    if (!visit) return;
+    const current = visit, skill = potionHolding(current.skills, index);
+    const use = async (val: number) => {
+      const reply = await request(20607, { skill_id: index, val });
+      if (reply.msg) app.toast(String(reply.msg));
+      if (Number(reply.code) === 1 && index !== 3) closeEvent(); // the summoned merchant's window stays open
+      else if (Number(reply.code) !== 1 && index === 3) closeEvent();
+    };
+    if (index === 1) {
+      if (current.heroes.every(hero => hero.nowHp <= 0)) { app.toast("没有可使用英雄"); return; }
+      await buildUseHp(await eventHost(), current.art, current.partners, current.heroes, skill, id => tap(() => use(id)), closeEvent);
+      eventView = { room: 0, on: {} };
+    } else if (index === 2) {
+      const guards = (await request(20611)).room_list as Msg[] | undefined ?? [];
+      await buildShotKill(await eventHost(), current.art, current.partners, guards, skill, {
+        use: room => tap(() => use(room)),
+        buy: () => tap(async () => { const reply = await request(20636, { num: 1 }); if (reply.msg) app.toast(String(reply.msg)); }),
+        close: closeEvent,
+      });
+      eventView = { room: 0, on: {} };
+    } else {
+      const merchant = await buildMerchant(await eventHost(), id => tap(async () => {
+        const reply = await request(20633, { id });
+        if (reply.msg) app.toast(String(reply.msg));
+        if (Number(reply.code) === 1) await merchant.mark(id);
+      }), closeEvent);
+      eventView = { room: 0, on: { 20631: msg => { if (Number(msg.type) === 2) void merchant.update(msg); } } };
+      await use(0);
+    }
+  }
+
+  // the round box button: take what the kills opened (20635 {id 0}) or look at the boxes
+  async function roundBox(status: number) {
+    if (!visit) return;
+    if (status === 1) {
+      const reply = await request(20635, { id: 0 });
+      if (reply.msg) app.toast(String(reply.msg));
+      return;
+    }
+    const current = visit;
+    await buildBoxRewards(await eventHost(), current.art, current.boxes, id => tap(async () => {
+      const reply = await request(20635, { id });
+      if (reply.msg) app.toast(String(reply.msg));
+      closeEvent();
+    }), closeEvent);
+    eventView = { room: 0, on: {} };
+  }
+
+  async function openShop() {
+    const shop = await buildIslandShop(await eventHost(), id => tap(async () => {
+      const reply = await request(20633, { id });
+      if (reply.msg) app.toast(String(reply.msg));
+      await shop.update(((await request(20632)).list as Msg[] | undefined) ?? []);
+    }), closeEvent);
+    eventView = { room: 0, on: {} };
+    await shop.update(((await request(20632)).list as Msg[] | undefined) ?? []);
+  }
+
+  // 属性加成: the buffs of the round (20601), described by the round-start buff they come from
+  async function showBuffs(node: Node, event: EventTouch) {
+    if (!visit) return;
+    const list = (session.last.get(20601)?.buff_list as Msg[] | undefined) ?? [];
+    if (!list.length) { app.toast("暂无属性加成"); return; }
+    const bids = new Set(list.map(row => Number(row.bid)));
+    const words = Object.values(visit.art.buffs).filter(b => b.buffs.some(([bid]) => bids.has(bid))).map(b => b.desc.replace(/<[^>]+>/g, "").replace(/\s+/g, " "));
+    (await rule.front()).open(words.length ? words.join("\n") : `属性加成 ${list.length} 项`, node, event, 520);
   }
 
   async function act(room: AdventureRoom, action: number, ext: Msg[] = []) {

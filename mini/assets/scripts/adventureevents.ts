@@ -256,9 +256,16 @@ export async function buildMerchant(parent: Node, buy: (id: number) => void, clo
   dungeonText(byName.get("title_label")!, "神秘商人", 160);
   dungeonText(byName.get("desc")!, "限时特贩!珍贵材料不容错过.", 330);
   const items = await loadInventoryArt();
-  return {
+  let last: Msg | undefined;
+  const view = {
     root,
+    // the summoned merchant's 20633 answers without a new list: mark the good bought
+    async mark(id: number) {
+      if (!last) return;
+      await view.update({ ...last, list: rows(last.list).map(good => Number(good.id) === id ? { ...good, is_buy: 1 } : good) });
+    },
     async update(msg: Msg) {
+      last = msg;
       list.removeAllChildren();
       const goods = rows(msg.list);
       const pitch = sizeOf(list).width / Math.max(3, goods.length);
@@ -275,6 +282,7 @@ export async function buildMerchant(parent: Node, buy: (id: number) => void, clo
       }));
     },
   };
+  return view;
 }
 
 // AdventureFloorResultWindow: what the floor left behind paid (20606 items_list), one row each
