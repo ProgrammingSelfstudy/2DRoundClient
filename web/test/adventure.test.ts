@@ -9,7 +9,7 @@ const releaseDir = process.env.ADVENTURE_RELEASE;
 test("空岛冒险 picks its heroes, draws the 5 × 5 floor, opens a guard, plays the quiz and shows the floor result", {
   skip: !releaseDir && "Set ADVENTURE_RELEASE to a release with the sky island overlay",
 }, async context => {
-  const { canvas, cc, load, tapCenter, settle, assertInside } = await cocosFixture({
+  const { canvas, cc, load, tapAt, tapCenter, settle, assertInside } = await cocosFixture({
     engineDir: process.env.COCOS_JS_DIR, typescriptPath: process.env.COCOS_TYPESCRIPT, releaseDir, designOrigin: true,
   });
   const windows = new (load("windows").Windows)(canvas);
@@ -119,7 +119,11 @@ test("空岛冒险 picks its heroes, draws the 5 × 5 floor, opens a guard, play
   node("adventure_challenge_window");
   node("adventure_guard");
   assert.ok(requests.some(r => r.cmd === 20620 && Number(r.body.room_id) === 7 && Number(r.body.action) === 0));
-  await click("background", node("adventure_challenge_window")); // the shade closes it (registerButtonEventListener(background))
+  // the shade around the window closes it (registerButtonEventListener(background)); its centre lies under the body,
+  // which blocks taps, so tap the corner of the screen
+  node("background", node("adventure_challenge_window"));
+  tapAt(10, 10);
+  await settle();
   assert.equal(findActive(canvas, "adventure_challenge_window"), undefined);
 
   // the quiz room revealed by the server (20603): start, three answers, the end line and the window closes
