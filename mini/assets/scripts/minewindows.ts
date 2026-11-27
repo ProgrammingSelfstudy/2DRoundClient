@@ -116,7 +116,7 @@ export async function buildMineWindow(parent: Node, mine: MineArt, me: MineMe, a
   const challenged = at("change_num").getComponent(Label)!;
   const buyCount = buyPanel.getChildByName("label")!.getComponent(Label)!;
   const occupy = rich(bottom, "occupy_count", 20, 340, 0, 20, WHITE);
-  const buyTips = rich(buyPanel, "buy_tips", sizeOf(buyPanel).width * sizeOf(buyPanel).anchorX, -16 + sizeOf(buyPanel).height * sizeOf(buyPanel).anchorY, 0.5, 20, WHITE);
+  const buyTips = rich(buyPanel, "buy_tips", 0, -16, 0.5, 20, WHITE); // cc.p(0, -16) under the panel's left edge
   dungeonTap(at("return_btn"), actions.back);
   dungeonTap(at("explain_btn"), event => actions.rules(at("explain_btn"), event));
   dungeonTap(at("record_btn"), actions.record);
@@ -469,12 +469,14 @@ export async function buildMineLayers(parent: Node, mine: MineArt, floors: numbe
     const produce = mine.floors[String(floor)]?.minProduce?.[0];
     if (produce) {
       const [rate] = mineRate(mine, passId, floor, produce[1]);
+      // desc_1 at (name_x, 28): name_x is the name's place from the item's lower left (21 in the layout)
+      const nameX = node("name").position.x + sizeOf(node("container")).width * sizeOf(node("container")).anchorX;
       const label = uiLabel(node("container"), "min_produce", `最低产出：`, 0, 0, 120, 30, 22, INK);
       label.overflow = Label.Overflow.NONE;
       sizeOf(label.node).setAnchorPoint(0, 0.5);
-      place(label.node, node("name").position.x + 300, 28);
+      place(label.node, nameX, 28);
       label.updateRenderData(true);
-      iconText(node("container"), "min_produce_value", art.items, produce[0], `${rate}/m`, node("name").position.x + 300 + label.node.getComponent(UITransform)!.width, 28, 0, 22, INK);
+      iconText(node("container"), "min_produce_value", art.items, produce[0], `${rate}/m`, nameX + label.node.getComponent(UITransform)!.width, 28, 0, 22, INK);
     }
   }
   scroll.resize(floors.length * 122 + 10);
@@ -544,7 +546,8 @@ export const readMyMines = (msg: Msg): MyMine[] => rows(msg.mine_list).map(row =
 // AdventureMineMyInfoPanel (我的灵矿): a card per mine place (locked ones say how they open), the totals, and the two kinds
 // of miners for the picked mine (雇佣初级 / 高级矿工: more time, paid with primary_loss / senior_loss)
 export async function buildMyMines(parent: Node, mine: MineArt, list: MyMine[], slots: { locked: boolean; text: string }[], passId: number,
-  now: () => number, actions: { go(m: MyMine): void; employ(m: MyMine, type: number): void; record(): void; notify(text: string): void }, close: Close) {
+  now: () => number, actions: { go(m: MyMine): void; employ(m: MyMine, type: number): void; record(): void; notify(text: string): void }, close: Close,
+  keep?: { floor: number; room: number }) {
   const { root, byName } = await popup(parent, "my_info_panel", close);
   root.name = "adventure_mine_my_info_panel";
   const at = (name: string) => byName.get(name)!;
@@ -588,8 +591,7 @@ export async function buildMyMines(parent: Node, mine: MineArt, list: MyMine[], 
         built.root.name = `mine_employ_${kind.type}`;
         place(built.root, 0, sizeOf(employHost).height - (i + 1) * 142 + 2);
         const node = (name: string) => built.byName.get(name)!;
-        void adventureImage(node("icon"), itemIcon(art.items, kind.cost[0]), false);
-        node("icon").getComponent(UITransform)?.setContentSize(40, 40);
+        void adventureImage(node("icon"), itemIcon(art.items, kind.cost[0])); // the layout scales the icon node down
         node("count").getComponent(Label)!.string = moneyText(kind.cost[1]);
         dungeonText(node("name"), kind.name, 300);
         dungeonText(node("desc"), `当前灵矿可采矿时间+${kind.time}分钟`, 360);
@@ -625,8 +627,7 @@ export async function buildMyMines(parent: Node, mine: MineArt, list: MyMine[], 
     node("emplay_count").getComponent(Label)!.string = `+${Math.floor((primaryTime * m.primary + seniorTime * m.senior) / 60 * 10) / 10}h`;
     const hook = row?.hook_items[0];
     if (hook) {
-      void adventureImage(node("item_icon"), itemIcon(art.items, hook[0]), false);
-      node("item_icon").getComponent(UITransform)?.setContentSize(46, 46);
+      void adventureImage(node("item_icon"), itemIcon(art.items, hook[0]));
       node("item_count").getComponent(Label)!.string = `${Math.max(0, mineRate(mine, passId, m.floor, hook[1])[0])}/m`;
     }
     const ends = m.since + (row?.max_time ?? 0) * 60 + m.primary * primaryTime * 60 + m.senior * seniorTime * 60;
@@ -634,13 +635,15 @@ export async function buildMyMines(parent: Node, mine: MineArt, list: MyMine[], 
     clocks.push({ label: clock, m: { ...m, since: ends } });
     dungeonText(node("goto_btn").getChildByName("label")!, "前 往", 100);
     dungeonTap(node("goto_btn"), () => actions.go(m));
-    dungeonTap(node("container"), () => {
+    const pick = () => {
       // E23015 marks the picked card; its miners show below
       picked?.destroy();
       picked = adventureSpine(built.root, "E23015", "action", 0, 0);
       if (picked) place(picked, 93, 106);
       employ(m);
-    });
+    };
+    dungeonTap(node("container"), pick);
+    if (keep && keep.floor === m.floor && keep.room === m.room) pick(); // the card stays picked after hiring
   }
   cards.resize(slots.length * 203);
   const tick = () => clocks.forEach(({ label, m }) => { label.string = mineClock(m.since - now()); });

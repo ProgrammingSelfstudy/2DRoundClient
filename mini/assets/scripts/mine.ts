@@ -54,7 +54,7 @@ export function mineFeature(app: App, host: MineHost) {
       record: () => tap(openRecord),
       layers: () => tap(openLayers),
       goOn: () => tap(goOn),
-      mine: () => tap(openMyMines),
+      mine: () => tap(() => openMyMines()),
       buy: () => tap(() => buy(false)),
       place: spot => tap(() => openPlace(spot)),
       box: (num, node) => tap(() => takeBox(num, node)),
@@ -395,7 +395,7 @@ export function mineFeature(app: App, host: MineHost) {
     }), () => dialog.hide());
   }
 
-  async function openMyMines() {
+  async function openMyMines(keep?: { floor: number; room: number }) {
     const msg = await request(20652);
     const holder = await dialog.front();
     holder.root.removeAllChildren();
@@ -405,11 +405,11 @@ export function mineFeature(app: App, host: MineHost) {
       employ: (m: MyMine, type: number) => tap(async () => {
         const reply = await request(20654, { floor: m.floor, room_id: m.room, type });
         if (reply.msg) app.toast(String(reply.msg));
-        if (Number(reply.code) === 1) await openMyMines();
+        if (Number(reply.code) === 1) await openMyMines({ floor: m.floor, room: m.room });
       }),
       record: () => tap(openRecord),
       notify: app.toast,
-    }, () => dialog.hide());
+    }, () => dialog.hide(), keep);
   }
 
   return {

@@ -109,8 +109,13 @@ export async function buildAdventureMap(parent: Node, art: AdventureArt, partner
   dungeonTap(at("shop"), actions.shop);
   // 水晶秘境: the layout's hidden mine button (the original Lua never shows it) opens the highest mine floor reached, as
   // the city's adventruemine entry does (requestEnterMaxAdventureMine); shown once floor 10 is passed
+  // its layout place is under 冒险商城, so it moves to the free left end of the top bar, sized like 排行 and 玩法说明
   const mineButton = at("mine_btn");
+  mineButton.setParent(top);
+  place(mineButton, 75, 91);
+  mineButton.setScale(0.62, 0.62, 1);
   dungeonText(mineButton.getChildByName("label")!, "水晶秘境", 110);
+  mineButton.getChildByName("label")!.setScale(1.3, 1.3, 1);
   dungeonTap(mineButton, actions.mine);
   dungeonTap(at("buff_container"), event => actions.buffs(at("buff_container"), event));
   const skills = [1, 2, 3].map(index => {
