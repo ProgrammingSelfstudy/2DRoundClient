@@ -8,6 +8,7 @@ import {
 } from "./adventuredata";
 import { atlasFrame, hasFile, spriteFrame } from "./cdn";
 import { dungeonLayout, dungeonTap, dungeonText, dungeonWindow } from "./dungeonwidgets";
+import { maxMineFloor, mineArt } from "./minedata";
 import { heroCellMaker, type PartnerTable } from "./herocell";
 import { place, sizeOf } from "./inventorydialog";
 import { buildPlayerHead } from "./mainpage";
@@ -27,6 +28,7 @@ export interface AdventureMapActions {
   buffs(node: Node, event: EventTouch): void;
   rules(node: Node, event: EventTouch): void;
   rank(): void;
+  mine(): void;
 }
 
 export function adventureFrame(node: Node, frame: Promise<SpriteFrame>, raw = true, dim = false) {
@@ -105,6 +107,16 @@ export async function buildAdventureMap(parent: Node, art: AdventureArt, partner
   dungeonTap(at("explain_btn"), event => actions.rules(at("explain_btn"), event));
   dungeonTap(at("rank_btn"), actions.rank);
   dungeonTap(at("shop"), actions.shop);
+  // 水晶秘境: the layout's hidden mine button (the original Lua never shows it) opens the highest mine floor reached, as
+  // the city's adventruemine entry does (requestEnterMaxAdventureMine); shown once floor 10 is passed
+  // its layout place is under 冒险商城, so it moves to the free left end of the top bar, sized like 排行 and 玩法说明
+  const mineButton = at("mine_btn");
+  mineButton.setParent(top);
+  place(mineButton, 75, 91);
+  mineButton.setScale(0.62, 0.62, 1);
+  dungeonText(mineButton.getChildByName("label")!, "水晶秘境", 110);
+  mineButton.getChildByName("label")!.setScale(1.3, 1.3, 1);
+  dungeonTap(mineButton, actions.mine);
   dungeonTap(at("buff_container"), event => actions.buffs(at("buff_container"), event));
   const skills = [1, 2, 3].map(index => {
     const node = bottom.getChildByName(`buff_${index}`)!;
@@ -209,6 +221,7 @@ export async function buildAdventureMap(parent: Node, art: AdventureArt, partner
     root,
     draw(base: AdventureBase, rooms: Map<number, AdventureRoom>) {
       title.string = floorName(art, base.floor);
+      mineButton.active = maxMineFloor(mineArt(art), base.passId) > 0;
       cells.forEach((cell, i) => { const room = rooms.get(i + 1); if (room) paintCell(cell, room); });
     },
     heroes: paintHeroes,

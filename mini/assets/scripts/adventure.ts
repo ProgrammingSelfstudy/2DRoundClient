@@ -11,6 +11,8 @@ import {
 } from "./adventureevents";
 import { buildAdventureChallenge, buildAdventureEntry, buildAdventureForm } from "./adventurewindows";
 import { buildBoxRewards, buildIslandShop, buildShotKill, buildUseHp, potionHolding } from "./adventurepotions";
+import { mineFeature } from "./mine";
+import { isMineFloor, maxMineFloor, mineArt } from "./minedata";
 import { hasFile, loadJson } from "./cdn";
 import { attempt, type App } from "./app";
 import { Feed, runFight } from "./battleflow";
@@ -53,6 +55,10 @@ export function adventureFeature(app: App, onClose: () => void) {
       buffs: (node: Node, event: EventTouch) => tap(() => showBuffs(node, event)),
       rules: (node: Node, event: EventTouch) => tap(async () => (await rule.front()).open(art.explain.join("\n"), node, event, 560)),
       rank: () => app.toast("排行暂未开放"),
+      mine: () => tap(async () => {
+        const floor = visit?.base ? maxMineFloor(mineArt(art), visit.base.passId) : 0;
+        if (floor) await crystal.open(floor, { effect: true });
+      }),
     });
   }, window => window.root.active = false);
   const form = windows.define("popup", async parent => {
@@ -67,6 +73,21 @@ export function adventureFeature(app: App, onClose: () => void) {
     parent.addChild(root);
     return { root };
   }, window => window.root.removeAllChildren());
+  // 水晶秘境: on a mine floor the mine window stands in for the rooms; 继续冒险 there takes the door (20620 {13, 1})
+  const crystal = mineFeature(app, {
+    art: () => visit?.art,
+    partners: () => visit?.partners,
+    base: () => visit?.base,
+    now,
+    goOn: async () => {
+      if (!visit) return false;
+      const reply = await request(20620, { room_id: DOOR_ROOM, action: 1, ext_list: [] });
+      if (Number(reply.code) !== 2) { if (reply.msg) app.toast(String(reply.msg)); return false; }
+      await showMap(opening);
+      return true;
+    },
+    leave: () => close(),
+  });
   const rule = windows.define("popup", buildDungeonRuleTip, window => { window.root.active = false; });
   const confirm = windows.define("popup", buildDungeonConfirm, window => window.close());
   const won = windows.define("popup", parent => buildDungeonSettlement(parent, true), window => window.close());
@@ -114,7 +135,16 @@ export function adventureFeature(app: App, onClose: () => void) {
   syncClock(session.last.get(1169));
   const stops = [
     session.on(1169, syncClock),
-    session.on(20600, msg => { if (visit) { visit.base = readBase(msg); paint(); } }),
+    session.on(20600, msg => {
+      if (!visit) return;
+      visit.base = readBase(msg);
+      if (isMineFloor(mineArt(visit.art), visit.base.floor) && page.ready()?.root.activeInHierarchy) {
+        page.ready()!.root.active = false; // the door led to a mine floor: the mine window takes its place
+        void tap(() => crystal.open(visit!.base!.floor, { asFloor: true, effect: true }));
+        return;
+      }
+      paint();
+    }),
     session.on(20602, msg => { if (visit) { visit.rooms = readRooms(msg); visit.revision++; paint(); } }),
     session.on(20603, msg => { if (visit) { visit.rooms = mergeRooms(visit.rooms, msg); visit.revision++; paint(); } }),
     session.on(20604, msg => {
@@ -162,6 +192,11 @@ export function adventureFeature(app: App, onClose: () => void) {
   }
 
   async function showMap(serial: number) {
+    if (visit?.base && isMineFloor(mineArt(visit.art), visit.base.floor)) {
+      page.hide();
+      await crystal.open(visit.base.floor, { asFloor: true, effect: true });
+      return;
+    }
     const view = await page.front();
     if (serial !== opening || !visit) return;
     view.root.active = true;
@@ -177,6 +212,7 @@ export function adventureFeature(app: App, onClose: () => void) {
   function close(notify = true) {
     opening++;
     stopClock();
+    crystal.close();
     page.hide();
     form.hide();
     dialog.hide();
@@ -405,7 +441,7 @@ export function adventureFeature(app: App, onClose: () => void) {
   }
 
   return {
-    open, close, fighting: () => fighting, doorRoom: DOOR_ROOM,
+    open, close, fighting: () => fighting || crystal.fighting(), doorRoom: DOOR_ROOM,
     async entry(parent: Node) {
       if (!hasFile(ADVENTURE_UI)) return undefined;
       return buildAdventureEntry(parent, await adventureArt(), store.role.lev, () => tap(open));
