@@ -16,6 +16,7 @@ import { buildExpeditionBox, buildExpeditionGuard, buildExpeditionMap, buildExpe
 import { expeditionShopFeature } from "./expeditionshop";
 import { buildFormPanel, type Formation } from "./formpanel";
 import { planesAfkFeature } from "./planesafk";
+import { adventureFeature } from "./adventure";
 import { PLANES_AFK_UI } from "./planesafkdata";
 import { practiseTowerFeature } from "./practisetower";
 import type { Msg } from "./shared/proto/codec";
@@ -30,6 +31,7 @@ export function dailyDungeonFeature(app: App) {
   const battle = dungeonBattle(app);
   const practise = practiseTowerFeature(app);
   const planes = planesAfkFeature(app, resetToTraining);
+  const sky = adventureFeature(app, resetToTraining);
   const endless = endlessFeature(app);
   const egg = smasheggFeature(app);
   const expeditionShop = expeditionShopFeature(app);
@@ -42,7 +44,7 @@ export function dailyDungeonFeature(app: App) {
   let lastTeam: Msg | undefined;
   const loanIds = new Map<string, number>();
 
-  const page = windows.define("page", async parent => buildTrainingPage(parent, await dungeonArt(), entry => tap(() => openEntry(entry)), [practise.entry, egg.entry], endlessAvailable, hasFile(PLANES_AFK_UI)),
+  const page = windows.define("page", async parent => buildTrainingPage(parent, await dungeonArt(), entry => tap(() => openEntry(entry)), [practise.entry, egg.entry, sky.entry], endlessAvailable, hasFile(PLANES_AFK_UI)),
     w => { w.root.active = false; });
   const daily = windows.define("popup", async parent => buildStonePage(parent, await dungeonArt(), {
     back: resetToTraining,
@@ -101,6 +103,7 @@ export function dailyDungeonFeature(app: App) {
     planes.close();
     endless.close();
     egg.close();
+    sky.close(false);
     battle.close();
   }
 
@@ -516,7 +519,7 @@ export function dailyDungeonFeature(app: App) {
     if (current()) await view.open(loot, current);
   }
 
-  return { open, close, fighting: () => fighting || practise.fighting() || planes.fighting() || endless.fighting() };
+  return { open, close, fighting: () => fighting || practise.fighting() || planes.fighting() || endless.fighting() || sky.fighting() };
 }
 
 function requireSuccess(reply: Msg, fallback: string) {
