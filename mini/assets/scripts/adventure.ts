@@ -6,6 +6,9 @@ import {
   ADVENTURE_COMBAT, type AdventureArt, type AdventureBase, type AdventureHero, type AdventureRoom, type AdventureSkill,
 } from "./adventuredata";
 import { buildAdventureMap } from "./adventurepage";
+import {
+  buildAnswer, buildAnswerStart, buildFloorResult, buildGuess, buildMerchant, buildNpc, buildOtherNpc, buildTreasure,
+} from "./adventureevents";
 import { buildAdventureChallenge, buildAdventureEntry, buildAdventureForm } from "./adventurewindows";
 import { hasFile } from "./cdn";
 import { attempt, type App } from "./app";
@@ -13,7 +16,7 @@ import { Feed, runFight } from "./battleflow";
 import { buildBattleScene } from "./battlescene";
 import { H, W } from "./design";
 import { dungeonPartners } from "./dungeondata";
-import { buildDungeonConfirm, buildDungeonRuleTip, buildDungeonSettlement } from "./dungeonresults";
+import { buildDungeonConfirm, buildDungeonGains, buildDungeonRuleTip, buildDungeonSettlement } from "./dungeonresults";
 import type { PartnerTable } from "./herocell";
 import type { Msg } from "./shared/proto/codec";
 import { blockInput } from "./ui";
@@ -71,6 +74,21 @@ export function adventureFeature(app: App, onClose: () => void) {
     return scene;
   }, scene => { scene.stop(); scene.show(false); });
   let challenge: Awaited<ReturnType<typeof buildAdventureChallenge>> | undefined;
+  // the event window open now and what it does with the server's answers (controller handle20621/20623/20627/20628/20630/20631)
+  let eventView: { room: number; on: Partial<Record<number, (msg: Msg) => void>> } | undefined;
+  const gains = windows.define("popup", buildDungeonGains, window => window.close());
+  async function showGains(items: unknown) {
+    const loot = ((items as Msg[] | undefined) ?? []).map(row => [Number(row.bid), Number(row.num)] as const).filter(([bid, num]) => bid > 0 && num > 0);
+    if (!loot.length || !visit) return;
+    const current = visit;
+    await (await gains.front()).open(loot as [number, number][], () => visit === current);
+  }
+  function closeEvent() { eventView = undefined; challenge = undefined; dialog.hide(); }
+  async function eventHost() {
+    const host = await dialog.front();
+    host.root.removeAllChildren();
+    return host.root;
+  }
 
   function paint() {
     const view = page.ready();
@@ -97,7 +115,8 @@ export function adventureFeature(app: App, onClose: () => void) {
     session.on(20609, msg => { if (visit) { visit.skills = readSkills(msg); paint(); } }),
     session.on(20634, msg => { if (visit) { visit.boxes = msg; paint(); } }),
     session.on(20624, msg => challenge?.hp(Number(msg.hp_per))),
-    session.on(20606, msg => { if (visit) app.toast(`本层收获 ${(msg.items_list as Msg[] | undefined)?.length ?? 0} 种奖励`); }),
+    session.on(20606, msg => { if (visit) void tap(async () => { closeEvent(); await buildFloorResult(await eventHost(), msg, closeEvent); }); }),
+    ...[20621, 20623, 20627, 20628, 20630, 20631].map(cmd => session.on(cmd, msg => eventView?.on[cmd]?.(msg))),
   ];
   windows.layer("popup").once(Node.EventType.NODE_DESTROYED, () => { stops.forEach(stop => stop()); stopClock(); });
 
@@ -169,12 +188,65 @@ export function adventureFeature(app: App, onClose: () => void) {
     if (room.status === ROOM.canOpen || !event) return;
     if (room.status === ROOM.over) {
       if (event.evt_type === EVT.next) await nextFloor(room);
+      else if (event.evt_type === EVT.shop) await openEvent(room, event);
       return;
     }
     if (isMonster(event.evt_type)) { await openChallenge(room); return; }
     if (event.evt_type === EVT.effect || event.evt_type === EVT.buff || event.evt_type === EVT.skill) {
       await act(room, 1, [{ type: 4, val: 1 }]);
       return;
+    }
+    await openEvent(room, event);
+  }
+
+  // AdventureController.openWindowByConfig for the events with a window of their own
+  async function openEvent(room: AdventureRoom, event: NonNullable<ReturnType<typeof eventOf>>) {
+    if (!visit) return;
+    const art = visit.art;
+    const finish = (msg: Msg, text = String(msg.msg ?? "")) => {
+      closeEvent();
+      if (text) app.toast(text);
+      void showGains(msg.items);
+    };
+    switch (event.evt_type) {
+      case EVT.answer: {
+        await buildAnswerStart(await eventHost(), event, () => tap(async () => {
+          const view = await buildAnswer(await eventHost(), art, index => tap(() => act(room, 1, [{ type: 1, val: index }])), closeEvent);
+          eventView = { room: room.id, on: { 20623: msg => void view.update(msg).then(() => {
+            if (Number(msg.ret) !== 0 && Number(msg.bid) === 0 && eventView?.room === room.id) {
+              closeEvent();
+              if (msg.ret_msg) app.toast(String(msg.ret_msg));
+              void showGains(msg.ret_items);
+            }
+          }) } };
+          await act(room, 0);
+        }), closeEvent);
+        return;
+      }
+      case EVT.npc: case EVT.npcTalk: {
+        const pick = (index: number) => tap(() => act(room, 1, [{ type: 1, val: index }]));
+        const view = event.evt_type === EVT.npc ? await buildNpc(await eventHost(), art, pick, closeEvent)
+          : await buildOtherNpc(await eventHost(), art, event, pick, closeEvent);
+        eventView = { room: room.id, on: { 20627: msg => view.update(msg), 20628: msg => finish(msg) } };
+        await act(room, 0);
+        return;
+      }
+      case EVT.guess: {
+        const view = await buildGuess(await eventHost(), art, event, (bet, finger) => tap(() => act(room, 1, [{ type: 2, val: bet }, { type: 1, val: finger }])), closeEvent);
+        eventView = { room: room.id, on: { 20621: msg => { view.result(msg); setTimeout(() => { if (eventView?.room === room.id) finish(msg, ""); }, 1500); } } };
+        return;
+      }
+      case EVT.box: {
+        await buildTreasure(await eventHost(), event, () => tap(() => act(room, 1, [{ type: 1, val: 0 }])), closeEvent);
+        eventView = { room: room.id, on: { 20630: msg => finish(msg, "") } };
+        return;
+      }
+      case EVT.shop: {
+        const view = await buildMerchant(await eventHost(), id => tap(() => act(room, 1, [{ type: 1, val: id }])), closeEvent);
+        eventView = { room: room.id, on: { 20631: msg => { if (Number(msg.type) === 1) void view.update(msg); } } };
+        await act(room, 0);
+        return;
+      }
     }
     app.toast("该事件暂未开放");
   }
@@ -187,7 +259,9 @@ export function adventureFeature(app: App, onClose: () => void) {
 
   async function nextFloor(room: AdventureRoom) {
     if (!visit) return;
-    const unexplored = [...visit.rooms.values()].some(r => r.status === ROOM.canOpen || r.status === ROOM.open);
+    // gotoNextFloor: a room seen but not yet opened (status can_open) may hold a reward. Array.from: the release build turns a spread
+    // of an iterator into [].concat(iterator)
+    const unexplored = Array.from(visit.rooms.values()).some(r => r.status === ROOM.canOpen);
     const sure = await (await confirm.front()).open(unexplored ? "本层还有未探索区域，此时进入下一层可能会错过事件奖励，是否继续？"
       : "进入下一层后，将无法返回该层，是否进入？");
     if (sure) await act(room, 1);
@@ -203,7 +277,7 @@ export function adventureFeature(app: App, onClose: () => void) {
     challenge = await buildAdventureChallenge(host.root, current.art, current.partners, room, current.heroes, current.selected, {
       select: hero => tap(() => choose(hero)),
       fight: () => tap(() => fight(room)),
-      close: () => { challenge = undefined; dialog.hide(); },
+      close: closeEvent,
     });
     await act(room, 0);
   }

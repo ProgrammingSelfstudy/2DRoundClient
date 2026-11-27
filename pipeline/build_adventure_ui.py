@@ -40,6 +40,8 @@ def inputs(lua):
     layouts.append("adventureactivity/adventureactivity_item.csb")  # the H5 entry card in 海贼试炼 (the original's 冒险 list item)
     resources = [f"resource/adventure/{name}.plist" for name in ("adventure", "adventurewindow")]
     resources.append("resource/adventureactivity/adventureactivity.plist")
+    # the pictures the event windows load in Lua: npc (18, 45), quiz (25, 47), rock paper scissors (21, 22)
+    resources += [f"resource/bigbg/bigbg_{n}.png" for n in (18, 21, 22, 25, 45, 47)]
     resources += [f"resource/adventure/img/{n}.png" for n in range(1, 29)]
     pictures = sorted({res[1] for e in events.values() for res in (e.get("res_id") or []) if res[0] == 1})
     resources += [f"resource/adventure/evt/{name}.png" for name in pictures]
