@@ -4,7 +4,8 @@ import { itemIcon, place, sizeOf } from "./inventorydialog";
 import { GREEN, uiItem } from "./moduleui";
 import { socialScroll } from "./socialstyle";
 import { spineNode } from "./spine";
-import { careers, moneyText, numberText, type GuildSkills, type SkillStep } from "./guildmodel";
+import { careers, type GuildSkills, type SkillStep } from "./guildmodel";
+import { moneyText, numberText } from "./money";
 import type { GuildContext, GuildPageApi } from "./guildpage";
 import { button, captionAt, fitGuildBackdrop, guildWindow, image, listItems, part, SKILL, text } from "./guildwidgets";
 

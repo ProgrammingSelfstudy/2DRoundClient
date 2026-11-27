@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decode, encode } from "../src/proto/codec.ts";
 import { recv, send } from "../src/proto/schema.ts";
-import { H5_GUILD_VIEW, bossActions, donationState, guildForm, guildIdentity, joinOffer, memberActions, moneyText, type GuildBoss, type Player } from "../../mini/assets/scripts/guildmodel.ts";
+import { H5_GUILD_VIEW, bossActions, donationState, guildForm, guildIdentity, joinOffer, memberActions, type GuildBoss, type Player } from "../../mini/assets/scripts/guildmodel.ts";
+import { moneyText } from "../../mini/assets/scripts/money.ts";
 
 const player: Player = { level: 20, power: 52000, vip: 2, coin: 24000, gold: 100, contribution: 90 };
 const guild = { gid: 19, gsrv_id: "symlf_1", members_num: 3, members_max: 15, apply_type: 1, apply_lev: 18, apply_power: 50000, is_apply: 0 };

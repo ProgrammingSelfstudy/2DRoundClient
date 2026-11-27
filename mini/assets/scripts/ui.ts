@@ -19,6 +19,7 @@ export interface LNode {
   fill?: number[];
   textStyle?: { size: number; color: number[]; outline?: [number[], number] };
   visible?: boolean; // only present as false: a node the layout hides until the Lua shows it
+  flip?: number[]; // [x, y] 0/1, only present when the original mirrors the node's picture
   children: LNode[];
 }
 export interface Built { root: Node; byName: Map<string, Node> }
@@ -102,7 +103,20 @@ async function make(n: LNode, p: LNode | null, layer: number, byName: Map<string
       break; // Node: a container
   }
   for (const c of n.children) node.addChild(await make(c, n, layer, byName, opts));
+  if (n.flip) mirror(node, n.flip);
   return node;
+}
+
+// The original's flipX/flipY (csb_tree "flip") mirror only the node's own picture. A negative scale in Creator also mirrors the
+// children, so each child is mirrored back: its position about the parent's anchor and its own scale. Module code written before
+// flips were exported sets the same negative scale again (setScale(-1, ...) or -Math.abs), which changes nothing.
+function mirror(node: Node, [flipX, flipY]: number[]) {
+  const x = flipX ? -1 : 1, y = flipY ? -1 : 1;
+  node.setScale(node.scale.x * x, node.scale.y * y, 1);
+  node.children.forEach(child => {
+    child.setPosition(child.position.x * x, child.position.y * y, child.position.z);
+    child.setScale(child.scale.x * x, child.scale.y * y, child.scale.z);
+  });
 }
 
 const rgba = ([red, green, blue, alpha]: number[]) => new Color(red, green, blue, alpha);

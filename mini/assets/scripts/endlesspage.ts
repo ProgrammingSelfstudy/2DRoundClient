@@ -58,7 +58,7 @@ export async function buildEndlessPage(parent: Node, art: EndlessArt, actions: A
     dungeonText(get("rank_desc_label"), "闯关排行榜", 212);
     dungeonText(get("my_title"), "我的排名:", 102);
     dungeonText(get("round_desc_label"), "个人记录", 90);
-    dungeonText(get("can_reward_label"), "已获日常结算奖励", 245);
+    dungeonText(get("can_reward_label"), "（已获所有日常结算奖励）", 275); // original text and width; its full-width "（" absorbs the -10.71 left offset
     const rankLines = [1, 2, 3].map((rank, row) => labelIn(get("rank_container"), `endless_top_${rank}`,
       142, 176 - 51 * row, 226, "", 22, Color.WHITE));
     return {

@@ -229,6 +229,11 @@ export async function buildCampLesson(parent: Node, art: CampArt, table: Partner
 export async function buildCampTips(parent: Node) {
   const { root, byName } = await dungeonWindow(parent, CAMP_LAYOUT + "tips_view", true, () => { root.active = false; });
   const at = nodeAt(byName), host = at("scroll_view"), scroll = dungeonScroll(host);
+  // the paper and the instructor are standalone pictures (no atlas), which buildLayout leaves to the module; the layout starts
+  // both at scale 0.01 for the .csb open timeline, which H5 does not play, so they take its end state
+  await Promise.all([dungeonImage(at("container"), "bg/bigbg_94.webp"), dungeonImage(at("Image_2"), "bg/bigbg_93.webp")]);
+  at("container").setScale(1, 1, 1);
+  at("Image_2").setScale(1, 1, 1);
   const { width } = sizeOf(host);
   dungeonTap(at("Image_1"), () => { root.active = false; });
   let version = 0;

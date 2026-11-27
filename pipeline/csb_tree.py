@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dump the whole node tree of a .csb as JSON: what a UI has to be rebuilt from. Read-only. Layout of the file: see csb.py.
 
-Per node: class, name, pos, scale, anchor, size (WidgetOptions slots 7, 8, 9, 11), visible (slot 4, only when false), resources (any ResourceData table of the options),
+Per node: class, name, pos, scale, anchor, size (WidgetOptions slots 7, 8, 9, 11), visible (slot 4, only when false), flip ([x, y] from slots 12, 13, only when set), resources (any ResourceData table of the options),
 strings (any plain string field of the options, e.g. the text of a Text node), s9 (nine-slice: capInsets x,y,w,h = the stretchable middle
 rectangle, the size it is stretched to, and whether it is on; ImageView slots 2/3/4, Button slots 9/10/11) and children. Positions are in the parent's own space with
 its bottom-left as origin, as Cocos Studio writes them.
@@ -26,6 +26,13 @@ def color(b, field):
     return [red, green, blue, alpha]
 
 
+def flips(b, wt):
+    """WidgetOptions flipX/flipY (slots 12, 13): [x, y] as 0/1 when either is set, else None. A flipped node is mirrored on top of its scale."""
+    x, y = (b.field(wt, slot) for slot in (12, 13))
+    x, y = int(x is not None and b.b[x] != 0), int(y is not None and b.b[y] != 0)
+    return [x, y] if x or y else None
+
+
 def node(b, t, styles=False):
     cn = b.string(b.field(t, 0))
     n = {"class": cn, "name": "", "pos": None, "scale": None, "anchor": None, "size": None, "res": [], "strings": [], "s9": None, "children": []}
@@ -44,6 +51,9 @@ def node(b, t, styles=False):
                 for key, slot in (("pos", 7), ("scale", 8), ("anchor", 9), ("size", 11)):
                     v = pair(b, wt, slot)
                     n[key] = [round(v[0], 2), round(v[1], 2)] if v else None
+                flip = flips(b, wt)
+                if flip:
+                    n["flip"] = flip
                 if styles:
                     rotation = pair(b, wt, 2)
                     if rotation and rotation[0] == rotation[1] and rotation[0]:

@@ -91,16 +91,6 @@ export const careers = [[3, "战士"], [2, "法师"], [4, "坦克"], [5, "辅助
 export const int = (value: unknown) => Number(value ?? 0);
 export const str = (value: unknown) => String(value ?? "");
 export const rows = (value: Msg[string] | undefined): Msg[] => Array.isArray(value) ? value : [];
-export const numberText = (value: number): string => value.toLocaleString("zh-CN");
-// MoneyTool.GetMoneyString in the original Lua.
-export function moneyText(value: number): string {
-  if (value < 100_000) return numberText(value);
-  if (value < 100_000_000) return `${numberText(Math.floor(value / 10_000))}万`;
-  const millions = Math.floor(value / 1_000_000);
-  const units = Math.floor(millions / 100), remainder = millions % 100;
-  const fraction = units < 100 && remainder > 0 ? `.${Math.floor(remainder / 10)}` : "";
-  return `${numberText(units)}${fraction}亿`;
-}
 export const postName = (post: number) => ({ 1: "会长", 2: "副会长", 3: "成员" })[post] ?? "";
 export const manager = (post: number) => post === 1 || post === 2;
 

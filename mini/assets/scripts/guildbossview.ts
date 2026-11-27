@@ -6,7 +6,8 @@ import { uiItem, WHITE } from "./moduleui";
 import { art, at, playerHead, socialScroll } from "./socialstyle";
 import { spineNode } from "./spine";
 import type { Msg } from "./shared/proto/codec";
-import { bossActions, int, isH5GuildHero, numberText, rows, str, type Amount, type GuildArt, type GuildBoss } from "./guildmodel";
+import { bossActions, int, isH5GuildHero, rows, str, type Amount, type GuildArt, type GuildBoss } from "./guildmodel";
+import { numberText } from "./money";
 import type { GuildContext, GuildPageApi } from "./guildpage";
 import { amountAt, BOSS, button, buttonOutline, captionAt, COMMON, gauge, guildLayout, guildRows, guildWindow,
   image, listItems, looseArt, part, text } from "./guildwidgets";

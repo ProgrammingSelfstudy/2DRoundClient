@@ -183,7 +183,6 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
           app.windows.layer("full").getChildByName("star_tower_page")?.activeInHierarchy ||
           app.windows.layer("popup").getChildByName("shop_page")?.activeInHierarchy ||
           app.windows.layer("popup").getChildByName("formation_panel")?.activeInHierarchy),
-        isGameOverlayOpen: () => ["popup", "full"].some(layer => app.windows.layer(layer as "popup" | "full").children.some(n => n.activeInHierarchy)),
         snapshot: () => log.snapshot(),
         submit: submitFeedback,
         draftKey: `2dround.feedback.${role.srv_id}.${role.rid}`,

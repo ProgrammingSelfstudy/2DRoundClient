@@ -6,7 +6,6 @@ interface FeedbackOptions {
   snapshot(): string;
   submit(title: string, content: string, operationLog: string): Promise<FeedbackResult>;
   draftKey: string;
-  isGameOverlayOpen?(): boolean;
   hideTrigger?(): boolean;
 }
 
@@ -56,16 +55,28 @@ const style = `
 .round-feedback :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .round-feedback .feedback-trigger {
   position: absolute;
-  top: max(calc(env(safe-area-inset-top) + 190px), 28vh);
-  right: max(calc(env(safe-area-inset-right) + 8px), calc((100vw - 56.25vh) / 2 + 8px));
+  left: 0;
+  top: 45%;
   pointer-events: auto;
   min-width: 52px;
   padding: 6px 8px;
   font-size: 15px;
   background: var(--paper);
-  touch-action: manipulation;
+  touch-action: none;
 }
-.round-feedback[data-game-overlay="true"] .feedback-trigger { top: calc(env(safe-area-inset-top) + 80px); }
+/* No gutter beside the game column (phone): a narrow tab on the left edge, dragged up or down. */
+.round-feedback[data-dock="edge"] .feedback-trigger {
+  min-width: 0;
+  min-height: 0;
+  width: 26px;
+  padding: 8px 3px;
+  font-size: 13px;
+  line-height: 1.15;
+  writing-mode: vertical-rl;
+  border-left: none;
+  border-radius: 0 8px 8px 0;
+  opacity: 0.85;
+}
 .round-feedback dialog {
   --pad-top: max(14px, env(safe-area-inset-top));
   --pad-bottom: max(14px, env(safe-area-inset-bottom));
@@ -408,10 +419,74 @@ export function mountFeedback(options: FeedbackOptions): () => void {
   viewport?.addEventListener("scroll", refreshViewport);
   window.addEventListener("resize", refreshViewport);
 
-  const updateTriggerPosition = () => {
-    root.dataset.gameOverlay = String(options.isGameOverlayOpen?.() ?? false);
-    trigger.hidden = options.hideTrigger?.() ?? false;
+  // The trigger must never cover game UI: the original windows keep their close and back
+  // buttons along the top and the edges of the game column. With room beside the column
+  // (desktop) it sits in that gutter; otherwise it is a narrow left-edge tab the player drags.
+  const edgeKey = "2dround.feedback.edgeTop";
+  let edgeTop = 0.45;
+  try {
+    const saved = Number(localStorage.getItem(edgeKey));
+    if (saved > 0 && saved < 1) edgeTop = saved;
+  } catch { /* storage unavailable: keep the default */ }
+  const clampEdge = (fraction: number) => {
+    const height = window.innerHeight || 1;
+    const top = Math.min(Math.max(fraction * height, 56), height - 150); // keep clear of the bottom tab bar
+    return Math.max(top, 0);
   };
+  // The canvas fills the page; the 720×1280 design is drawn inside it fitted to the height (dark bars at the sides) or, on a
+  // screen narrower than 9:16, to the width.
+  const gameColumn = () => {
+    const canvas = document.getElementById("GameCanvas") ?? document.querySelector("canvas");
+    const box = canvas?.getBoundingClientRect();
+    const rect = box && box.width > 0 ? box : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    const width = Math.min(rect.width, rect.height * 9 / 16);
+    return new DOMRect(rect.left + (rect.width - width) / 2, rect.top, width, rect.height);
+  };
+  const GUTTER = 68;
+  const updateTriggerPosition = () => {
+    trigger.hidden = options.hideTrigger?.() ?? false;
+    const column = gameColumn();
+    if (window.innerWidth - column.right >= GUTTER) {
+      root.dataset.dock = "gutter";
+      trigger.style.left = `${Math.round(column.right + 8)}px`;
+      trigger.style.top = `${Math.round(Math.max(column.top, 0) + 80)}px`;
+    } else {
+      root.dataset.dock = "edge";
+      trigger.style.left = `${Math.round(Math.max(column.left, 0))}px`;
+      trigger.style.top = `${Math.round(clampEdge(edgeTop))}px`;
+    }
+  };
+  let drag: { pointer: number; startY: number; startTop: number; moved: boolean } | undefined;
+  let swallowClick = false;
+  trigger.addEventListener("pointerdown", event => {
+    if (root.dataset.dock !== "edge") return;
+    drag = { pointer: event.pointerId, startY: event.clientY, startTop: clampEdge(edgeTop), moved: false };
+    trigger.setPointerCapture?.(event.pointerId);
+  });
+  trigger.addEventListener("pointermove", event => {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.abs(dy) < 6) return;
+    drag.moved = true;
+    edgeTop = (drag.startTop + dy) / (window.innerHeight || 1);
+    trigger.style.top = `${Math.round(clampEdge(edgeTop))}px`;
+  });
+  const endDrag = (event: PointerEvent) => {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    if (drag.moved) {
+      swallowClick = true;
+      edgeTop = clampEdge(edgeTop) / (window.innerHeight || 1);
+      try { localStorage.setItem(edgeKey, String(edgeTop)); } catch { /* position is a convenience only */ }
+    }
+    drag = undefined;
+  };
+  trigger.addEventListener("pointerup", endDrag);
+  trigger.addEventListener("pointercancel", endDrag);
+  trigger.addEventListener("click", event => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    event.stopImmediatePropagation();
+  }, { capture: true });
   updateTriggerPosition();
   const triggerTimer = setInterval(updateTriggerPosition, 250);
   const dispose = () => {

@@ -25,6 +25,18 @@ printf 'Creator exit %s\n' "$creator_exit"
 
 ## 准备发布包
 
+### 补原版翻转（2026-11-27）
+
+原版 CSB 的 flipX/flipY（WidgetOptions 第 12、13 槽）以前没有导出，102 个 CSB 的 163 个节点因此画反（如无尽试炼左侧幕布、页签按钮的半边图）。`pipeline/csb_tree.py` 现在只在设了翻转时写 `"flip": [x, y]`，`ui.ts` 的 `buildLayout` 按它把节点缩放取反、子节点再镜像回来（cocos2d-x 的翻转只翻自身图片）。旧包里的布局用补丁补上：
+
+```sh
+python3 -B pipeline/apply_csb_flips.py "$asset_root/source/restored-source" "$asset_root/reports" "$base" "$work/flips"
+mkdir -p "$work/empty-tables"
+python3 -B pipeline/apply_release_overlay.py "$base" "$work/flips" "$work/empty-tables" "$out" --version "$version"
+```
+
+以 `h5-20261125-75f9445` 为底包补了 32 个布局、42 个节点，生成 `h5-20261127-acceptance`。`guild/guild_notice_window` 在资源映射里找不到来源 CSB，未补。
+
 ### 叠加本次 H5 资源
 
 以已经验证的竞技场叠加包作为底包。该底包同时包含升星、背包、商店、邮件福利、社交、公会和副本。使用 Python 3、Pillow 和 LuaJIT 导出原版 CSB、图集、骨骼和 Lua 表。召唤和充值活动表读取同一后端版本的 `internal/game/data/`。

@@ -110,6 +110,12 @@ test("all eight training lessons use original rows and loan slots and advance wi
     await click("go_btn", row);
     const duel = node("trainingcamp_main_window"), tips = node("trainingcamp_tips_view"), tipView = node("scroll_view", tips);
     if (stage === 1) {
+      // the layout starts the paper and the instructor at 0.01 for an open timeline H5 does not play
+      for (const name of ["container", "Image_2"]) {
+        const part = node(name, tips);
+        assert.ok(Math.abs(part.worldScale.x - 1) < 1e-6 && Math.abs(part.worldScale.y - 1) < 1e-6, `${name} must be shown at full size`);
+        assert.ok(part.getComponent(cc.Sprite)?.spriteFrame, `${name} must carry its original picture`);
+      }
       assertInside(node("camp_hint_0", tipView), tipView);
       wheel(tipView, -100000);
       assertInside(node("camp_hint_img_10", tipView), tipView);

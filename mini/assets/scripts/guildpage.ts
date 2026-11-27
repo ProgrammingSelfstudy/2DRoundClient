@@ -5,12 +5,13 @@ import { GREEN, plainText, WHITE } from "./moduleui";
 import { art, at, outline, playerHead, socialScroll, TAB_OUTLINE, TAB_YELLOW } from "./socialstyle";
 import { spineNode } from "./spine";
 import type { Msg } from "./shared/proto/codec";
-import { donationState, guildForm, int, joinOffer, manager, memberActions, numberText, postName, rows, str,
+import { donationState, guildForm, int, joinOffer, manager, memberActions, postName, rows, str,
   type GuildAction, type GuildArt, type GuildIdentity, type GuildRules, type GuildSection, type Player } from "./guildmodel";
 import { amountAt, button, buttonOutline, captionAt, COMMON, fitGuildBackdrop, gauge, GUILD, guildInput, guildLayout, guildRows, guildShell,
   guildWindow, image, listItems, looseArt, part, rewardText, text, viewport, type GuildDialogs } from "./guildwidgets";
 import type { Built } from "./ui";
 import { dragScroll } from "./widgets";
+import { numberText } from "./money";
 import { H, W } from "./design";
 
 export interface GuildPageApi extends GuildDialogs {

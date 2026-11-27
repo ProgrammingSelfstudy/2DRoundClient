@@ -93,7 +93,7 @@ export function payFeature(app: App, inspectHero: (bid: number, source: Node) =>
       close: () => { if (still(at)) close(); },
       open: next => forView(at, () => attempt(app, () => open(next)))(),
       select: next => forView(at, () => attempt(app, () => changeSelection(next)))(),
-      order: product => forView(at, () => attempt(app, () => checkout(at, data, product)))(),
+      order: (product, known) => forView(at, () => attempt(app, () => checkout(at, data, product, known)))(),
       spend: (command, payload, text) => forView(at, () => attempt(app, () => confirm(at, "确认兑换", text,
         { label: "确认", action: () => void mutate(at, command, payload) })))(),
       claim: (command, payload) => forView(at, () => void mutate(at, command, payload))(),
@@ -212,12 +212,13 @@ export function payFeature(app: App, inspectHero: (bid: number, source: Node) =>
     dialog.root.active = true;
   }
 
-  async function checkout(at: number, data: PayTables, id: number) {
+  async function checkout(at: number, data: PayTables, id: number, known?: { name: string; cents: number }) {
     if (unconfirmedOrder) {
       await confirm(at, "订单待核对", "上一次订单结果未确认，请联系客服核对，勿重复下单。");
       return;
     }
-    const product = data.products.find(item => item.id === id);
+    // The server prices the order from its own catalog; known only labels the confirm dialog.
+    const product = data.products.find(item => item.id === id) ?? (known ? { id, ...known } : undefined);
     if (busy || !still(at) || !product || product.id === 1705 || product.id === 30017) return;
     const serial = ++alertVersion;
     const dialog = await alert.front();

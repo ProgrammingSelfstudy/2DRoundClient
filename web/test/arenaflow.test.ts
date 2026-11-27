@@ -307,7 +307,7 @@ test("Cocos opens ordinary arena from the city, saves five-star lineups, settles
   assert.equal(text("settlement_score_change", result), "+20");
   assert.equal(text("settlement_foe_score_change", result), "-15");
   assert.deepEqual(sprite("success_bg", result).rect, (await atlasFrame("ui/common/common.json", "common_1064.png")).rect);
-  assert.equal(text("num", node("arena_item_1", result)), "20000");
+  assert.equal(text("num", node("arena_item_1", result)), "20,000"); // MoneyTool.GetMoneyString
   assert.equal(store.assets.coin, 47000);
   await click("harm_btn", result);
   const stats = node("arena_statistics");

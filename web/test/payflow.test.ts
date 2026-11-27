@@ -130,15 +130,22 @@ test("original pay screens align their card columns, create pending QR orders, a
     await pay.open("recharge");
     checkCardColumn("charge_panel", "charge_item");
     assert.equal(text("price"), "60");
+    assert.match(text("tier_note"), /后台确认/);
     await click("charge_btn");
-    assert.match(text("message"), /不支持扫码直充/);
+    assert.match(text("message"), /钻石档位 · 6元[\s\S]*上传付款凭证/);
     assert.equal(orderCount(), 0);
     await click("ok_btn");
+    assert.deepEqual(socket.requests.slice(-2), [{ command: 21016, payload: { charge_id: 3 } },
+      { command: 10947, payload: { charge_id: 3, notify_url: "" } }]);
+    assert.equal(text("title_label"), "待付款");
+    assert.equal(orderCount(), 1);
+    await click("cancel_btn");
+    await pay.open("klb");
     checkCardColumn("klb_panel", "klb_item");
     assert.match(text("klb_balance"), /快乐币：100/);
     await click("charge_btn");
     assert.match(text("message"), /上传付款凭证/);
-    assert.equal(orderCount(), 0);
+    assert.equal(orderCount(), 1);
     await click("ok_btn");
     assert.deepEqual(socket.requests.slice(-2), [{ command: 21016, payload: { charge_id: 30001 } },
       { command: 10947, payload: { charge_id: 30001, notify_url: "" } }]);
@@ -147,7 +154,7 @@ test("original pay screens align their card columns, create pending QR orders, a
     assert.equal(opened.length, 0);
     await click("ok_btn");
     assert.match(opened[0], /\/pay\/order\/P0001$/);
-    assert.equal(orderCount(), 1);
+    assert.equal(orderCount(), 2);
     await click("cancel_btn");
     socket.rejectOrder = true;
     await click("charge_btn");
@@ -214,7 +221,7 @@ test("original pay screens align their card columns, create pending QR orders, a
     await click("cancel_btn");
     await pay.open("dimeGift");
     await click("btn_buy");
-    assert.equal(orderCount(), 2);
+    assert.equal(orderCount(), 3);
     assert.equal(findActive(canvas, "message"), undefined);
 
     await pay.open("stoneShop");
@@ -230,7 +237,7 @@ test("original pay screens align their card columns, create pending QR orders, a
     await pay.open("stoneShop");
     assert.match(text("empty"), /未开放/);
     assert.equal(findActive(canvas, "action_mysterious_store_item"), undefined);
-    assert.equal(orderCount(), 2);
+    assert.equal(orderCount(), 3);
   } finally {
     window.open = originalOpen;
     globalThis.location = originalLocation;

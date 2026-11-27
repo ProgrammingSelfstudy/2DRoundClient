@@ -22,7 +22,8 @@ export interface PayView {
   close: () => void;
   open: (entry: PayEntry) => void;
   select: (index: number) => void;
-  order: (product: number) => void;
+  /** known: name and price of a product the pay tables lack (the diamond tiers come from 16700) */
+  order: (product: number, known?: { name: string; cents: number }) => void;
   claim: (command: number, payload?: Msg) => void;
   spend: (command: number, payload: Msg, prompt: string) => void;
   message: (title: string, text: string, next?: { label: string; action: () => void }) => void;

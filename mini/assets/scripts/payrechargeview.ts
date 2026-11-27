@@ -6,6 +6,8 @@ import { rangeRewards, rechargeTabs, rowById, rows, value, yuan, YUAN_PACK } fro
 import { payButton, payCountdown, payDigits, payFrame, payImage, payLayout, payList, payNote, payRewards, payWindow, VIP_ART,
   type PayView } from "./paywidgets";
 
+let tabOffset = 0;
+
 export async function buildRecharge(parent: Node, view: PayView) {
   const { root, byName } = await payWindow(parent, "vip/vip_main_window", view.close);
   const get = (name: string) => byName.get(name)!;
@@ -22,11 +24,12 @@ export async function buildRecharge(parent: Node, view: PayView) {
     nodes.get("unselect_bg")!.active = nodes.get("title")!.active = !active;
     dungeonText(nodes.get(active ? "title_img" : "title")!, tab.title, 145);
     await payFrame(nodes.get(active ? "select_bg" : "unselect_bg")!, VIP_ART, `vip_tab${tab.frame}${active ? "" : "0"}.png`);
-    dungeonTap(button, () => view.open(tab.entry));
+    dungeonTap(button, () => { tabOffset = tabs.offset(); view.open(tab.entry); });
   }));
-  tabs.resize(98 + (rechargeTabs.length - 1) * 160 + 80);
-  const index = rechargeTabs.findIndex(tab => tab.entry === view.entry);
-  tabs.scrollTo(Math.max(0, 98 + index * 160 - sizeOf(tabParent).width / 2));
+  // VipMainWindow builds the strip once (inner width: tabs × 155) and never scrolls it on a tab change; this window is rebuilt
+  // on every change, so it keeps where the player left the strip instead of centring the chosen tab
+  tabs.resize(Math.max(sizeOf(tabParent).width, rechargeTabs.length * 155));
+  tabs.scrollTo(tabOffset);
 
   const isVip = view.entry === "vip";
   const title = get("titleCon"), banner = get("banner_image");
@@ -88,13 +91,12 @@ async function diamondTiers(body: Node, view: PayView) {
     get("extra_bg").active = bonus > 0;
     if (bonus) payNote(get("extra_bg"), "bonus", `+${bonus}`, 30, 0, 140, 44, 27, Color.WHITE);
     else place(get("price_container"), 334, 80);
-    payButton(get("charge_btn"), yuan(value(tier.need_rmb)), () => view.message(String(tier.name || "钻石档位"),
-      "钻石档位不支持扫码直充，H5 暂不支持快乐币兑换钻石。可前往礼包展示查看支持扫码的商品。",
-      { label: "礼包展示", action: () => view.open("klb") }));
+    payButton(get("charge_btn"), yuan(value(tier.need_rmb)),
+      () => view.order(value(tier.id), { name: String(tier.name || `${value(tier.get_gold)}钻石`), cents: value(tier.need_rmb) }));
     await payFrame(get("icon"), VIP_ART, `vip_icon${value(tier.pic)}.png`);
   });
   else payNote(root, "unavailable", "暂无可展示的钻石档位", 330, 440, 600, 60);
-  payNote(root, "tier_note", "钻石档位仅展示｜扫码商品请前往礼包展示", 330, 12, 644, 36, 23, Color.WHITE);
+  payNote(root, "tier_note", "扫码付款后由后台确认到账", 330, 12, 644, 36, 23, Color.WHITE);
 }
 
 async function klbProducts(body: Node, view: PayView) {

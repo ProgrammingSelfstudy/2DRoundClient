@@ -3,6 +3,7 @@ import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { H, W } from "./design";
 import type { BackpackArt, ItemTable, Slot } from "./inventorymodel";
 import { ordinaryEquipment } from "./inventorymodel";
+import { moneyText } from "./money";
 import { uiLabel, uiNode, WHITE } from "./moduleui";
 import { blockInput, buildLayout, type Built, type LNode } from "./ui";
 
@@ -261,7 +262,7 @@ export async function buildGoodsCell(parent: Node, assets: InventoryArt, scale =
     }, () => {});
     const quantity = slot?.quantity ?? 0;
     numBg.active = num.node.active = !!slot && !need && (count || quantity > 1);
-    num.string = String(quantity);
+    num.string = moneyText(quantity); // BackPackItem: MoneyTool.GetMoneyString
     sizeOf(numBg).setContentSize(Math.max(27, num.string.length * 13 + 6), sizeOf(numBg).height);
     progress.node.active = need > 0;
     dot.node.active = need > 0 && quantity >= need;

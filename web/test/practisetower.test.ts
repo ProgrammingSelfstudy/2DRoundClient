@@ -261,7 +261,7 @@ test("Cocos clicks the holiday entry, buys a fight, rolls back a loss, then clea
   assert.equal(label("role_name", node("practise_rank_1", ranks)), player.name);
   await click("tab_btn_2", ranks);
   const prize = node("practise_rank_reward_1", ranks);
-  assert.equal(label("num", node("reward_3", prize)), "2000");
+  assert.equal(label("num", node("reward_3", prize)), "2,000"); // MoneyTool.GetMoneyString adds thousands separators
   const rewards = node("scroll_container", ranks);
   wheel(rewards, -1000);
   node("practise_rank_reward_101", ranks);

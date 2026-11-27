@@ -6,7 +6,8 @@ import type { ItemTable } from "./inventorymodel";
 import { uiNode } from "./moduleui";
 import { at, CHAT_INK, outline, socialScroll, textAt } from "./socialstyle";
 import { blockInput, buildLayout, type Built, type LNode } from "./ui";
-import { type Amount, type GuildAction, numberText } from "./guildmodel";
+import { type Amount, type GuildAction } from "./guildmodel";
+import { numberText } from "./money";
 
 export const COMMON = "ui/common/common.json";
 export const GUILD = "ui/guild/guild.json";
