@@ -95,20 +95,22 @@ async function offerCell(parent: Node, tree: LNode, market: boolean, art: Invent
   return root;
 }
 
-function offerList(viewport: Node, kind: "market" | "points" | "prestige", tree: LNode, art: InventoryArt,
+function offerList(viewport: Node, kind: "market" | "points" | "prestige" | "ladder", tree: LNode, art: InventoryArt,
   coins: ReadonlyMap<number, SpriteFrame>, emptyFrame: SpriteFrame, actions: Actions,
   choose: (section: ShopSection, offer: ShopOffer) => void) {
   const scroll = uiScroll(viewport);
   const { width, height } = sizeOf(viewport);
-  // The coordinates, columns and pitches come from the three Lua scroll settings.
+  // The coordinates, columns and pitches come from each shop's Lua scroll settings.
   const market = kind === "market";
   const cols = market ? 1 : 2, pitch = market ? 118 : 145;
-  const left = market ? 0 : kind === "points" ? 4.5 : 2;
+  const left = kind === "points" ? 4.5 : kind === "prestige" ? 2 : 0;
+  const gap = kind === "ladder" || market ? 0 : 2;
   const top = kind === "prestige" ? 8 : 0;
   const empty = uiNode(viewport, "empty_goods", 0, 0, 200, 200);
   place(empty, width / 2, height / 2 + 10);
   picture(empty, "empty_mark", 100, 100).spriteFrame = emptyFrame;
   const message = uiLabel(empty, "empty_text", "", 0, -110, width, 30, 22, QUOTA_INK);
+  if (kind === "ladder") touch(empty, actions.refresh);
   let section: ShopSection | undefined;
   let camp = 0;
   let contentHeight = 0;
@@ -147,7 +149,7 @@ function offerList(viewport: Node, kind: "market" | "points" | "prestige", tree:
             if (scroll.moved() < 12) choose(next, offer);
           });
           // uiScroll's origin is already at the top left. A CSB cell is bottom left anchored.
-          const x = left + i % cols * (cellW + (market ? 0 : 2));
+          const x = left + i % cols * (cellW + gap);
           cell.setPosition(x, -top - Math.floor(i / cols) * pitch - cellH, 0);
           return cell;
         })).then(cells => {
@@ -161,7 +163,8 @@ function offerList(viewport: Node, kind: "market" | "points" | "prestige", tree:
       }
     }
     empty.active = !hasOffers;
-    message.string = state.loading ? "正在读取商品…" : state.loadFailed ? "读取失败，请刷新" : market ? "空空如也" : "暂无数据";
+    const failed = kind === "ladder" ? "读取失败，点击重试" : "读取失败，请刷新";
+    message.string = state.loading ? "正在读取商品…" : state.loadFailed ? failed : market ? "空空如也" : "暂无数据";
   };
 }
 
@@ -403,6 +406,44 @@ export async function buildShopPage(parent: Node, actions: Actions) {
 }
 
 // MallWindow2 opens MallSonPanel with the first points tab selected for FriendShop.
+export async function buildLadderShopPage(parent: Node, actions: Actions) {
+  const [art, cell, empty] = await Promise.all([loadInventoryArt(), loadInventoryLayout(layouts.exchangeCell), spriteFrame("bg/bigbg_3.webp")]);
+  const coins = new Map([[21, await spriteFrame(itemIcon(art.items, 21))]]);
+  const root = uiNode(parent, "ladder_shop", 0, 0, W, H);
+  root.active = false;
+  try {
+    const w = await inventoryWindow(root, "ladder/ladder_shop_window", actions.close);
+    const node = (name: string) => w.byName.get(name)!;
+    setText(node("win_title"), "积分商城", 164);
+    const confirm = await buildShopBuyDialog(root, art, coins, actions);
+    let state: ViewState;
+    const renderOffers = offerList(node("list_panel"), "ladder", cell, art, coins, empty, actions, (section, offer) => {
+      if (!root.active || state.loading || state.loadFailed || state.buying || state.sections[0] !== section) return;
+      if (soldOut(offer)) { actions.notice("本周已兑完"); return; }
+      const max = Math.min(20, shopMaxCount(offer, section));
+      if (!max) { actions.notice("天梯积分不足"); return; }
+      confirm.open(section, offer, max);
+    });
+    return {
+      root,
+      render(value: ViewState) {
+        state = value;
+        if (state.loading) confirm.dismiss();
+        const section = state.sections[0];
+        setText(node("res_label"), section ? shopNumber(section.balance) : "", 98, true);
+        renderOffers(section, state);
+      },
+      show(on: boolean) {
+        if (!on) confirm.dismiss();
+        root.active = on;
+      },
+    };
+  } catch (error) {
+    root.destroy();
+    throw error;
+  }
+}
+
 export async function buildExpeditionShopPage(parent: Node, actions: Actions) {
   const [art, backdrop, empty, mainTree, tabTree, pointsTree, exchangeCell] = await Promise.all([
     loadInventoryArt(), spriteFrame("bg/bigbg_2.webp"), spriteFrame("bg/bigbg_3.webp"),

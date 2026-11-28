@@ -13,7 +13,7 @@ import {
 import { expeditionBadge } from "./dungeonwidgets";
 import { endlessAvailable, endlessFeature } from "./endless";
 import { buildExpeditionBox, buildExpeditionGuard, buildExpeditionMap, buildExpeditionModes, buildExpeditionSupport } from "./expeditionpage";
-import { expeditionShopFeature } from "./expeditionshop";
+import { expeditionShopFeature } from "./exchangeshop";
 import { buildFormPanel, type Formation } from "./formpanel";
 import { planesAfkFeature } from "./planesafk";
 import { adventureFeature } from "./adventure";

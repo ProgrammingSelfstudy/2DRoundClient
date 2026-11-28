@@ -7,7 +7,7 @@ import { H, W } from "./design";
 import { dungeonPartners } from "./dungeondata";
 import { buildDungeonConfirm, buildDungeonGains, buildDungeonRuleTip, buildDungeonSettlement } from "./dungeonresults";
 import { dungeonRewards, dungeonRows, type DungeonReward } from "./dungeonrules";
-import { expeditionShopFeature } from "./expeditionshop";
+import { expeditionShopFeature } from "./exchangeshop";
 import { buildFormPanel } from "./formpanel";
 import { itemName, loadInventoryArt } from "./inventorydialog";
 import {

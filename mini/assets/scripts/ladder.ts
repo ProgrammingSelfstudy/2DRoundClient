@@ -8,6 +8,8 @@ import { arenaPlusVisit, child, chinaDate, lookModel, plusConfirm, plusFrame, pl
   plusPlayerPortrait, rankLabel, sessionClock, title } from "./arenapluswidgets";
 import { COMMON, arenaLayout, arenaLine, arenaTap, arenaText, arenaWindow, clearChildren } from "./arenawidgets";
 import { dungeonRewardGrid, dungeonScroll } from "./dungeonwidgets";
+import { hasFile } from "./cdn";
+import { LADDER_SHOP_TABLE, ladderShopFeature } from "./exchangeshop";
 import type { FormationFeature } from "./formation";
 import { place, sizeOf } from "./inventorydialog";
 import type { Msg } from "./shared/proto/codec";
@@ -19,6 +21,7 @@ export function ladderFeature(app: App, formation: FormationFeature, combat: Are
   const { session, store, windows } = app;
   const api = ladderApi(session), records = recordingsApi(session), visit = arenaPlusVisit(app);
   const layer = windows.layer("popup"), now = sessionClock(session, layer);
+  const shop = ladderShopFeature(app, now);
   let opened = false, generation = 0, config: ArenaPlusArt | undefined, lobby: LadderLobby | undefined, season = false;
   let tick: ReturnType<typeof setInterval>, pending: ((current: () => boolean) => Promise<void>) | undefined;
   let resultData: Msg | undefined, reportVisit = 0;
@@ -30,8 +33,10 @@ export function ladderFeature(app: App, formation: FormationFeature, combat: Are
     combat.replay(id, srv || store.role.srvId, config!.maps[LADDER_COMBAT] ?? 0, current, LADDER_COMBAT);
 
   const main = windows.define("popup", async parent => {
-    const view = await arenaWindow(parent, layout("main_window"), "ladder", close, ["btn_shop"]);
+    const view = await arenaWindow(parent, layout("main_window"), "ladder", close);
     const { node } = view;
+    node("btn_shop").active = hasFile(LADDER_SHOP_TABLE);
+    arenaTap(node("btn_shop"), () => act(() => shop.open()));
     await plusImage(node("background"), "bg/bigbg_58.webp");
     arenaText(node("win_title"), "天梯争霸", 174);
     const template = await arenaLayout(view.root, layout("role_item"));
@@ -80,8 +85,7 @@ export function ladderFeature(app: App, formation: FormationFeature, combat: Are
         arenaText(node("time_label"), deadline ? clockText(countdown(deadline, clock)) : "", 130);
         const wait = countdown(state?.refreshAt ?? 0, clock);
         title(node("refresh_btn"), wait ? clockText(wait) : "刷新");
-        const assets = session.last.get(10302);
-        arenaText(node("score_label"), assets ? number(assets.sky_coin) : "", 91);
+        arenaText(node("score_label"), session.last.has(10302) ? store.assets.ladderPoints : "", 91);
       },
       error() { hint.string = "读取失败，请刷新"; },
     };
@@ -384,6 +388,7 @@ export function ladderFeature(app: App, formation: FormationFeature, combat: Are
     visit.advance();
     clearInterval(tick);
     lobby = undefined;
+    shop.close();
     for (const window of [main, detail, reports, rank, statues, awards, result, stats, confirm]) window.hide();
   }
   return { close, async open() {
@@ -403,6 +408,7 @@ export function ladderFeature(app: App, formation: FormationFeature, combat: Are
       season = ladderCalendar(now()).inSeason;
       tick = setInterval(() => {
         view.update();
+        shop.tick();
         const currentSeason = ladderCalendar(now()).inSeason;
         if (season !== currentSeason && !visit.busy()) { season = currentSeason; act(sync); }
       }, 1000);
