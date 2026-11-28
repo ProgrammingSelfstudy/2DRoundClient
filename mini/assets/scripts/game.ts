@@ -12,6 +12,7 @@ import { hasFile, loadJson } from "./cdn";
 import { championFeature } from "./champion";
 import { buildCityScene } from "./citybg";
 import { dailyDungeonFeature, type DungeonSection } from "./dailydungeons";
+import { treasureFeature } from "./treasure";
 import { daysRankFeature } from "./daysrank";
 import { devtools } from "./devtools";
 import { festivalActivityFeature } from "./festivalactivity";
@@ -73,11 +74,11 @@ export async function enterCity(app: App, social = new SocialSession(app.session
 
   let tab = 1;
   let socialShown = false, welfareShown = false, towerShown = false, summonShown = false, growthShown = false, festivalShown = false;
-  let escortShown = false, campShown = false, daysRankShown = false, altarShown = false;
+  let escortShown = false, campShown = false, daysRankShown = false, treasureShown = false, altarShown = false;
   const syncCity = () => {
     if (!city.root.isValid) return;
     city.root.active = !socialShown && !welfareShown;
-    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown && !festivalShown && !escortShown && !campShown && !daysRankShown && !altarShown);
+    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown && !festivalShown && !escortShown && !campShown && !daysRankShown && !treasureShown && !altarShown);
   };
   const socialPanel = socialFeature(app, main, social, shown => {
     socialShown = shown;
@@ -91,6 +92,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const growth = growthActivityFeature(app, target => navigate(target), shown => { growthShown = shown; syncCity(); });
   const festival = festivalActivityFeature(app, target => navigate(target), shown => { festivalShown = shown; syncCity(); });
   const daysRank = daysRankFeature(app, target => navigate(target), shown => { daysRankShown = shown; syncCity(); });
+  const treasure = treasureFeature(app, shown => { treasureShown = shown; syncCity(); });
   const dungeons = dailyDungeonFeature(app);
   const escort = escortFeature(app, shown => { escortShown = shown; syncCity(); });
   const camp = trainingCampFeature(app, shown => { campShown = shown; syncCity(); });
@@ -149,6 +151,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     growth.close();
     festival.close();
     daysRank.close();
+    treasure.close();
     summon.close();
     tower.close();
     dungeons.close();
@@ -187,6 +190,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     if (fighting()) return;
     target = payEntryForIcon(Number(target)) ?? entryId(target);
     if (target !== "altar") altar.close();
+    if (target !== "treasure") treasure.close();
     if (target === "daysrank") {
       if (!store.icons.includes(DAYSRANK_ICON) || !hasFile(DAYSRANK_TABLE)) { app.toast(entryUnavailable(target)); return; }
       const locked = entryLock(target, { level: store.role.lev, maxStage: Number(store.drama?.max_dun_id ?? 0) });
@@ -258,6 +262,11 @@ export async function enterCity(app: App, social = new SocialSession(app.session
       summon.close();
       tower.close();
       attempt(app, shop.open);
+      return;
+    }
+    if (target === "treasure") {
+      selectTab(1);
+      attempt(app, treasure.open);
       return;
     }
     if (target === "altar") {

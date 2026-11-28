@@ -11,7 +11,7 @@ type Visit = {
   stale: boolean; claiming: boolean; expired: boolean; view?: Awaited<ReturnType<typeof buildDaysRankView>>;
 };
 const shortcuts: Readonly<Partial<Record<number, string>>> = {
-  1: "campaign", 2: "tower", 4: "heroes", 5: "arena", 6: "endless", 7: "heroes",
+  1: "campaign", 2: "tower", 3: "treasure", 4: "heroes", 5: "arena", 6: "endless", 7: "heroes",
 };
 
 export function daysRankFeature(app: App, navigate: (target: string) => void, onWindow: (shown: boolean) => void) {
@@ -60,7 +60,7 @@ export function daysRankFeature(app: App, navigate: (target: string) => void, on
     },
     go() {
       const target = shortcuts[visit?.id ?? 0];
-      if (!target) { app.toast("幸运探宝暂未开放"); return; }
+      if (!target) return;
       close();
       navigate(target);
     },
