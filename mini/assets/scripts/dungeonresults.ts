@@ -16,7 +16,7 @@ export async function buildDungeonConfirm(parent: Node) {
     done?.(accepted);
     done = undefined;
   };
-  const { root, byName } = await dungeonWindow(parent, "common/common_alert", true, close);
+  const { root, byName } = await dungeonWindow(parent, "common/common_alert", true, () => close());
   const body = byName.get("main_container")!;
   const copy = uiLabel(body, "dungeon_confirm_text", "", 0, 0, 518, 162, 26, new Color(93, 58, 34));
   dungeonText(byName.get("title_label")!, "提示");

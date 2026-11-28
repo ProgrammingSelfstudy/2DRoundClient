@@ -105,11 +105,13 @@ export function shopFeature(app: App) {
     else paint();
   }
 
-  async function open() {
+  async function open(prestige = false) {
     const request = ++opening;
     const w = await page.front();
-    if (request !== opening || !w.root.isValid || w.root.active) return;
+    if (request !== opening || !w.root.isValid) return;
+    if (w.root.active) { if (prestige) w.prestige(); return; }
     w.show(true);
+    if (prestige) w.prestige();
     paint();
     if (pending) notice(pendingText(pending));
     await refresh();
@@ -120,5 +122,5 @@ export function shopFeature(app: App) {
     page.hide();
   }
 
-  return { open, close };
+  return { open: () => open(), openPrestige: () => open(true), close };
 }
