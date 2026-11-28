@@ -19,7 +19,7 @@ import { blockInput, solidSprite } from "./ui";
 export function altarFeature(app: App, inspect: (bid: number, star: number) => Promise<void>, shown: (visible: boolean) => void) {
   const { session, store, windows } = app;
   let visit = 0, tab = 1, pending = false;
-  let used = new Set<number>();
+  let stock = { protectedIds: new Set<number>(), changing: 0 };
   const preview = windows.define("popup", p => buildAltarPreview(p, false), w => w.close());
   const offer = windows.define("popup", p => buildAltarPreview(p, true), w => w.close());
   const highStar = windows.define("popup", buildDungeonConfirm, w => w.close());
@@ -42,14 +42,20 @@ export function altarFeature(app: App, inspect: (bid: number, star: number) => P
     });
   }
   async function refresh() {
-    const [form] = await Promise.all([session.request(11211, { type: 0 }, 11211), store.refreshHeroes(), session.request(10500, {}, 10500)]);
-    return new Set(((form.pos_info ?? []) as Msg[]).map(row => Number(row.id)));
+    const [formations, seer] = await Promise.all([
+      session.request(11213, { type_list: [{ type: 0 }, { type: 1 }] }, 11213), session.request(23214, {}, 23214),
+      store.refreshHeroes(), session.request(10500, {}, 10500),
+    ]);
+    const protectedIds = new Set(((formations.info ?? []) as Msg[]).flatMap(f => ((f.pos_info ?? []) as Msg[]).map(p => Number(p.id))));
+    const changing = Number(seer.partner_id);
+    if (changing) protectedIds.add(changing);
+    return { protectedIds, changing };
   }
   async function reconcile(id: number) {
     await app.ensureConnected();
-    const ids = await refresh();
+    const latest = await refresh();
     if (!active(id)) return;
-    used = ids;
+    stock = latest;
     page.ready()!.refresh();
   }
   function fusion(request: StarRequest) {
@@ -116,10 +122,10 @@ export function altarFeature(app: App, inspect: (bid: number, star: number) => P
     solidSprite(shade, Color.BLACK);
     blockInput(shade, W * 3, H * 3);
     const container = at("reset_container");
-    const common = { roster: () => store.heroes, deployed: () => used, busy: () => pending,
+    const common = { roster: () => store.heroes, protectedIds: () => stock.protectedIds, busy: () => pending,
       notice: (text: string) => app.toast(text) };
     const [fuse, sacrifice] = await Promise.all([
-      buildAltarFusion(container, art, partners, { ...common, submit: fusion,
+      buildAltarFusion(container, art, partners, { ...common, submit: fusion, changing: () => stock.changing,
         inspect: (bid, star) => attempt(app, () => inspect(bid, star)), rules: (b, e) => rule(art.fusionRule, b, e),
         count: id => store.items.reduce((sum, slot) => sum + (slot.base_id === id ? slot.quantity : 0), 0),
         picker(hero, picker) {
@@ -159,9 +165,9 @@ export function altarFeature(app: App, inspect: (bid: number, star: number) => P
     const current = ++visit;
     await app.ensureConnected();
     if (current !== visit) return;
-    const [window, ids] = await Promise.all([page.front(), refresh()]);
+    const [window, latest] = await Promise.all([page.front(), refresh()]);
     if (current !== visit) return;
-    used = ids;
+    stock = latest;
     window.select(1, preferred);
     window.root.active = true;
     shown(true);

@@ -30,7 +30,8 @@ async function altar(t: TestContext, roster: ReturnType<typeof hero>[]) {
       queueMicrotask(() => {
         if (cmd === 11025) this.push(cmd, { num: 200, partners: roster });
         else if (cmd === 10500) this.bag();
-        else if (cmd === 11211) this.push(cmd, { type: 0, formation_type: 1, pos_info: [{ pos: 1, id: 40 }] });
+        else if (cmd === 11213) this.push(cmd, { info: [40, 41].map((id, type) => ({ type, formation_type: 1, pos_info: [{ pos: 1, id }] })) });
+        else if (cmd === 23214) this.push(cmd, { partner_id: 42, new_partner_bid: 20502, partner_ids: [] });
         else if (cmd === 11075) this.push(cmd, denied ? { code: 0, msg: "英雄已锁定", list: [] } :
           { code: 1, list: [{ id: 1, num: 100 }, { id: 10001, num: 2 }] });
         else if (cmd === 11076) {
@@ -102,7 +103,8 @@ test("ten-star fusion shows its breakthrough card fee and checks the available b
 
 test("altar sacrifice caps quick selection, excludes protected heroes and resets selection on camp changes", options, async t => {
   const fodder = Array.from({ length: 102 }, (_, i) => hero(i + 100, 10301, 3));
-  const { node, get, click, label, sent, until, notices } = await altar(t, [hero(11, 10501), hero(21, 20401, 4), hero(22, 20401, 4, 1, true), hero(40, 20401, 4), ...fodder]);
+  const { node, get, click, label, sent, until, notices } = await altar(t, [hero(11, 10501), hero(21, 20401, 4),
+    hero(22, 20401, 4, 1, true), ...[40, 41, 42].map(id => hero(id, 20401, 4)), ...fodder]);
   await click("tab_btn_2");
   await click("putin_btn");
   assert.equal(label("lab_put_count"), "已放入英雄:100/100");
@@ -119,8 +121,10 @@ test("altar sacrifice caps quick selection, excludes protected heroes and resets
   assert.equal(label("lab_put_count"), "已放入英雄:1/100");
   await click("altar_offer_22");
   assert.match(notices.at(-1)!, /已锁定/);
-  await click("altar_offer_40");
-  assert.match(notices.at(-1)!, /使用中/);
+  for (const id of [40, 41, 42]) {
+    await click("altar_offer_" + id);
+    assert.match(notices.at(-1)!, /使用中/);
+  }
   await click("cancel_btn");
   assert.equal(label("lab_put_count"), "已放入英雄:0/100");
   assert.equal(sent(11076).length, 0);

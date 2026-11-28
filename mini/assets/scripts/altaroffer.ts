@@ -12,7 +12,7 @@ import { playSpine } from "./spine";
 const LIMIT = 100;
 interface OfferActions {
   roster(): Hero[];
-  deployed(): ReadonlySet<number>;
+  protectedIds(): ReadonlySet<number>;
   busy(): boolean;
   notice(text: string): void;
   rules(button: Node, event: EventTouch): void;
@@ -30,7 +30,7 @@ export async function buildAltarOffer(parent: Node, partners: PartnerTable, acti
   const make = heroCellMaker(partners, root.layer, undefined, true);
   const selected = new Set<number>();
   let pool: Hero[] = [], camp = 0, four = false;
-  const available = (h: Hero) => !h.locked && !h.resonating && !h.temporary && !actions.deployed().has(h.partner_id);
+  const available = (h: Hero) => !h.locked && !h.resonating && !h.temporary && !actions.protectedIds().has(h.partner_id);
   const grid = altarGrid<Hero>(viewport, 122, h => {
     const cell = make(h);
     cell.name = "altar_offer_" + h.partner_id;

@@ -14,7 +14,8 @@ import { setRawSprite } from "./ui";
 
 interface FusionActions {
   roster(): Hero[];
-  deployed(): ReadonlySet<number>;
+  protectedIds(): ReadonlySet<number>;
+  changing(): number;
   count(id: number): number;
   notice(text: string): void;
   rules(button: Node, event: EventTouch): void;
@@ -46,9 +47,9 @@ export async function buildAltarFusion(parent: Node, art: AltarArt, partners: Pa
   const campOf = (h: Hero) => partners.base[h.bid][1];
   let camp = 0, chosen: Hero | undefined, main = 0, generation = 0;
   let slots: MaterialSlot[] = [], picks: MaterialPicks[] = [];
-  const mains = (h: Hero) => actions.roster().filter(v => v.bid === h.bid && v.star === h.star - 1 && !v.resonating && !v.temporary)
+  const mains = (h: Hero) => actions.roster().filter(v => v.bid === h.bid && v.star === h.star - 1 && !v.resonating && !v.temporary && v.partner_id !== actions.changing())
     .sort((a, b) => b.lev - a.lev || a.partner_id - b.partner_id);
-  const materials = () => actions.roster().filter(h => !actions.deployed().has(h.partner_id));
+  const materials = () => actions.roster().filter(h => !actions.protectedIds().has(h.partner_id));
   function chooseMats(h: Hero) {
     slots = materialSlots(STAR_RECIPES[h.bid][h.star]);
     const used = new Set([main]);
@@ -176,7 +177,7 @@ export async function buildAltarFusion(parent: Node, art: AltarArt, partners: Pa
   dungeonTap(at("synthesis_btn"), () => {
     if (!chosen || actions.busy()) return;
     const request = starRequest(main, slots, picks, actions.roster(), partners, actions.count);
-    if (!request || picks.some(p => p.heroes.some(id => actions.deployed().has(id)))) { actions.notice("请放入所需英雄或材料"); return; }
+    if (!request || picks.some(p => p.heroes.some(id => actions.protectedIds().has(id)))) { actions.notice("请放入所需英雄或材料"); return; }
     const missing = STAR_RECIPES[chosen.bid][chosen.star][2].find(([id, num]) => actions.count(id) < num);
     if (missing) { actions.notice(items[missing[0]][0] + "不足"); return; }
     actions.submit(request);
