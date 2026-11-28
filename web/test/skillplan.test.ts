@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { attackOf, backTarget, battleCell, battleZOrder, effectInfo, fieldEffectPosition, hitEvent, hitShare, hookEnemyCells, movePlan, moveTarget, previewCast, previewCasts, previewOpening, projectilePath, shakeSteps } from "../../mini/assets/scripts/skillplan.ts";
+import { attackOf, backTarget, battleCell, battleZOrder, effectInfo, fieldEffectPosition, hitEvent, hitShare, movePlan, moveTarget, previewCast, previewCasts, previewOpening, projectilePath, shakeSteps } from "../../mini/assets/scripts/skillplan.ts";
 import type { Fx, MovePlan } from "../../mini/assets/scripts/skillplan.ts";
 
 const ASSETS = process.env.ASSETS ?? join(import.meta.dirname, "../../../2DRoundAssets");
@@ -82,14 +82,6 @@ test("battle and preview use the original numbered formation cells and drawing o
   assert.deepEqual([battleZOrder(31), battleZOrder(42)], [990, 989]);
   assert.deepEqual([battleZOrder(5, true), battleZOrder(14, true), battleZOrder(9, true)], [998, 996, 998]);
   assert.deepEqual([battleZOrder(31, true), battleZOrder(42, true)], [990, 989]);
-});
-
-test("five idle enemies keep their rows and front-to-back order regardless of packet order", () => {
-  const positions = [18, 16, 15, 13, 14];
-  const expected = new Map([[13, [42, 15]], [14, [42, 21]], [15, [42, 27]], [16, [53, 15]], [18, [53, 27]]]);
-  assert.deepEqual(hookEnemyCells(positions), expected);
-  assert.deepEqual(hookEnemyCells(positions.slice().reverse()), expected);
-  assert.deepEqual(hookEnemyCells([18]), new Map([[18, [42, 27]]]));
 });
 
 test("preview keeps successive action phases and attaches unnamed effects without guessing", () => {

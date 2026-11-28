@@ -6,7 +6,8 @@ import { dragScroll } from "./widgets";
 import { buildHookBattle } from "./hookbattle";
 import { buildHookCollect } from "./hookcollect";
 import { buildCampaignHud } from "./campaignhud";
-import { W, H, FIRST_STAGE } from "./design";
+import { W, H, FIRST_STAGE, hookFieldSize } from "./design";
+import { battleCell } from "./skillplan";
 import type { Msg } from "./shared/proto/codec";
 
 // id -> [name, unit id, shown rewards [item, count], per-minute rewards [item, count], level limit, next stage], from tables/dungeons.json
@@ -29,16 +30,31 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
   const built = await buildLayout(layout, canvas, { hide: ["next_battle_time", "tips"], panelImages: true });
   const by = built.byName;
   const root = built.root;
-  // Original: btn_layout = visible bottom + bottomHeight + 32,
-  // battle_button_list = -bottomHeight - 65. The heights cancel: bottom - 33.
-  const fitScreen = () => root.setPosition(-W / 2, -H / 2 - Math.max(0, (view.getVisibleSize().height - H) / 2) - 33, 0);
+  root.active = false;
+  const hookBattle = await buildHookBattle(canvas);
+  const hud = await buildCampaignHud(canvas);
+  // Keep the income column and its upgrade control above the enemy ranks as the viewport changes.
+  const rewardLayout = by.get("reward_layout")!;
+  const upgrade = by.get("encounter_btn")!;
+  const upgradeOffset = upgrade.position.clone().subtract(rewardLayout.position);
+  const rewardSize = rewardLayout.getComponent(UITransform)!;
+  rewardLayout.setParent(hud.incomeAnchor);
+  rewardLayout.setPosition(-rewardSize.width / 2, -rewardSize.height, 0);
+  upgrade.setParent(rewardLayout);
+  upgrade.setPosition(upgradeOffset);
+  const collect = await buildHookCollect(root, upgrade);
+  // The original button panel starts 33 units below the visible bottom.
+  const panelInset = 33;
+  const lowestRow = battleCell(1)![1] * H / 80;
+  const fitScreen = () => {
+    const { width, height } = view.getVisibleSize();
+    const { ground, scale } = hookFieldSize(width, height);
+    root.setPosition(-W / 2, -height / 2 - panelInset, 0);
+    collect.fitBelowFormation(ground + lowestRow * scale + panelInset);
+  };
   fitScreen();
   view.on("design-resolution-changed", fitScreen);
   root.on(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fitScreen));
-  root.active = false;
-  const hookBattle = await buildHookBattle(canvas);
-  const collect = await buildHookCollect(root);
-  const hud = await buildCampaignHud(canvas);
   root.on(Node.EventType.NODE_DESTROYED, () => hud.root.destroy());
   collect.show(false);
   hookBattle.root.setSiblingIndex(root.getSiblingIndex());
@@ -78,7 +94,6 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
   text("title_reward")!.lineHeight = 22;
 
 
-  const rewardLayout = by.get("reward_layout")!;
   const hook: Node[] = []; // what the last fill added to the reward column
   const scroll = by.get("item_scrollview")!;
   const icons: Node[] = [];
@@ -177,8 +192,8 @@ export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
   let quickHandler = () => {};
   by.get("guidesign_battle_quick_btn")!.on(Node.EventType.TOUCH_END, () => quickHandler());
   let strongerHandler = () => {};
-  by.get("encounter_btn")!.active = true;
-  by.get("encounter_btn")!.on(Node.EventType.TOUCH_END, () => strongerHandler());
+  upgrade.active = true;
+  upgrade.on(Node.EventType.TOUCH_END, () => strongerHandler());
   let maxDun = 0; // max_dun_id of the last 13000/13001: the quick battle window lists the drops of that stage
 
   return {

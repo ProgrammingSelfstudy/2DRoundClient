@@ -4,7 +4,7 @@ import { HookIncomeClock } from "./hookincome";
 import { playSpine, spineNode } from "./spine";
 import { buildLayout, LNode } from "./ui";
 
-export async function buildHookCollect(parent: Node) {
+export async function buildHookCollect(parent: Node, upgrade: Node) {
   const built = await buildLayout(await loadJson<LNode>("layouts/battle/battle_resources_collect.json"), parent);
   const { root, byName: by } = built;
   // BttleTopDramaView adds this CSB to battle_button_list at (540, 500).
@@ -12,7 +12,9 @@ export async function buildHookCollect(parent: Node) {
   const model = by.get("resources_model")!;
   const box = await spineNode("spine/fx/E31324/action", "action", model);
   // Cocos2d children use the parent's bottom-left; Creator uses its anchor (1, 0).
-  box.node.setPosition(-360 - model.getComponent(UITransform)!.width, 0, 0);
+  const boxX = -360 - model.getComponent(UITransform)!.width;
+  const timerX = -by.get("container")!.getComponent(UITransform)!.width / 2;
+  const boxHeight = box.node.getComponent(UITransform)?.height || model.getComponent(UITransform)!.height;
   const progress = by.get("progress")!.getComponent(Sprite)!;
   const time = by.get("time_label")!.getComponent(Label)!;
   time.fontSize = 20;
@@ -23,8 +25,9 @@ export async function buildHookCollect(parent: Node) {
   const statusNode = new Node("hook_status");
   statusNode.layer = root.layer;
   statusNode.addComponent(UITransform).setContentSize(130, 28);
-  statusNode.setPosition(-32, 130, 0);
-  root.addChild(statusNode);
+  const button = upgrade.getComponent(UITransform)!;
+  statusNode.setPosition(-(button.width + 130) / 2, button.height / 2, 0);
+  upgrade.addChild(statusNode);
   const status = statusNode.addComponent(Label);
   status.fontSize = 18;
   status.lineHeight = 24;
@@ -80,6 +83,12 @@ export async function buildHookCollect(parent: Node) {
   root.on(Node.EventType.NODE_DESTROYED, () => { shown = false; stop(); });
   draw();
   return {
+    fitBelowFormation(feetY: number) {
+      // Scale the art around the centre of its timer. The chest retains its full tap area.
+      const scale = Math.max(0, Math.min(1, (feetY - root.position.y - 12) / boxHeight));
+      box.node.setScale(scale, scale, 1);
+      box.node.setPosition(timerX + (boxX - timerX) * scale, 0, 0);
+    },
     setIncome(seconds: number) { clock.set(seconds, performance.now()); draw(); },
     show(on: boolean) {
       shown = on;

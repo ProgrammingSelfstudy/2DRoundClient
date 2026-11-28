@@ -1,6 +1,43 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { cocosFixture, findActive } from "./fixtures/cocos.mjs";
 import { hookCast, hookOpening, hookRound } from "../../mini/assets/scripts/hookplan.ts";
+
+const layoutOptions = { engineDir: process.env.COCOS_JS_DIR, typescriptPath: process.env.COCOS_TYPESCRIPT,
+  releaseDir: process.env.DUNGEON_RELEASE };
+
+test("idle fighters mirror their numbered slots within the visible battlefield across resizes", {
+  skip: !layoutOptions.releaseDir && "requires the Cocos bundle and campaign release",
+}, async context => {
+  const { cc, canvas, load, settle } = await cocosFixture(layoutOptions);
+  const scene = await load("battlescene").buildBattleScene(canvas, "hook", undefined, true);
+  context.after(async () => { scene.root.destroy(); await settle(); });
+  const slots = [9, 7, 6, 4, 5];
+  const heroes = slots.map(pos => ({ pos, bid: 20510, star: 5 }));
+  const enemies = slots.map(pos => ({ pos, bid: 101061 }));
+  await scene.start(hookOpening({ partner_list: heroes, wave_list: [{ unit_list: enemies.slice().reverse() }] }), 10008);
+  scene.show(true);
+  const foot = (slot: number) => findActive(scene.root, `fighter_${slot}`).worldPosition;
+  const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.001, `${a} differs from ${b}`);
+  const leftCells = [[9, 27], [7, 15], [19, 27], [17, 15], [18, 21]];
+  for (const [width, height] of [[720, 1280], [390, 844], [768, 1024], [844, 390], [720, 1280]]) {
+    cc.view.getVisibleSize = () => new cc.Size(width, height);
+    cc.view.emit("design-resolution-changed");
+    const scale = Math.min(width / 720, height / 1280);
+    for (const [i, slot] of slots.entries()) {
+      const ally = foot(slot), enemy = foot(slot + 9);
+      close(ally.x + enemy.x, 2 * canvas.worldPosition.x);
+      close(ally.y, enemy.y);
+      const [x, y] = leftCells[i];
+      close(ally.x, (x / 80 - .5) * 720 * scale);
+      close(ally.y, -height / 2 + height * 300 / 1280 + y / 80 * 1280 * scale);
+    }
+  }
+  const expected = foot(18).clone();
+  await scene.start(hookOpening({ partner_list: heroes.slice(0, 1), wave_list: [{ unit_list: enemies.slice(0, 1) }] }), 10008);
+  close(foot(18).x, expected.x);
+  close(foot(18).y, expected.y);
+});
 
 const packet = () => ({
   partner_list: [{ pos: 1, bid: 70501, star: 5, hp: 100, speed: 150,

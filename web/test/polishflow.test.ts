@@ -175,8 +175,24 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   assert.equal(outgoing.filter(row => row.cmd === 11025).length, 0, "outside the guide target");
   await click("mainui_tab_4");
   sharesCenter(active("spine", guide), active("guildsign_battle_boss_btn"));
+  function checkIncomeColumn() {
+    const hud = active("campaign_hud");
+    const column = bounds(active("reward_layout", hud));
+    const upgrade = bounds(active("encounter_btn", hud));
+    assert.ok(column.top < bounds(active("tasks", hud)).bottom);
+    assert.ok(column.right < bounds(active("voyage", hud)).left);
+    assert.ok(upgrade.top <= column.bottom);
+  }
+  checkIncomeColumn();
+  const chest = active("resources_model");
+  const chestArt = active("spine", chest);
+  const compactScale = chestArt.scale.x;
+  const hitWidth = bounds(chest).right - bounds(chest).left;
   setVisibleHeight(1400);
   await settle();
+  checkIncomeColumn();
+  assert.ok(compactScale > 0 && compactScale < chestArt.scale.x && chestArt.scale.x <= 1);
+  assert.equal(bounds(chest).right - bounds(chest).left, hitWidth);
   sharesCenter(active("spine", guide), active("guildsign_battle_boss_btn"));
   assert.equal(active("skip_guide").worldPosition.y, 574);
   await click("skip_guide");

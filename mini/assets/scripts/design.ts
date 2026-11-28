@@ -1,6 +1,11 @@
 // The numbers every page shares: the design size and the campaign's fixed points.
 export const W = 720;
 export const H = 1280;
+export const ROLE_LAYER_Y = 300;
+
+export function hookFieldSize(width: number, height: number) {
+  return { scale: Math.min(width / W, height / H), ground: height * ROLE_LAYER_Y / H };
+}
 
 // what the original shows before anything has been passed (max_dun_id 0)
 export const FIRST_STAGE = 10010;

@@ -54,7 +54,6 @@ export const PREVIEW_ACTOR = 5;
 const PREVIEW_ALLY = 9, PREVIEW_ENEMY = 14;
 
 const LEFT_CELLS: Cell[] = [[27, 15], [28, 21], [29, 27], [17, 15], [18, 21], [19, 27], [7, 15], [8, 21], [9, 27], [15, 43], [11, 39]];
-const RIGHT_CELLS: Cell[] = [[53, 15], [52, 21], [51, 27], [63, 15], [62, 21], [61, 27], [73, 15], [72, 21], [71, 27], [65, 43], [69, 39]];
 const ROLE_Z_ORDER = [998, 995, 992, 999, 996, 993, 997, 994, 991, 990, 989];
 
 function battleSlot(pos: number): number {
@@ -66,28 +65,14 @@ function battleSlot(pos: number): number {
 // Original SkillAct.Pos2GridLeft / Pos2GridRight, including the special summoned-unit slots.
 export function battleCell(pos: number): Cell | undefined {
   const right = pos === 32 || pos === 42 || (pos >= 10 && pos <= 20);
-  return (right ? RIGHT_CELLS : LEFT_CELLS)[battleSlot(pos)];
+  const cell = LEFT_CELLS[battleSlot(pos)];
+  return right && cell ? [80 - cell[0], cell[1]] : cell;
 }
 
 export function battleZOrder(pos: number, initialPreview = false): number {
   // BattleRole.addToLayer uses slot 1 for ordinary left-side roles until resetZOrder.
   const slot = initialPreview && pos >= 1 && pos <= 9 ? 0 : battleSlot(pos);
   return ROLE_Z_ORDER[slot] ?? 0;
-}
-
-// The lead idle enemy in each lane stands at the original entry line (x = 42).
-// Space the rest by their battle positions so all the enemies of a wave can stand together.
-export function hookEnemyCells(positions: readonly number[]): Map<number, Cell> {
-  const cells = new Map<number, Cell>();
-  const inLane = new Map<number, number>();
-  for (const pos of Array.from(new Set(positions)).sort((a, b) => a - b)) {
-    if (pos < 10 || pos > 18) continue;
-    const y = RIGHT_CELLS[pos - 10][1];
-    const rank = inLane.get(y) ?? 0;
-    cells.set(pos, [42 + rank * 11, y]);
-    inLane.set(y, rank + 1);
-  }
-  return cells;
 }
 
 function previewTarget(fx: Fx, effectBid: number): number {

@@ -5,10 +5,10 @@
 import { Color, Director, Graphics, HorizontalTextAlignment, Label, Node, Sprite, Tween, UIOpacity, UITransform, Vec3, VerticalTextAlignment, director, sp, tween, view } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { playSpine, preloadSpines, setModel, spineData, spineNode } from "./spine";
-import { W, H } from "./design";
+import { W, H, ROLE_LAYER_Y, hookFieldSize } from "./design";
 import { GUILD_BOSS_COMBAT } from "./guildmodel";
 import { hookCast } from "./hookplan";
-import { attackOf, backTarget, battleCell, battleZOrder, blackOf, effectInfo, hitEvent, hitShare, hookEnemyCells, movePlan, moveTarget, shakeSteps } from "./skillplan";
+import { attackOf, backTarget, battleCell, battleZOrder, blackOf, effectInfo, hitEvent, hitShare, movePlan, moveTarget, shakeSteps } from "./skillplan";
 import type { Cell, Fx, MovePlan } from "./skillplan";
 import { FxList, effectResources, entitiesOf, flyEntity, playEntity } from "./skillfx";
 import type { Flight, FxRes, FxSpot } from "./skillfx";
@@ -18,7 +18,7 @@ import type { Msg } from "./shared/proto/codec";
 
 interface Models { p: { [bidStar: string]: string }; u: { [unit: string]: [string, number] } }
 
-const ROLE_LAYER_Y = 300, FAR_Y = 736, GROUND_Y = 40;
+const FAR_Y = 736, GROUND_Y = 40;
 const OBJECT_PARTNER = 2, OBJECT_UNIT = 3; // BattleObjectType; the elf (5) and the hallows come later
 
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -81,12 +81,12 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
   root.setPosition(-W / 2, -H / 2, 0);
   root.active = false;
   canvas.addChild(root);
-  const layer = (name: string, x: number, y: number) => {
+  const layer = (name: string, x: number, y: number, parent = root) => {
     const n = new Node(name);
     n.layer = root.layer;
     n.addComponent(UITransform).setAnchorPoint(0, 0);
     n.setPosition(x, y, 0);
-    root.addChild(n);
+    parent.addChild(n);
     return n;
   };
   // the ground picture is transparent in its lowest 114 rows (the original's battle UI covers them); a floor in its colour keeps the city scene from showing there
@@ -97,7 +97,23 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     floor.fill();
   }
   const single = layer("single_background", 0, 0);
-  const far = layer("far", 0, FAR_Y), ground = layer("ground", 0, GROUND_Y), blackLayer = layer("black", 0, 0), fxBelow = layer("fx_below", 0, ROLE_LAYER_Y), roles = layer("roles", 0, ROLE_LAYER_Y), fxAbove = layer("fx_above", 0, ROLE_LAYER_Y);
+  const far = layer("far", 0, FAR_Y), ground = layer("ground", 0, GROUND_Y), blackLayer = layer("black", 0, 0);
+  const field = hook ? layer("formation", 0, 0) : root;
+  if (hook) {
+    // Fit the portrait battlefield inside the visible screen. Both teams and their
+    // effects share this transform, including when the screen resizes during a move.
+    const fit = () => {
+      const { width, height } = view.getVisibleSize();
+      const { scale, ground } = hookFieldSize(width, height);
+      field.setScale(scale, scale, 1);
+      field.setPosition((W - W * scale) / 2, (H - height) / 2 + ground, 0);
+    };
+    fit();
+    view.on("design-resolution-changed", fit);
+    root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
+  }
+  const baseline = hook ? 0 : ROLE_LAYER_Y;
+  const fxBelow = layer("fx_below", 0, baseline, field), roles = layer("roles", 0, baseline, field), fxAbove = layer("fx_above", 0, baseline, field);
   // the effect layers sit as high as the role layer (battle_scene_view.lua: effect_layer_1 and _2 at map_init_y), so a scene effect's place is
   // counted from the fighters' ground line, not from the bottom of the screen
   // the darkening of a big skill (BattleSceneNewView.setBlack: a black layer over the map, under the fighters, fading in over 0.2 s)
@@ -673,16 +689,15 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
       if (mine !== token) return;
       const poses: Promise<void>[] = [];
       const objects = opening.objects as Msg[];
-      const idleCells = hook ? hookEnemyCells(objects.filter(o => Number(o.group) === 2).map(o => Number(o.pos))) : undefined;
       const tower = Number(opening.combat_type) === 7;
       for (const o of objects) {
         const pos = Number(o.pos);
         const type = Number(o.object_type), group = Number(o.group), bid = Number(o.object_bid);
         if (type === 5 && (tower || !(o.skills as Msg[] | undefined)?.length) &&
             !(o.sprites as Msg[] | undefined)?.some(sprite => Number(sprite.item_bid) > 0)) continue;
-        const home = idleCells?.get(pos) ?? battleCell(pos);
+        const home = battleCell(pos);
         if (!home) continue;
-        const [gx, gy] = home;
+        const gy = home[1];
         const unit = type === OBJECT_UNIT ? unitModels?.[bid] ?? models.u[bid] : undefined;
         const model = type === OBJECT_PARTNER ? models.p[`${bid}_${o.star}`] : unit?.[0];
         const unitSize = (unit?.[1] ?? 1000) / 1000;
@@ -690,7 +705,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         const fr = new Node(`fighter_${o.pos}`);
         fr.layer = root.layer;
         fr.addComponent(UITransform);
-        fr.setPosition(gx * (W / 80), gy * (H / 80), 0);
+        fr.setPosition(cellPos(home));
         const attachment = (name: string) => {
           const n = new Node(name);
           n.layer = root.layer;
