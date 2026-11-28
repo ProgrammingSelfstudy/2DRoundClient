@@ -58,11 +58,77 @@ async function model(res: string, action: string, parent: Node, isCurrent?: () =
     if (!parent.isValid || isCurrent?.() === false) { n.destroy(); return null; }
     setModel(s, data);
   } catch (e) { n.destroy(); console.warn(`skill fx ${res}: ${(e as Error).message}`); return null; }
-  const anims = Object.keys((s.skeletonData.skeletonJson as { animations?: object } | null)?.animations ?? {});
+  const anims = Object.keys((s.skeletonData?.skeletonJson as { animations?: object } | null)?.animations ?? {});
   const anim = s.findAnimation(action) ? action : ref.own || (isCurrent && anims.length === 1) ? anims[0] : "";
   if (!anim) { n.destroy(); return null; }
   parent.addChild(n);
   return { n, s, anim };
+}
+
+// Native SkillAct shares looping status models by resource and animation on each layer.
+// Keep a lease while loading too: a dispel may arrive before the texture finishes loading.
+export class BattleStatusEffects {
+  private loops = new Map<Node, Map<string, { refs: number; stop(): void }>>();
+  private playing = new Set<() => void>();
+
+  attach(parent: Node, res: string, action: string, x: number, y: number, scale: number, flip: number, loop: boolean): () => void {
+    if (!res) return () => {};
+    const key = [res, action, x, y].join("/");
+    const group = this.loops.get(parent) ?? new Map();
+    let shared = loop ? group.get(key) : undefined;
+    if (!shared) {
+      let live = true, node: Node | undefined;
+      const stop = () => {
+        if (!live) return;
+        live = false;
+        if (node?.isValid) { node.removeFromParent(); node.destroy(); }
+        if (loop) {
+          group.delete(key);
+          if (!group.size) this.loops.delete(parent);
+        }
+        this.playing.delete(stop);
+      };
+      shared = { refs: 0, stop };
+      if (loop) { group.set(key, shared); this.loops.set(parent, group); }
+      this.playing.add(stop);
+      void model(res, action, parent, () => live).then(found => {
+        if (!found) { stop(); return; }
+        node = found.n;
+        if (!live || !parent.isValid) { node.removeFromParent(); node.destroy(); return; }
+        node.setPosition(x, y, 0);
+        node.setScale(scale * flip, scale, 1);
+        if (!loop) found.s.setCompleteListener(stop);
+        playSpine(found.s, found.anim, loop);
+      }).catch(e => { stop(); console.warn(`battle effect ${res}: ${(e as Error).message}`); });
+    }
+    const acquired = shared;
+    acquired.refs++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--acquired.refs === 0) acquired.stop();
+    };
+  }
+
+  status(table: FxRes, entity: number, skinEntity: number, loop: boolean, caster: FxSpot, target: FxSpot, layers: FxLayers): () => void {
+    const row = table.r[entity];
+    if (!row) return () => {};
+    const [up, down] = table.r[skinEntity] ?? row;
+    const [, , upAct, downAct, type, scale, , xFix, yFix, , column] = row;
+    const area = type === 3 || type === 4;
+    const side = area && type === 3 ? caster.side : target.side;
+    const [x, y] = area ? fieldEffectPosition(3, side, target.row, column === 1, xFix, yFix, W, H, layers.rankGap)
+      : [xFix * target.side, yFix || target.height - 15];
+    const k = area || !scale ? 1 : scale / 1000, flip = area || scale ? side : 1;
+    const top = this.attach(area ? layers.above : target.above, up, upAct || "action", x, y, k, flip, loop);
+    const bottom = this.attach(area ? layers.below : target.below, down, downAct || "action", x, area ? y : 0, k, flip, loop);
+    return () => { top(); bottom(); };
+  }
+
+  clear() {
+    for (const stop of this.playing) stop();
+  }
 }
 
 // one model played once at a place and then removed; a model the release lacks is skipped. The action names the animation and, for most models,

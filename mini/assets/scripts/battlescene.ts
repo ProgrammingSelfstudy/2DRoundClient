@@ -4,19 +4,22 @@
 // screen shake, hurt or not) is worked out by skillplan.ts from tables/skill_fx.json; this file carries it out. Skill effects and the elf come later.
 import { Color, Director, Graphics, HorizontalTextAlignment, Label, Node, Rect, Size, Sprite, SpriteFrame, Tween, UIOpacity, UITransform, Vec3, VerticalTextAlignment, director, sp, tween, view } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
+import { BattleBuffBar, type BuffTable } from "./battlebuffs";
+import { battleHpBar, loadBattleHpArt } from "./battlehp";
 import { playSpine, preloadSpines, setModel, spineData, spineNode } from "./spine";
 import { W, H, ROLE_LAYER_Y, FAR_Y, GROUND_Y, CAMPAIGN_RANK_GAP, campaignCellY, campaignTerrain, hookFieldSize } from "./design";
 import { GUILD_BOSS_COMBAT } from "./guildmodel";
 import { hookCast } from "./hookplan";
 import { attackOf, backTarget, battleCell, battleZOrder, blackOf, effectInfo, hitEvent, hitShare, movePlan, moveTarget, shakeSteps } from "./skillplan";
 import type { Cell, Fx, MovePlan } from "./skillplan";
-import { FxList, effectResources, entitiesOf, flyEntity, playEntity } from "./skillfx";
+import { BattleStatusEffects, FxList, effectResources, entitiesOf, flyEntity, playEntity } from "./skillfx";
 import type { Flight, FxRes, FxSpot } from "./skillfx";
 import { applyMove, hitShiftOf, loadTune, speedOf } from "./skilltune";
 import type { Tune } from "./skilltune";
 import type { Msg } from "./shared/proto/codec";
 
 interface Models { p: { [bidStar: string]: string }; u: { [unit: string]: [string, number] } }
+interface Auras { p: Record<string, string>; u: Record<string, string>; s: Record<string, string>; fx: Record<string, number>; passives?: Record<string, string> }
 
 const OBJECT_PARTNER = 2, OBJECT_UNIT = 3; // BattleObjectType; the elf (5) and the hallows come later
 
@@ -31,6 +34,7 @@ export interface BattleScene {
   start(opening: Msg, mapId: number): Promise<void>;
   prepare(skillPlays: Msg[]): Promise<void>; // prewarm just the selected skill, before its clock starts
   playRoundStart(skillPlays: Msg[]): Promise<void>;
+  playRoundBuffs(entries: Msg[]): Promise<void>;
   play(skillPlays: Msg[]): Promise<void>; // one round's attacks (20004)
   stop(): void;
   round(n: number, max: number): void; // "第 n/max 回合" at the top, from the action count of 20002
@@ -48,11 +52,12 @@ export interface CastInfo { landed: number[]; hits: number[]; model: string; ani
 // A fighter's position node holds the body (flipped for the second group; one Spine per action file, only the playing one shown), a
 // hit-point bar and the floating numbers, which must not be flipped with the body.
 interface BattleVitals {
-  hp: number; hpMax: number; bar?: Graphics; buffs: Map<number, number>; status: Label;
+  hp: number; hpMax: number; bar?: Graphics; updateHp?: (fraction: number) => void; buffs: BattleBuffBar;
 }
 interface Fighter {
   group: number; type: number; bid: number; model: string; root: Node; body: Node; above: Node; below: Node; vitals: BattleVitals | null;
   dead: boolean;
+  skin: number;
   ph: boolean; // ph: stands as a placeholder (no model, or none the release carries)
   home: Cell; side: number; row: number; // its grid cell, +1 for the first group and -1 for the second, its row 1..3 (the original's obj_type and col)
   zOrder: number; // the original renderer depth of its home cell
@@ -65,13 +70,15 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
   const preview = mode === "preview";
   const hook = mode === "hook";
   const campaign = mode === "campaign";
-  const [, models, fx, fxRes, buffTable, skillNames] = await Promise.all([
+  const [, models, fx, fxRes, buffTable, skillNames, hpArt, auras] = await Promise.all([
     loadTune(() => loadJson<Tune>("tables/skill_tune.json")),
     loadJson<Models>("tables/battle_models.json"),
     loadJson<Fx>("tables/skill_fx.json"),
     loadJson<FxRes>("tables/skill_fx_res.json").catch(() => null), // a release without the effect table plays no skill effects
-    loadJson<{ [bid: string]: [string, number] }>("tables/buffs.json"), // buff bid -> name, 1 benefit / 2 harm
+    loadJson<BuffTable>("tables/buffs.json"),
     loadJson<{ k: { [skill: string]: [string] } }>("tables/hero_skill_info.json").catch(() => null), // skill bid -> name, for the skill-name banner
+    campaign ? loadBattleHpArt() : undefined,
+    !preview && hasFile("tables/battle_auras.json") ? loadJson<Auras>("tables/battle_auras.json") : undefined,
   ]);
   const root = new Node("battle_scene");
   root.layer = canvas.layer;
@@ -136,6 +143,11 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
   root.on(Node.EventType.TOUCH_END, () => tapped());
   let token = 0;
   const fighters = new Map<number, Fighter>();
+  const statusEffects = new BattleStatusEffects();
+  const layers = { above: fxAbove, below: fxBelow, rankGap: campaign ? CAMPAIGN_RANK_GAP : undefined };
+  const spot = (f: Fighter): FxSpot => ({ root: f.root, above: f.above, below: f.below, side: f.side,
+    height: 120 * f.body.scale.y, row: f.row, timeScale: preview ? 1.2 : 1 });
+  root.once(Node.EventType.NODE_DESTROYED, () => statusEffects.clear());
   const visualPlay = (play: Msg) => hook && fighters.get(Number(play.actor))?.group === 1 ? hookCast(fx, play) : play;
   const flights = new Set<Flight>();
   const cancelFlights = () => { for (const flight of flights) flight.cancel(); flights.clear(); };
@@ -201,26 +213,9 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     return n;
   };
 
-  // the line of status names over a fighter's hit-point bar; the position node is not flipped, so the text reads the right way
-  const statusLabel = (parent: Node) => {
-    const n = new Node("status");
-    n.layer = root.layer;
-    n.addComponent(UITransform).setContentSize(220, 22);
-    n.setPosition(0, 152, 0);
-    const l = n.addComponent(Label);
-    l.string = ""; // a Label starts as "label"
-    l.fontSize = 18;
-    l.lineHeight = 22;
-    l.overflow = Label.Overflow.NONE;
-    l.color = new Color(255, 235, 150, 255);
-    l.enableOutline = true;
-    l.outlineColor = new Color(0, 0, 0, 255);
-    l.outlineWidth = 2;
-    parent.addChild(n);
-    return l;
-  };
-
   const drawBar = (f: Fighter, vitals: BattleVitals) => {
+    const fraction = Math.max(0, Math.min(1, vitals.hp / vitals.hpMax));
+    if (vitals.updateHp) { vitals.updateHp(fraction); return; }
     const g = vitals.bar;
     if (!g) return;
     g.clear();
@@ -228,7 +223,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     g.rect(-BAR_W / 2 - 1, -1, BAR_W + 2, BAR_H + 2);
     g.fill();
     g.fillColor = f.group === 1 ? new Color(90, 220, 90, 255) : new Color(230, 70, 60, 255);
-    g.rect(-BAR_W / 2, 0, BAR_W * Math.max(0, Math.min(1, vitals.hp / vitals.hpMax)), BAR_H);
+    g.rect(-BAR_W / 2, 0, BAR_W * fraction, BAR_H);
     g.fill();
   };
 
@@ -405,22 +400,47 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     guildDamage.active = true;
   }
 
-  // buff_list of an effect: action 1 adds a status (its name floats up, green for a benefit, red for a harm), 2 takes it off, 3 only refreshes its rounds
-  const applyBuffs = (e: Msg) => {
-    const list = e.buff_list as Msg[] | undefined;
-    if (!list) return;
-    for (const b of list) {
-      const f = fighters.get(Number(b.target));
-      const vitals = f?.vitals;
-      if (!f || !vitals) continue;
-      const info = buffTable[String(b.buff_bid)], action = Number(b.action_type);
-      if (action === 2) vitals.buffs.delete(Number(b.id));
-      else {
-        if (action === 1 && info && !vitals.buffs.has(Number(b.id))) float(f, info[0], info[1] === 2 ? new Color(255, 110, 100, 255) : new Color(120, 255, 140, 255), false);
-        vitals.buffs.set(Number(b.id), Number(b.buff_bid));
-      }
-      vitals.status.string = Array.from(new Set(Array.from(vitals.buffs.values()).map(bid => buffTable[String(bid)]?.[0]).filter(Boolean))).join(" ");
+  // SpineRenderer.playPassiveSkillName and BattleModel.showbuffName give the two
+  // captions separate entrances; both originate on the fighter, below the HP bar.
+  const statusCaption = (f: Fighter, name: string, polarity: number, passive = false) => {
+    if (!hpArt) {
+      float(f, name, polarity === 2 ? new Color(255, 110, 100) : new Color(120, 255, 140), false);
+      return;
     }
+    const plate = new Node(passive ? "passive_skill_name" : "buff_name");
+    plate.layer = f.root.layer;
+    plate.addComponent(UITransform);
+    plate.addComponent(Sprite).spriteFrame = hpArt.passivePlate;
+    const opacity = plate.addComponent(UIOpacity);
+    const color = passive ? new Color(255, 227, 128) : polarity === 1 ? new Color(210, 255, 166) : new Color(208, 223, 231);
+    const outline = passive ? new Color(172, 80, 35) : polarity === 1 ? new Color(70, 87, 38) : new Color(49, 62, 79);
+    const label = text(plate, name, 20, color, 0, 0).getComponent(Label)!;
+    label.outlineColor = outline;
+    label.outlineWidth = 1;
+    const y = spot(f).height / 2;
+    const delay = passive ? 0 : .3 * (1 + f.root.children.filter(n => n.name === "buff_name").length);
+    const travel = passive ? 1.1 : .6;
+    plate.setPosition(0, y);
+    plate.setScale(.6, .6, 1);
+    opacity.opacity = 0;
+    f.root.addChild(plate);
+    tween(opacity).delay(delay).set({ opacity: 100 }).to(.4, { opacity: 255 }).to(travel, { opacity: 100 }).to(.15, { opacity: 0 }).start();
+    tween(plate).delay(delay).to(.4, { position: new Vec3(0, y + 50), scale: new Vec3(1.2, 1.2, 1) })
+      .to(travel, { position: new Vec3(0, y + 125), scale: new Vec3(.9, .9, 1) })
+      .delay(.15).call(() => plate.destroy()).start();
+  };
+
+  const applyBuff = (entry: Msg, caster?: Fighter) => {
+    const f = fighters.get(Number(entry.target));
+    if (!f?.vitals || f.dead) return;
+    const added = f.vitals.buffs.update(entry, fxRes ? (entity, loop, useSkin) => {
+      const skin = fxRes.r[entity]?.[4] === 3 ? caster?.skin : f.skin;
+      const override = skin && useSkin ? auras?.fx[skin + "_" + entry.buff_bid] : 0;
+      return statusEffects.status(fxRes, entity, override ?? 0, loop, spot(caster ?? f), spot(f), layers);
+    } : undefined);
+    if (!added || Number(entry.action_type) !== 1) return;
+    const [name, polarity] = buffTable[Number(entry.buff_bid)];
+    statusCaption(f, name, polarity);
   };
 
   const cellPos = (c: Cell) => new Vec3(c[0] * W / 80, campaign ? campaignCellY(c[1]) : c[1] * H / 80, 0);
@@ -615,10 +635,10 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
 
   // hit k of n of an effect: the effect's damage is split into n hits (the effect row's split_hurt), each showing hitShare of it; the target is shown
   // hurt at the first, and its hit points, death, statuses and the rest wait for the last, as in BattleModel.playMagic
-  const hit = async (e: Msg, k = 1, n = 1) => {
+  const hit = async (e: Msg, k = 1, n = 1, caster = fighters.get(Number(e.actor))) => {
     const last = k === n;
     const f = fighters.get(Number(e.target));
-    if (last) applyBuffs(e);
+    if (last) (e.buff_list as Msg[] | undefined)?.forEach(entry => applyBuff(entry, caster));
     const vitals = f?.vitals;
     if (!f || !vitals) return;
     if (Number(e.is_hit) === 0) { if (k === 1) dodge(f); return; }
@@ -635,6 +655,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
       if (last && (Number(e.is_dead) === 1 || vitals.hp === 0)) {
         await perform(f, "hurt", false);
         f.dead = true;
+        vitals.buffs.clear();
         f.root.active = false;
       } else if (k === 1 && !noHurt) void perform(f, "hurt", false);
     } else if (change > 0) float(f, `+${share}`, new Color(90, 255, 120, 255), false);
@@ -664,6 +685,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     show(on) { root.active = on; },
     stop() {
       token++;
+      statusEffects.clear();
       cancelFlights();
       root.active = false;
       if (preview) clearPreview();
@@ -687,6 +709,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     },
     async start(opening, mapId) {
       const mine = ++token;
+      statusEffects.clear();
       cancelFlights();
       if (preview) clearPreview();
       else {
@@ -751,6 +774,12 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         body.addComponent(UITransform);
         body.setScale(group === 1 ? size : -size, size, 1); // the second group faces the first
         fr.addChild(body);
+        const skin = Number((o.extra_data as Msg[] | undefined)?.find(e => Number(e.extra_key) === 5)?.extra_value) || 0;
+        const innate = type === OBJECT_PARTNER ? auras?.p[bid + "_" + o.star] : type === OBJECT_UNIT ? auras?.u[bid] : undefined;
+        if (innate) {
+          const aura = (skin && auras?.s[skin]) || innate;
+          statusEffects.attach(attachment("encircle_effect"), aura, "action", 0, 0, Math.max(1, size), group === 1 ? 1 : -1, true);
+        }
         const above = attachment("top_effect_root");
         let vitals: BattleVitals | null = null;
         if (!preview) {
@@ -759,16 +788,15 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
           barNode.addComponent(UITransform);
           barNode.setPosition(0, 130, 0);
           fr.addChild(barNode);
-          vitals = { hp: Number(o.hp), hpMax: Math.max(1, Number(o.hp_max)), bar: originalOnly ? undefined : barNode.addComponent(Graphics),
-            buffs: new Map(), status: statusLabel(fr) };
+          vitals = { hp: Number(o.hp), hpMax: Math.max(1, Number(o.hp_max)),
+            bar: hpArt || originalOnly ? undefined : barNode.addComponent(Graphics),
+            updateHp: hpArt ? battleHpBar(barNode, o, hpArt) : undefined,
+            buffs: new BattleBuffBar(barNode, buffTable) };
           // SpineRenderer.setupUI only creates enemy HP UI in the normal (idle) battle.
           // Keep local vitals for hits/deaths; hiding the UI must not skip combat state updates.
-          if (hook && group === 1) {
-            barNode.active = false;
-            vitals.status.node.active = false;
-          }
+          if ((hook && group === 1) || (campaign && type !== OBJECT_PARTNER && type !== OBJECT_UNIT)) barNode.active = false;
         }
-        const f: Fighter = { group, type, bid, model: model ?? "", ph: false, seq: 0, zOrder: battleZOrder(pos, preview), home, side: group === 1 ? 1 : -1, row: Math.max(1, Math.min(3, Math.round((gy - 9) / 6))), root: fr, body, above, below, vitals, dead: false, files: new Map() };
+        const f: Fighter = { group, type, bid, skin, model: model ?? "", ph: false, seq: 0, zOrder: battleZOrder(pos, preview), home, side: group === 1 ? 1 : -1, row: Math.max(1, Math.min(3, Math.round((gy - 9) / 6))), root: fr, body, above, below, vitals, dead: false, files: new Map() };
         if (vitals) drawBar(f, vitals);
         fighters.set(pos, f);
         roles.addChild(fr);
@@ -794,7 +822,6 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
                 const bounds = found.s.node.getComponent(UITransform)!;
                 const barY = Math.max(130, (1 - bounds.anchorY) * bounds.height * size + 10);
                 fr.getChildByName("bar")!.setPosition(0, barY, 0);
-                vitals.status.node.setPosition(0, barY + 22, 0);
               }
               await perform(f, "stand2", true);
             }
@@ -839,7 +866,21 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
       }
     },
     async playRoundStart(plays) {
-      for (const play of plays) await Promise.all(((play.effect_play ?? []) as Msg[]).map(effect => hit(effect)));
+      for (const play of plays) {
+        const actor = fighters.get(Number(play.actor));
+        const name = auras?.passives?.[String(play.skill_bid)];
+        if (actor && name && hpArt) statusCaption(actor, name, 1, true);
+        await Promise.all(((play.effect_play ?? []) as Msg[]).map(effect => hit(effect, 1, 1, actor)));
+      }
+    },
+    async playRoundBuffs(entries) {
+      for (const entry of entries) {
+        applyBuff(entry);
+        const f = fighters.get(Number(entry.target)), change = Number(entry.change_value);
+        if (!f?.vitals || Number(entry.change_type) !== 1 || !change) continue;
+        const hp = Math.max(0, Math.min(f.vitals.hpMax, f.vitals.hp + change));
+        await hit({ target: entry.target, is_hit: 1, hp, hp_changed: change, is_dead: entry.is_dead });
+      }
     },
     // the attacks of a round in their order: the attacker plays its action, runs to the first enemy it hits on the animation's move event and back on
     // its back event, the screen shakes on shake_point, and the hits land on its hit events, one part of an effect's split damage at each (parts the
@@ -891,12 +932,10 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         const parts = preview ? [] : effects.map(e => ({ e, n: effectInfo(fx, Number(e.effect_bid))?.splitHurt ?? 1, done: 0 }));
         const pending: Promise<void>[] = [];
         // the skill's effect models: the lists of its effect rows play at the animation's ready, attack (with the scene's area effects) and first hit
-        const spot = (f: Fighter): FxSpot => ({ root: f.root, above: f.above, below: f.below, side: f.side, height: 120 * f.body.scale.y, row: f.row, timeScale: preview ? 1.2 : 1 });
         const bids = effects.map(e => Number(e.effect_bid));
         if (fxRes && lastCast) lastCast.entities = Array.from(new Set([0, 1, 2, 3, 4, 5].reduce<number[]>((all, list) => all.concat(entitiesOf(fxRes, bids, list)), [])));
         const targets = effects.map(e => fighters.get(Number(e.target))).filter((t): t is Fighter => !!t && t.group !== actor.group);
         const isCurrent = () => mine === token && cast === previewCastToken;
-        const layers = { above: fxAbove, below: fxBelow, rankGap: campaign ? CAMPAIGN_RANK_GAP : undefined };
         const playFx = (list: number, onTargets: boolean, onlyTarget?: Fighter) => {
           if (!fxRes || mine !== token) return;
           if (preview && onTargets) {
@@ -959,7 +998,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
             }
             playFx(FxList.hit, true, target);
           }
-          for (const part of parts) if (part.done < part.n && (!onlyTarget || fighters.get(Number(part.e.target)) === onlyTarget)) pending.push(hit(part.e, ++part.done, part.n));
+          for (const part of parts) if (part.done < part.n && (!onlyTarget || fighters.get(Number(part.e.target)) === onlyTarget)) pending.push(hit(part.e, ++part.done, part.n, actor));
         };
         const flyBids = bids.filter(id => fx.fly?.[String(id)]);
         const projectile = flyBids.length > 0;

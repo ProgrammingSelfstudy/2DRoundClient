@@ -4,6 +4,7 @@ files' own accessors are the reliable reader):
   b: "<unit id>" -> head_icon of the stage unit's boss, the picture resource/headicon/b<head_icon>.jpg the stage page shows
   p: "<bid>_<star>" -> Spine model of a hero (Config.PartnerData.data_partner_star res_id)
   u: "<unit id>" -> [body model, model_size in thousandths] for the monsters of the main-line stages (the stage's unit and its monster1..5, boss)
+  With selection="auras", export fight_effect by hero/star, unit and skin, plus skin overrides for buff effect entities.
 
   python3 pipeline/battle_models_table.py <lua dir ePoCrKQk.../> <out.json>
 """
@@ -16,31 +17,55 @@ LUA = r'''
 local dir = arg[1]
 Config = {}
 function TI18N(s) return s end
-for _, f in ipairs({"unit_data1", "unit_data2", "unit_data3", "unit_data", "partner_data", "dungeon_data"}) do
+for _, f in ipairs({"unit_data1", "unit_data2", "unit_data3", "unit_data", "partner_data", "dungeon_data", "partner_skin_data"}) do
   dofile(dir .. "/" .. f .. ".lua")
 end
 local out, seen = {p = {}, u = {}}, {}
-local function unit(id)
-  if not id or id == 0 or seen[id] then return end
-  seen[id] = true
-  local u = Config.UnitData.data_unit(id)
-  if not u then return end
-  out.u[tostring(id)] = {u.body_id, u.model_size or 1000}
-  for _, k in ipairs({"monster1", "monster2", "monster3", "monster4", "monster5", "boss_id"}) do unit(u[k]) end
-end
-out.b = {}
-for id, _ in pairs(Config.DungeonData.data_drama_dungeon_info_table) do
-  local d = Config.DungeonData.data_drama_dungeon_info(id)
-  if d then
-    unit(d.unit_id)
-    local u = Config.UnitData.data_unit(d.unit_id)
-    local boss = u and Config.UnitData.data_unit(u.boss_id)
-    if boss and boss.head_icon then out.b[tostring(d.unit_id)] = boss.head_icon end
+if arg[2] == "auras" then
+  out.s, out.fx = {}, {}
+  local function keep(dst, key, effect)
+    if effect and effect ~= "" then dst[tostring(key)] = effect end
   end
-end
-for key, _ in pairs(Config.PartnerData.data_partner_star_table) do
-  local s = Config.PartnerData.data_partner_star(key)
-  if s then out.p[key] = s.res_id end
+  for key in pairs(Config.PartnerData.data_partner_star_table) do
+    keep(out.p, key, Config.PartnerData.data_partner_star(key).fight_effect)
+  end
+  for _, part in ipairs({Config.UnitData1, Config.UnitData2, Config.UnitData3}) do
+    for _, rows in ipairs({part.data_unit1_table, part.data_unit2_table}) do
+      for id in pairs(rows) do
+        if not seen[id] then
+          seen[id] = true
+          keep(out.u, id, Config.UnitData.data_unit(id).fight_effect)
+        end
+      end
+    end
+  end
+  for id, skin in pairs(Config.PartnerSkinData.data_skin_info) do keep(out.s, id, skin.fight_effect) end
+  for key, override in pairs(Config.PartnerSkinData.data_bufftospine) do
+    if override.effect_bid ~= 0 then out.fx[key] = override.effect_bid end
+  end
+else
+  local function unit(id)
+    if not id or id == 0 or seen[id] then return end
+    seen[id] = true
+    local u = Config.UnitData.data_unit(id)
+    if not u then return end
+    out.u[tostring(id)] = {u.body_id, u.model_size or 1000}
+    for _, k in ipairs({"monster1", "monster2", "monster3", "monster4", "monster5", "boss_id"}) do unit(u[k]) end
+  end
+  out.b = {}
+  for id, _ in pairs(Config.DungeonData.data_drama_dungeon_info_table) do
+    local d = Config.DungeonData.data_drama_dungeon_info(id)
+    if d then
+      unit(d.unit_id)
+      local u = Config.UnitData.data_unit(d.unit_id)
+      local boss = u and Config.UnitData.data_unit(u.boss_id)
+      if boss and boss.head_icon then out.b[tostring(d.unit_id)] = boss.head_icon end
+    end
+  end
+  for key, _ in pairs(Config.PartnerData.data_partner_star_table) do
+    local s = Config.PartnerData.data_partner_star(key)
+    if s then out.p[key] = s.res_id end
+  end
 end
 local function enc(v)
   if type(v) == "table" then
@@ -53,11 +78,11 @@ io.write(enc(out))
 '''
 
 
-def table(lua_dir):
+def table(lua_dir, selection="models"):
     with tempfile.NamedTemporaryFile("w", suffix=".lua") as f:
         f.write(LUA)
         f.flush()
-        r = subprocess.run(["luajit", f.name, lua_dir], capture_output=True, text=True)
+        r = subprocess.run(["luajit", f.name, lua_dir, selection], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(r.stderr)
     return json.loads(r.stdout)

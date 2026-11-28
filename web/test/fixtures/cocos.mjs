@@ -260,7 +260,7 @@ export async function cocosFixture({ engineDir, typescriptPath, releaseDir, desi
       && cell.bottom >= clip.bottom - tolerance && cell.top <= clip.top + tolerance,
     `${node.name} ${JSON.stringify(cell)} is outside ${view.name} ${JSON.stringify(clip)}`);
   }
-  return { cc, canvas, load, tap, tapAt, tapCenter, swipe, wheel, settle, bounds, assertInside, setVisibleHeight };
+  return { cc: engine, canvas, load, tap, tapAt, tapCenter, swipe, wheel, settle, bounds, assertInside, setVisibleHeight };
 }
 
 export function findActive(root, name) {

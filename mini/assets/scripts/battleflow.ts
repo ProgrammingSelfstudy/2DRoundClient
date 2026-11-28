@@ -81,11 +81,16 @@ export async function runFight(feed: Feed, scene: BattleScene, opening: Msg, map
       if (replay) scene.caption(`录像回放 · 第${roundNumber}/${MAX_ROUNDS}回合`);
       else scene.round(roundNumber, MAX_ROUNDS);
     }
-    if ([2, 7].includes(Number(opening.combat_type))) await scene.playRoundStart((next.msg.skill_plays as Msg[] | undefined) ?? []);
+    const startPlays = next.msg.skill_plays as Msg[] | undefined;
+    if (startPlays?.length) await scene.playRoundStart(startPlays);
+    const startBuffs = next.msg.round_buff as Msg[] | undefined;
+    if (startBuffs?.length) await scene.playRoundBuffs(startBuffs);
     feed.send(20019);
     const plays = await feed.take([20004, resultCmd]);
     if (plays.cmd === resultCmd) return plays.msg;
     await scene.play((plays.msg.skill_plays as Msg[] | undefined) ?? []);
+    const endBuffs = plays.msg.round_buff as Msg[] | undefined;
+    if (endBuffs?.length) await scene.playRoundBuffs(endBuffs);
     feed.send(20005);
     next = await feed.take([20002, resultCmd]);
     if (next.cmd === resultCmd) return next.msg;

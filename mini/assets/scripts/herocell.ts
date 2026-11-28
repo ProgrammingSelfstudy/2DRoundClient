@@ -27,7 +27,7 @@ export function catalogEntry(growth: CatalogGrowth, bid: number, star: number) {
 export const CELL = 119;
 const COMMON = "ui/common/common.json";
 // HeroConst.CampType -> the badge frame (PathTool.getHeroCampTypeIcon)
-const CAMP: { [camp: number]: string } = { 1: "common_90067", 2: "common_90068", 3: "common_90069", 4: "common_90070", 5: "common_90079", 7: "common_900072" };
+export const HERO_CAMP_FRAMES: { [camp: number]: string } = { 1: "common_90067", 2: "common_90068", 3: "common_90069", 4: "common_90070", 5: "common_90079", 7: "common_900072" };
 
 type HeroAppearance = { headId?: number; camp?: number; itemIcon?: number };
 
@@ -69,7 +69,7 @@ export function heroCellMaker(table: PartnerTable, layer: number, onTap?: (h: He
     if (camp) {
       const c = sprite(cell, "camp", 19 - CELL / 2, 100 - CELL / 2, 58, 58);
       c.node.setScale(0.6, 0.6, 1);
-      setFrame(c, common(CAMP[camp] ?? "common_90071"));
+      setFrame(c, common(HERO_CAMP_FRAMES[camp] ?? "common_90071"));
     }
     const starY = 20 - CELL / 2;
     if (originalStars && star >= 10) {

@@ -1,31 +1,25 @@
 #!/usr/bin/env python3
-"""The battle statuses for the release: buff bid -> [name, positive_or_negative] from the restored skill_data.lua (Config.SkillData.data_get_buff).
-positive_or_negative is 1 for a benefit and 2 for a harm. The battle scene floats the name over a unit when it gets the status and lists the
-statuses under its hit-point bar.
+"""Export data_get_buff as [name, polarity, battle icon, join_type, group, on-add effect, release after playing, on-tick effect].
 
-  python3 pipeline/buffs_table.py <lua dir ePoCrKQk.../> <out.json>
+  python3 pipeline/buffs_table.py <restored Lua tables directory> <out.json>
 """
 import json
-import re
+from pathlib import Path
 import sys
+
+from lua_ui_data import table as lua_table
 
 
 def table(lua_dir):
-    src = open(f"{lua_dir}/skill_data.lua", encoding="utf-8").read()
-    src = src[src.index("Config.SkillData.data_get_buff = {"):]
-    src = src[:src.index("\n}\n")]
-    out = {}
-    for m in re.finditer(r"\n\t\[(\d+)\] = \{\n(.*?)\n\t\},", src, re.S):
-        body = m.group(2)
-        name = re.search(r'\bname = "([^"]*)"', body)
-        pon = re.search(r"\bpositive_or_negative = (\d+)", body)
-        if name and pon:
-            out[m.group(1)] = [name.group(1), int(pon.group(1))]
-    assert len(out) > 2000, len(out)  # data_get_buff_length is 2097
-    return out
+    rows = lua_table(Path(lua_dir) / "skill_data.lua", "Config.SkillData.data_get_buff")
+    # BattleModel.addBuff admits persistent statuses and the special group 3211.
+    return {bid: [row["name"], row["positive_or_negative"],
+                  row["icon"] if row["is_passive"] == 1 or row["group"] == 3211 else 0,
+                  row["join_type"], row["group"], row["res"] if row["is_passive"] == 1 else 0,
+                  row["is_release"], row["efftive_effect"] if row["is_passive"] == 1 else 0] for bid, row in rows.items()}
 
 
 if __name__ == "__main__":
-    t = table(sys.argv[1])
-    json.dump(t, open(sys.argv[2], "w"), ensure_ascii=False, separators=(",", ":"))
-    print(len(t), "buffs")
+    result = table(sys.argv[1])
+    Path(sys.argv[2]).write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    print(len(result), "buffs")

@@ -184,6 +184,19 @@ def main(assets, version, groups, out_dir=None):
     rep = f"{assets}/reports"
     audit = {r["name"].rsplit(".", 1)[0]: r for r in json.load(open(f"{rep}/audit.json"))["images"]}
     found = json.load(open(f"{rep}/resmap.json"))["found"]
+    if "battle" in groups or "battle-buffs" in groups:
+        from battle_models_table import table as battle_models
+        from buffs_table import table as buffs
+        from skill_fx_res_table import entities
+        from hero_skills_table import skill_rows
+        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
+        buff_rows, auras, effects = buffs(lua), battle_models(lua, "auras"), entities(lua)
+        auras["passives"] = {bid: row[1] for bid, row in skill_rows(lua).items()
+                             if row[8] == "passive_skill" and row[22] == 1}
+        effect_ids = {row[i] for row in buff_rows.values() for i in (5, 7)} | set(auras["fx"].values())
+        models = {name for kind in ("p", "u", "s") for name in auras[kind].values()}
+        models.update(name for id_ in effect_ids for name in effects.get(str(id_), [])[:2] if name)
+        groups = set(groups) | {"fx-" + name for name in models}
     if "mainui" in groups:
         sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
         from resource_hash import resource_hash
@@ -222,8 +235,8 @@ def main(assets, version, groups, out_dir=None):
                     h = resource_hash(path)
                     if h not in found and os.path.exists(f"{pkg}/{h[0]}/{h}.{ext}"):
                         found[h] = path
-                atlas = next((h for h, path in found.items() if path == f"{SPINE_BASE}/{model}/{name}.atlas"), None)
-                for line in (open(f"{pkg}/{atlas[0]}/{atlas}.atlas", encoding="utf-8", errors="replace").read().splitlines() if atlas else []):
+                atlas = resource_hash(f"{SPINE_BASE}/{model}/{name}.atlas")
+                for line in (open(f"{pkg}/{atlas[0]}/{atlas}.atlas", encoding="utf-8", errors="replace").read().splitlines() if atlas in found else []):
                     if line.strip().lower().endswith(".png"):
                         path = f"{SPINE_BASE}/{model}/{line.strip()}"
                         h = resource_hash(path)
@@ -417,8 +430,20 @@ def main(assets, version, groups, out_dir=None):
         tune_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skill_tune.json")  # the hand corrections made with ?skilltune= (mini/serve.py saves it here)
         tune = open(tune_path, "rb").read() if os.path.exists(tune_path) else b'{"anim":{},"move":{},"fx":{}}'
         put("tables/skill_tune.json", json.dumps(json.loads(tune), separators=(",", ":"), sort_keys=True).encode(), "json", "battle", "skill_tune.json")
-        from buffs_table import table as buffs  # the battle statuses: name and benefit / harm
-        put("tables/buffs.json", json.dumps(buffs(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "battle", "skill_data.lua")
+
+    if "battle" in groups or "battle-buffs" in groups:
+        sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
+        from resource_hash import resource_hash
+        put("tables/battle_auras.json", json.dumps(auras, separators=(",", ":")).encode(), "json", "battle", "partner_data.lua, unit_data*.lua, partner_skin_data.lua")
+        put("tables/buffs.json", json.dumps(buff_rows, ensure_ascii=False, separators=(",", ":")).encode(), "json", "battle", "skill_data.lua")
+        for icon in sorted({row[2] for row in buff_rows.values()} - {0}):
+            path = f"resource/bufficon/{icon}.png"  # PathTool.getBuffRes
+            image = audit.get(resource_hash(path))
+            if image is None:
+                unconverted.append(path)
+                continue
+            put(f"ui/bufficon/{icon}.webp", z.read("decoded/" + image["name"]), image["fmt"], "battle", path,
+                w=image["w"], h=image["h"])
 
     manifest = {"version": version, "platform": "web", "files": files}
     json.dump(manifest, open(f"{out}/manifest.web.json", "w"), ensure_ascii=False, indent=1)
