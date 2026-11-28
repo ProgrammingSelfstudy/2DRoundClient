@@ -26,6 +26,7 @@ export interface StarPicker {
 }
 export interface StarActions {
   stock: GrowthStock;
+  openAltar?(bid: number): void;
   select(hero: Hero, picker: StarPicker): void;
   submit(hero: Hero, request: () => StarRequest | null): void;
 }
@@ -134,7 +135,10 @@ export async function buildHeroStarPanel(
   const costAtlas = new SpriteAtlas();
   buttonLabel.imageAtlas = balance.imageAtlas = costAtlas;
   const altar = uiLabel(tab, "fuse_link", "前往祭坛", up.position.x, up.position.y + 60, 150, 32, 22, new Color(15, 247, 85));
-  altar.node.on(Node.EventType.TOUCH_END, () => notice("祭坛暂未开放"));
+  altar.node.on(Node.EventType.TOUCH_END, () => {
+    if (hero && actions?.openAltar) actions.openAltar(hero.bid);
+    else notice("祭坛暂未开放");
+  });
   node("label_tip").getComponent(Label)!.string = REFUND_NOTE;
   const redPoint = growthFrame(up, "common_1014", 91, 27);
   const makeHero = heroCellMaker(partners, parent.layer, undefined, true);

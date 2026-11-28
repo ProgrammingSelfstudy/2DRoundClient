@@ -19,7 +19,7 @@ function sameState(a: HeroInfo, b: HeroInfo): boolean {
     !!a.locked === !!b.locked && !!a.resonating === !!b.resonating && !!a.temporary === !!b.temporary;
 }
 
-export function heroGrowth(app: App, openOwned: (detail: HeroDetail, hero: HeroInfo) => Promise<void>) {
+export function heroGrowth(app: App, openOwned: (detail: HeroDetail, hero: HeroInfo) => Promise<void>, openAltar?: (bid: number) => void) {
   const { store, session } = app;
   const popup = app.windows.define("popup", async parent => {
     const w = await buildHeroGrowthDialog(parent, message => app.toast(message));
@@ -120,6 +120,7 @@ export function heroGrowth(app: App, openOwned: (detail: HeroDetail, hero: HeroI
     const offHeroes = store.watch("heroes", detail.refreshStar);
     detail.root.once(Node.EventType.NODE_DESTROYED, () => { offAssets(); offBag(); offHeroes(); });
     detail.onStar({
+      openAltar,
       stock: { heroes: () => store.heroes, available },
       select(hero, picker) {
         if (busy || !detail.isShowingStar(hero)) return;

@@ -15,10 +15,11 @@ import type { Win } from "./windows";
 
 export interface HeroFeature {
   page: Win<HeroPage>;
+  inspectCatalog(bid: number, star: number): Promise<void>;
   inspectRewardHero(bid: number, source: Node): Promise<void>;
 }
 
-export function heroFeature(app: App, formation: FormationFeature, gear: HeroEquipmentFeature): HeroFeature {
+export function heroFeature(app: App, formation: FormationFeature, gear: HeroEquipmentFeature, openAltar?: (bid: number) => void): HeroFeature {
   const { session, store, windows, log } = app;
 
   const preview = windows.define("popup", parent => buildSkillPreview(parent, log), w => w.close());
@@ -29,7 +30,7 @@ export function heroFeature(app: App, formation: FormationFeature, gear: HeroEqu
     const attrs = await session.request(11063, { partner_id: hero.partner_id }, 11063);
     if (d.isShowing(hero)) d.setAttrs(Number(attrs.partner_id), attrs);
   }
-  const attachGrowth = heroGrowth(app, openOwned);
+  const attachGrowth = heroGrowth(app, openOwned, openAltar);
 
   const makeDetail = async (parent: Node) => {
     const d = await buildHeroDetail(parent, gear);
@@ -88,6 +89,7 @@ export function heroFeature(app: App, formation: FormationFeature, gear: HeroEqu
 
   return {
     page,
+    async inspectCatalog(bid, star) { (await formationDetail.front()).openCatalog(bid, star); },
     async inspectRewardHero(bid, source) {
       if (!source.activeInHierarchy) return;
       const d = await formationDetail.front();

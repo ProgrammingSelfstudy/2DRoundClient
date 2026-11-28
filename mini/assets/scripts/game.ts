@@ -40,10 +40,11 @@ import { starTowerFeature } from "./startower";
 import { summonFeature } from "./summon";
 import { varietyFeature } from "./varietystore";
 import { seerFeature } from "./seerpalace";
+import { altarFeature } from "./altar";
 import { trainingCampFeature } from "./trainingcamp";
 import type { Win } from "./windows";
 
-const buildingEntries: Readonly<Record<number, string>> = { 1: "shop", 3: "arena", 4: "tower", 5: "summon", 8: "seer", 10: "variety" };
+const buildingEntries: Readonly<Record<number, string>> = { 1: "shop", 3: "arena", 4: "tower", 5: "summon", 7: "altar", 8: "seer", 10: "variety" };
 
 export async function enterCity(app: App, social = new SocialSession(app.session)): Promise<void> {
   const { store, windows, query, log } = app;
@@ -66,17 +67,17 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const closeCompetitive = (except?: string) => Object.entries(competitive).forEach(([entry, feature]) => { if (entry !== except) feature.close(); });
   const campaign = campaignFeature(app, formation, target => navigate(target), () => cityPolish.challenge());
   const inventory = inventoryFeature(app, () => navigate("heroes"));
-  const heroes = heroFeature(app, formation, inventory.gear);
+  const heroes = heroFeature(app, formation, inventory.gear, bid => attempt(app, () => altar.open(bid)));
   const bag = inventory.page;
   const guild = guildFeature(app, formation);
 
   let tab = 1;
   let socialShown = false, welfareShown = false, towerShown = false, summonShown = false, growthShown = false, festivalShown = false;
-  let escortShown = false, campShown = false, daysRankShown = false;
+  let escortShown = false, campShown = false, daysRankShown = false, altarShown = false;
   const syncCity = () => {
     if (!city.root.isValid) return;
     city.root.active = !socialShown && !welfareShown;
-    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown && !festivalShown && !escortShown && !campShown && !daysRankShown);
+    main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown && !festivalShown && !escortShown && !campShown && !daysRankShown && !altarShown);
   };
   const socialPanel = socialFeature(app, main, social, shown => {
     socialShown = shown;
@@ -97,6 +98,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
   const shop = shopFeature(app);
   const variety = varietyFeature(app);
+  const altar = altarFeature(app, heroes.inspectCatalog, visible => { altarShown = visible; syncCity(); });
   // 伟大召唤处: 声望商城 opens the shop's prestige tab, 特权商店 the privilege page of the recharge window
   const seer = seerFeature(app, () => { seer.close(); attempt(app, shop.openPrestige); }, () => { seer.close(); navigate("privilege"); });
   const pay = payFeature(app, heroes.inspectRewardHero);
@@ -150,6 +152,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     summon.close();
     tower.close();
     dungeons.close();
+    altar.close();
     escort.close();
     camp.close();
     shop.close(); variety.close(); seer.close();
@@ -183,6 +186,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   navigate = target => {
     if (fighting()) return;
     target = payEntryForIcon(Number(target)) ?? entryId(target);
+    if (target !== "altar") altar.close();
     if (target === "daysrank") {
       if (!store.icons.includes(DAYSRANK_ICON) || !hasFile(DAYSRANK_TABLE)) { app.toast(entryUnavailable(target)); return; }
       const locked = entryLock(target, { level: store.role.lev, maxStage: Number(store.drama?.max_dun_id ?? 0) });
@@ -254,6 +258,11 @@ export async function enterCity(app: App, social = new SocialSession(app.session
       summon.close();
       tower.close();
       attempt(app, shop.open);
+      return;
+    }
+    if (target === "altar") {
+      selectTab(1);
+      attempt(app, () => altar.open());
       return;
     }
     if (target === "seer") { // 伟大召唤处: the seer palace

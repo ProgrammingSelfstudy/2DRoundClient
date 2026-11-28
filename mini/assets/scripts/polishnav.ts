@@ -29,7 +29,7 @@ const entries = [
   ["tasks", "日常任务", "日常", "daily"], ["milestones", "通关奖励"], ["online", "在线礼包"],
   ["hallows", "神技"], ["voyage", "远航"], ["stronger", "我要变强"], ["map", "章节地图"],
   ["world", "世界等级"], ["quick", "快速作战", "快速挂机"],
-  ["arena", "竞技场"], ["rank", "排行榜"], ["guild", "公会"], ["dungeons", "历练", "trials"], ["forge", "锻造"],
+  ["arena", "竞技场"], ["rank", "排行榜"], ["guild", "公会"], ["dungeons", "历练", "trials"], ["forge", "锻造"], ["altar", "祭坛"],
   ["friends", "好友"], ["chat", "聊天"], ["shop", "商城", "商店"], ["stone", "材料副本"], ["endless", "无尽试炼", "endless_trail", "endlesstrail"],
   ["escort", "护送", "萌兽寻宝"],
   ["trainingcamp", "训练营", "practise", "training-camp"],
