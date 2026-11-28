@@ -280,7 +280,7 @@ test("Cocos clicks through training, dungeon battles and sweeps, then expedition
   inside(node("itemBG", material), list);
   if (!load("endless").endlessAvailable()) {
     await click("itemBG", node("training_entry_2", training));
-    assert.equal(toasts.at(-1), "暂未开放");
+    assert.equal(toasts.at(-1), "无尽试炼资源暂未开放");
   }
   await click("itemBG", material);
   const daily = node("stone_dungeon_window"), viewport = node("stone_stage_viewport", daily);

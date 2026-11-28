@@ -292,6 +292,7 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
     const node = active(canvas, name);
     assert.equal(sprite(node, "button"), await cdn.spriteFrame(`icons/function/icon_${res}.webp`));
     if (name === "好友") continue; // The social flow test exercises this icon's window.
+    if (name === "录像馆" && cdn.hasFile("tables/arena_plus_ui.json")) continue; // Covered by arenaplusflow.
     tapCenter(node);
     if (name === "排行榜" && cdn.hasFile("tables/arena_ui.json")) {
       await settle();
@@ -306,7 +307,7 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
       tapCenter(active(ranks, "close_btn"));
       continue;
     }
-    assert.equal(notices.at(-1), `${name}：暂未开放`);
+    assert.equal(notices.at(-1), name === "扫一扫" ? "扫一扫：暂未开放" : `${name}暂未开放`);
   }
   const daily = active(canvas, "日常");
   assert.equal(daily.parent.name, "column");
