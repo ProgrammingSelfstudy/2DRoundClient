@@ -92,6 +92,7 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
           }
           if (cmd === 20001) { this.push(20002, { action_count: 1 }); return; }
           if (cmd === 20019) { this.push(20004, { skill_plays: [] }); return; }
+          if (cmd === 20062) { this.push(20062, { code: 1 }); return; }
           if (cmd === 20005) return; // The test delivers settlement and progress separately.
           if (cmd === 11025) { this.roster(); return; }
           if (cmd === 10500) { this.bag(); return; }
@@ -183,63 +184,55 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   await click("mainui_tab_2");
   assert.equal(outgoing.filter(row => row.cmd === 11025).length, 0, "outside the guide target");
   await click("mainui_tab_4");
-  sharesCenter(active("spine", guide), active("guildsign_battle_boss_btn"));
-  function checkIncomeColumn() {
-    const hud = active("campaign_hud");
-    const column = bounds(active("reward_layout", hud));
-    const upgrade = bounds(active("encounter_btn", hud));
-    assert.ok(column.top < bounds(active("tasks", hud)).bottom);
-    assert.ok(column.right < bounds(active("voyage", hud)).left);
-    assert.ok(upgrade.top <= column.bottom);
-  }
-  checkIncomeColumn();
-  const chest = active("resources_model");
-  const chestArt = active("spine", chest);
-  const compactScale = chestArt.scale.x;
-  const hitWidth = bounds(chest).right - bounds(chest).left;
+  const starts = () => outgoing.filter(x => x.cmd === 13003).length;
+  assert.equal(starts(), 1, "entering the campaign starts it without another tap");
+  assert.equal(label("stage_title"), "1关");
+  for (const name of ["campaign_guide", "campaign_controls", "guildsign_battle_boss_btn", "campaign_formation",
+    "resources_model", "item_scrollview", "image_boss", "hook_actions"]) assert.ok(!findActive(canvas, name), name);
+  const stageY = active("stage_title").worldPosition.y;
+  await click("mainui_tab_4");
+  assert.equal(starts(), 1, "reselecting the active tab keeps the current fight");
   setVisibleHeight(1400);
   await settle();
-  checkIncomeColumn();
-  assert.ok(compactScale > 0 && compactScale <= chestArt.scale.x && chestArt.scale.x <= 1);
-  assert.equal(bounds(chest).right - bounds(chest).left, hitWidth);
-  sharesCenter(active("spine", guide), active("guildsign_battle_boss_btn"));
-  assert.equal(active("skip_guide").worldPosition.y, 574);
-  await click("skip_guide");
-  assert.ok(!findActive(canvas, "campaign_guide"));
-  assert.ok(!findActive(canvas, "image_boss") && !findActive(canvas, "item_scrollview"));
-  const starts = () => outgoing.filter(x => x.cmd === 13003).length;
-  const toggle = "guildsign_battle_boss_btn";
-  await click(toggle);
-  assert.equal(starts(), 1);
-  assert.equal(label("stage_title"), "第 1 关");
-  await click(toggle);
-  assert.equal(label("label", active(toggle)), "恢复连战");
-  await click(toggle);
+  assert.equal(active("stage_title").worldPosition.y - stageY, 60);
+  const stageBox = bounds(active("stage_title"));
+  assert.ok(bounds(active("hook_menu")).right < stageBox.left);
+  assert.ok(bounds(active("tasks")).top < stageBox.bottom);
+  await click("hook_menu");
+  const actions = active("hook_actions");
+  for (const name of ["quick_hook", "claim_hook", "hook_rates"]) assertInside(active(name, actions), actions);
+  await click("claim_hook", actions);
+  assert.ok(notices.at(-1)?.includes("收益"));
+  await click("hook_menu");
   const settleStage = (won: boolean) => first.socket.push(13016, { combat_type: 3, result: won ? 1 : 2,
     item_rewards: won ? [{ bid: 1, num: 100, is_bind: 1 }] : [] });
-  const advance = (id: number, last: number) => first.socket.push(13001, { mode: 1, chapter_id: 1,
-    dun_id: id, max_dun_id: last, status: 2, cool_time: 0 });
+  const advance = (id: number) => first.socket.push(13001, { mode: 1, chapter_id: 1,
+    dun_id: id, max_dun_id: id, status: 2, cool_time: 0 });
   settleStage(true);
   await settle();
   assert.equal(starts(), 1, "wait for the authoritative next stage");
   assert.ok(!findActive(windows.layer("popup"), "root_wnd"));
-  advance(10020, 10010);
+  advance(10020);
   await settle();
   assert.equal(starts(), 2);
-  assert.equal(label("stage_title"), "第 2 关");
+  assert.equal(label("stage_title"), "2关");
   assert.match(label("recent_loot"), /100/);
   settleStage(false);
   await settle();
-  assert.equal(starts(), 2);
-  assert.equal(label("label", active(toggle)), "重试本关");
-  assert.equal(label("stage_title"), "第 2 关");
-  await click(toggle);
-  await click(toggle); // stop after this fight
-  settleStage(true); advance(10030, 10020);
-  await settle();
+  assert.equal(starts(), 2, "a loss does not loop");
+  await click("campaign_retry");
   assert.equal(starts(), 3);
-  assert.equal(label("stage_title"), "第 3 关");
-  assert.equal(label("stage_detail"), "已暂停");
+  await click("mainui_tab_2");
+  assert.ok(active("embattle_btn"), "formation is available through Heroes during auto play");
+  assert.equal(outgoing.filter(row => row.cmd === 20062).length, 1);
+  await click("mainui_tab_4");
+  assert.equal(starts(), 3, "return waits for the fight left in progress");
+  settleStage(true); advance(10030);
+  await settle();
+  assert.equal(starts(), 4);
+  assert.equal(label("stage_title"), "3关");
+  settleStage(false);
+  await settle();
   await click("mainui_tab_1");
 
   setVisibleHeight(1280);

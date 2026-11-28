@@ -1,102 +1,67 @@
-import { Color, Label, Node, Sprite, UITransform } from "cc";
-import { loadJson } from "./cdn";
+// The top hourglass keeps the idle actions available while campaign stages play.
+import { BlockInputEvents, Color, Graphics, Node, UITransform } from "cc";
 import { HookIncomeClock } from "./hookincome";
-import { playSpine, spineNode } from "./spine";
-import { buildLayout, LNode } from "./ui";
+import { uiButton, uiImage, uiLabel, uiNode, WHITE } from "./moduleui";
 
-export async function buildHookCollect(parent: Node, upgrade: Node) {
-  const built = await buildLayout(await loadJson<LNode>("layouts/battle/battle_resources_collect.json"), parent);
-  const { root, byName: by } = built;
-  // Keep the chest just above the compact campaign controls.
-  root.setPosition(540, 292, 0);
-  const model = by.get("resources_model")!;
-  const box = await spineNode("spine/fx/E31324/action", "action", model);
-  // Cocos2d children use the parent's bottom-left; Creator uses its anchor (1, 0).
-  const boxX = -360 - model.getComponent(UITransform)!.width;
-  const timerX = -by.get("container")!.getComponent(UITransform)!.width / 2;
-  const boxHeight = box.node.getComponent(UITransform)?.height || model.getComponent(UITransform)!.height;
-  const progress = by.get("progress")!.getComponent(Sprite)!;
-  const time = by.get("time_label")!.getComponent(Label)!;
-  time.fontSize = 20;
-  time.lineHeight = 22;
-  time.color = new Color(81, 55, 59, 255);
-  time.enableOutline = false;
-  // Explicit idle status beside the original accumulated-income control.
-  const statusNode = new Node("hook_status");
-  statusNode.layer = root.layer;
-  statusNode.addComponent(UITransform).setContentSize(130, 28);
-  const button = upgrade.getComponent(UITransform)!;
-  statusNode.setPosition(-(button.width + 130) / 2, button.height / 2, 0);
-  upgrade.addChild(statusNode);
-  const status = statusNode.addComponent(Label);
-  status.fontSize = 18;
-  status.lineHeight = 24;
-  status.color = new Color(255, 240, 207, 255);
-  status.enableOutline = true;
-  status.outlineColor = new Color(40, 20, 10, 255);
-  status.outlineWidth = 2;
+export async function buildHookCollect(parent: Node) {
+  const root = uiNode(parent, "hook_menu", -149, 0, 98, 54);
+  await uiImage(root, "hourglass", "ui/battledrama/battledrama.json", "battledrama_1032.png", -23, 0, 32, 36);
+  const caption = uiLabel(root, "label", "挂机", 16, 0, 48, 32, 21, WHITE);
+  caption.enableOutline = true;
+  caption.outlineColor = new Color(55, 31, 13);
+  caption.outlineWidth = 2;
 
+  const panel = uiNode(parent, "hook_actions", -115, 0, 304, 192);
+  panel.addComponent(BlockInputEvents);
+  const plate = panel.addComponent(Graphics);
+  plate.fillColor = new Color(49, 32, 22, 249);
+  plate.strokeColor = new Color(160, 119, 67);
+  plate.lineWidth = 2;
+  plate.roundRect(-152, -96, 304, 192, 9); plate.fill(); plate.stroke();
+  const rates = uiNode(panel, "hook_rates", 0, 61, 280, 54);
+  const time = uiLabel(panel, "hook_time", "", -71, -4, 152, 32, 20, WHITE);
   const clock = new HookIncomeClock();
-  let shown = false, collecting = false, action = "";
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let cancelOpening: (() => void) | undefined;
-  let claim = async () => {};
-  let notice = (_message: string) => {};
-  const draw = () => {
-    if (!root.isValid) return;
+  let claiming = false;
+  let claim = async () => {}, quick = () => {}, upgrade = () => {}, notice = (_message: string) => {};
+  function draw() {
     const state = clock.read(performance.now());
-    time.string = state.loaded ? state.time : "--:--";
-    progress.fillRange = state.progress;
-    status.string = collecting ? "领取中…" : "挂机中…";
-    if (!collecting && state.action !== action) {
-      action = state.action;
-      box.setToSetupPose();
-      playSpine(box, action, true);
-    }
-  };
+    time.string = state.loaded ? "已挂机 " + state.time : "收益加载中";
+  }
+  let timer: ReturnType<typeof setInterval> | undefined;
+  function show(on: boolean) {
+    clearInterval(timer);
+    panel.active = on;
+    if (on) { draw(); timer = setInterval(draw, 1000); }
+  }
+  root.on(Node.EventType.TOUCH_END, () => show(!panel.active));
   const collect = async () => {
-    if (collecting || !shown) return;
+    if (claiming) return;
     const state = clock.read(performance.now());
     if (!state.loaded) return notice("挂机收益加载中，请稍后再试");
     if (!state.canClaim) return notice("需要累积一定收益才能领取噢~");
-    collecting = true;
-    draw();
-    box.setToSetupPose();
-    playSpine(box, state.openAction, false);
-    try {
-      const opened = await new Promise<boolean>(resolve => {
-        const delay = setTimeout(() => { cancelOpening = undefined; resolve(true); }, 1500);
-        cancelOpening = () => { clearTimeout(delay); cancelOpening = undefined; resolve(false); };
-      });
-      if (opened && shown && root.isValid) await claim();
-    } catch (e) {
-      console.warn("领取挂机收益失败:", e);
-      if (root.isValid) notice("领取失败，请稍后重试");
-    } finally {
-      collecting = false;
-      action = "";
-      draw();
-    }
+    claiming = true;
+    show(false);
+    try { await claim(); } catch { notice("领取失败，请稍后重试"); }
+    finally { claiming = false; }
   };
-  model.on(Node.EventType.TOUCH_END, () => { void collect(); });
-  const stop = () => { clearInterval(timer); timer = undefined; cancelOpening?.(); };
-  root.on(Node.EventType.NODE_DESTROYED, () => { shown = false; stop(); });
-  draw();
+  await Promise.all([
+    uiButton(panel, "quick_hook", "快速挂机", -73, -57, 136, 51, () => { show(false); quick(); }),
+    uiButton(panel, "claim_hook", "领取宝箱", 73, -57, 136, 51, collect),
+    uiButton(panel, "encounter_btn", "挂机UP", 74, -4, 128, 42, () => { show(false); upgrade(); }),
+  ]);
+  panel.on(Node.EventType.NODE_DESTROYED, () => clearInterval(timer));
+  show(false);
   return {
-    fitBelowFormation(feetY: number) {
-      // Scale the art around the centre of its timer. The chest retains its full tap area.
-      const scale = Math.max(0, Math.min(1, (feetY - root.position.y - 12) / boxHeight));
-      box.node.setScale(scale, scale, 1);
-      box.node.setPosition(timerX + (boxX - timerX) * scale, 0, 0);
+    rates,
+    fit(top: number) {
+      root.setPosition(root.position.x, top - 86, 0);
+      panel.setPosition(panel.position.x, root.position.y - root.getComponent(UITransform)!.height / 2 - 98, 0);
     },
-    setIncome(seconds: number) { clock.set(seconds, performance.now()); draw(); },
-    show(on: boolean) {
-      shown = on;
-      root.active = on;
-      stop();
-      if (on) { draw(); timer = setInterval(draw, 1000); }
-    },
-    onCollect(f: () => Promise<void>) { claim = f; },
-    onNotice(f: (message: string) => void) { notice = f; },
+    close: () => show(false),
+    setIncome(seconds: number) { clock.set(seconds, performance.now()); if (panel.active) draw(); },
+    onCollect(f: typeof claim) { claim = f; },
+    onQuick(f: typeof quick) { quick = f; },
+    onStronger(f: typeof upgrade) { upgrade = f; },
+    onNotice(f: typeof notice) { notice = f; },
   };
 }

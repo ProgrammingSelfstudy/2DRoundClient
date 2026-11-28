@@ -38,7 +38,6 @@ export async function buildCampaignHud(parent: Node) {
     return { node: n, red: await dot(n) };
   };
   const tasks = await circle("tasks", "battledrama_1016.png", "日常任务", W / 2 - 200);
-  const incomeAnchor = uiNode(root, "hook_income", tasks.node.position.x, 0, 0, 0);
   const reward = await circle("milestones", "battledrama_1018.png", "通关奖励", W / 2 - 294);
   const world = await uiImage(root, "world", "ui/common/common.json", "txt_cn_common_90022.png", W / 2 - 388, 0, 44, 44);
   click(world, "world");
@@ -50,7 +49,6 @@ export async function buildCampaignHud(parent: Node) {
   const mapSprite = picture.addComponent(Sprite); mapSprite.sizeMode = Sprite.SizeMode.CUSTOM;
   const pin = await uiImage(picture, "flag", "ui/battledrama/battledrama.json", "battledrama_1013.png", 0, 0);
   await uiImage(map, "ring", "ui/battledrama/battledrama.json", "battledrama_1001.png", 0, 0);
-  const stageName = caption(map, "stage", "", 0, -84, 168);
   click(map, "map");
   const mapTable = await loadJson<CampaignMapTable>("tables/campaign_ui.json");
 
@@ -86,8 +84,7 @@ export async function buildCampaignHud(parent: Node) {
 
   const fit = () => {
     const top = view.getVisibleSize().height / 2 - 72;
-    for (const n of [tasks.node, reward.node, world]) n.setPosition(n.position.x, top - 40, 0);
-    incomeAnchor.setPosition(tasks.node.position.x, tasks.node.position.y - tasks.node.getComponent(UITransform)!.height / 2 - 12, 0);
+    for (const n of [tasks.node, reward.node, world]) n.setPosition(n.position.x, top - 94, 0);
     map.setPosition(map.position.x, top - 41, 0);
     voyage.setPosition(voyage.position.x, top - 188, 0);
     gift.setPosition(gift.position.x, top - 93, 0);
@@ -97,7 +94,6 @@ export async function buildCampaignHud(parent: Node) {
   let mapKey = "";
   const setMap = async (id: number) => {
     const st = mapTable.stages[String(id)]; if (!st) return;
-    stageName.string = st.name;
     const ch = mapTable.chapters.find(x => x.chapter_id === st.chapter);
     const path = `bg/battle/${ch?.map_id}/small_map.webp`;
     if (!hasFile(path)) return;
@@ -113,7 +109,6 @@ export async function buildCampaignHud(parent: Node) {
   };
   return {
     root,
-    incomeAnchor,
     show(on: boolean) { root.active = on; },
     onEntry(fn: (entry: CampaignEntry) => void) { tap = fn; },
     async set(state: CampaignHudState) {

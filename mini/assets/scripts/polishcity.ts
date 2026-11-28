@@ -9,7 +9,7 @@ import { buildCampaignGuide, GUIDE_HAND } from "./polishui";
 
 type CampaignEntries = Pick<ReturnType<typeof campaignModules>, "readHud" | "refresh">;
 
-export function mountCityPolish(app: App, main: MainPage, modules: CampaignEntries, bossButton: () => Node | undefined) {
+export function mountCityPolish(app: App, main: MainPage, modules: CampaignEntries) {
   const role = app.session.last.get(10301);
   const guide = beginnerGuide(() => localStorage, String(role?.srv_id ?? ""), Number(role?.rid ?? 0));
   let tab = 1, challenged = false;
@@ -21,7 +21,7 @@ export function mountCityPolish(app: App, main: MainPage, modules: CampaignEntri
     if (!main.root.isValid) return;
     const maxStage = app.store.drama?.max_dun_id;
     const step = !challenged && guide.step(tab, maxStage === undefined ? undefined : Number(maxStage));
-    const target = step === "city" ? main.tabButton(4) : step === "challenge" ? bossButton() : undefined;
+    const target = step === "city" ? main.tabButton(4) : undefined;
     if (view) view.show(target);
     else if (target && guideAvailable && !guideStarted) {
       guideStarted = true;
@@ -56,6 +56,6 @@ export function mountCityPolish(app: App, main: MainPage, modules: CampaignEntri
   });
   return {
     showTab(next: number) { tab = next; paintGuide(); },
-    challenge() { challenged = true; paintGuide(); },
+    challenge() { if (!challenged) { challenged = true; guide.skip(); paintGuide(); } },
   };
 }

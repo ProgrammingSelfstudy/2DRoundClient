@@ -66,7 +66,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     "weekly-champion": championFeature(app, formation, combat, art, "weekly", () => navigate("arena")),
   };
   const closeCompetitive = (except?: string) => Object.entries(competitive).forEach(([entry, feature]) => { if (entry !== except) feature.close(); });
-  const campaign = campaignFeature(app, formation, target => navigate(target), () => cityPolish.challenge());
+  const campaign = campaignFeature(app, target => navigate(target), () => cityPolish.challenge());
   const inventory = inventoryFeature(app, () => navigate("heroes"));
   const heroes = heroFeature(app, formation, inventory.gear, bid => attempt(app, () => altar.open(bid)));
   const bag = inventory.page;
@@ -105,7 +105,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const seer = seerFeature(app, () => { seer.close(); attempt(app, shop.openPrestige); }, () => { seer.close(); navigate("privilege"); });
   const pay = payFeature(app, heroes.inspectRewardHero);
   const profile = playerProfileFeature(app);
-  const fighting = () => campaign.fighting() || tower.fighting() || arena.fighting() || guild.fighting() || dungeons.fighting() || escort.fighting() || camp.fighting();
+  const fighting = () => tower.fighting() || arena.fighting() || guild.fighting() || dungeons.fighting() || escort.fighting() || camp.fighting();
   main.onAvatar(() => { if (tab === 1 && !fighting()) attempt(app, profile.open); });
   main.onRecharge(target => navigate(target));
   city.root.once(Node.EventType.NODE_DESTROYED, mountCityMusic());
@@ -135,10 +135,10 @@ export async function enterCity(app: App, social = new SocialSession(app.session
 
   // Training, Guild and Hallows manage their own windows.
   const pages: { [tab: number]: Win<{ root: Node; show(on: boolean): void }> } = { 2: heroes.page, 3: bag, 4: campaign.page };
-  const cityPolish = mountCityPolish(app, main, campaign.modules, () => campaign.page.ready()?.bossButton);
+  const cityPolish = mountCityPolish(app, main, campaign.modules);
   let tabVisit = 0;
   const selectTab = (t: number, dungeon: DungeonSection = "dungeons") => {
-    if (fighting()) return;
+    if (fighting() || (t === 4 && tab === 4)) return;
     const visit = ++tabVisit;
     tab = t;
     cityPolish.showTab(t === 1 ? 1 : 0);
@@ -189,6 +189,8 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   navigate = target => {
     if (fighting()) return;
     target = payEntryForIcon(Number(target)) ?? entryId(target);
+    // These windows can start another combat on the same server battle channel.
+    if (tab === 4 && ["arena", "rank", "tower", "ladder", "recordings", "champion", "weekly-champion"].includes(target)) selectTab(1);
     if (target !== "altar") altar.close();
     if (target !== "treasure") treasure.close();
     if (target === "daysrank") {

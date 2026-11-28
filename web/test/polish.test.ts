@@ -62,7 +62,7 @@ test("the guide follows the current page and real first-clear progress, with a p
   const guide = beginnerGuide(storage, "s1", 11);
   assert.equal(guide.step(1, undefined), undefined);
   assert.equal(guide.step(1, 0), "city");
-  assert.equal(guide.step(4, 0), "challenge");
+  assert.equal(guide.step(4, 0), undefined);
   assert.equal(guide.step(2, 0), undefined);
   assert.equal(guide.step(4, 10010), undefined);
   guide.skip();
