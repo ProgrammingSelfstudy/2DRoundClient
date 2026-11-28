@@ -385,6 +385,8 @@ export async function buildShopPage(parent: Node, actions: Actions) {
     return {
       root,
       render(value: ViewState) { state = value; draw(); },
+      // 伟大召唤处's 声望商城 (openSeerpalaceShopWindow) opens the prestige shop directly
+      prestige() { selectTab(PRESTIGE); },
       show(on: boolean) {
         if (!on) {
           confirm.dismiss();
