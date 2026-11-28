@@ -12,7 +12,7 @@ import { blockInput, solidSprite } from "./ui";
 const positions = [[360, 554], [508, 483], [581, 331], [503, 185], [360, 111], [218, 180], [135, 331], [216, 486]];
 type Actions = {
   close(): void; tab(type: WheelType): void; draw(mode: DrawMode): void; refresh(): void; claim(index: number): void;
-  rules(button: Node, event: EventTouch): void; odds(): void; notice(text: string): void;
+  rules(button: Node, event: EventTouch): void; odds(): void; shop(): void;
 };
 
 function caption(parent: Node, name: string, size: number, width: number, x = 0, y = 0) {
@@ -45,7 +45,7 @@ export async function buildTreasurePage(parent: Node, art: TreasureArt, inventor
   dungeonTap(get("btnLockOther"), act.odds);
   dungeonText(get("btnLockOther").getChildByName("Text_4")!, "查看概率", 105);
   dungeonText(get("btn_shop").getChildByName("Text_1")!, "探宝商城", 108);
-  dungeonTap(get("btn_shop"), () => act.notice("探宝商城暂未开放"));
+  dungeonTap(get("btn_shop"), act.shop);
   dungeonText(get("Text_2"), "探宝记录");
   dungeonText(get("Text_6"), "下次免费刷新");
   const log = dungeonScroll(get("text_scroll"));

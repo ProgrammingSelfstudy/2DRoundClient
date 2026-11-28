@@ -13,9 +13,9 @@ test("the treasure entry uses the ordinary wheel's level gate", () => {
   assert.match(entryLock("treasure", { level: 9, maxStage: 0 })!, /10级/);
   assert.equal(entryLock("treasure", { level: 10, maxStage: 0 }), undefined);
 });
-async function wheelFixture(t: TestContext) {
+async function wheelFixture(t: TestContext, pack = releaseDir) {
   const { canvas, load, settle, tapCenter } = await cocosFixture({
-    releaseDir,
+    releaseDir: pack,
     engineDir: process.env.COCOS_JS_DIR,
     typescriptPath: process.env.COCOS_TYPESCRIPT,
     designOrigin: true,
@@ -34,6 +34,13 @@ async function wheelFixture(t: TestContext) {
   const calls: [number, Msg][] = [],
     notices: string[] = [];
   let rejectDraw = false;
+  let shopPoints = 0, refreshes = 0;
+  const bought = new Set<number>();
+  const shopReply = () => ({ type: 16, code: 1, count: refreshes, num: 8,
+    refresh_time: Math.floor(Date.now() / 1000) + 5000,
+    item_list: Array.from({ length: 8 }, (_, i) => ({ order: i+1, item_id: i ? 40107 : 25902, item_num: i ? 1 : 50,
+      price: i ? 625 : 8000, pay_type: 18, limit_count: 1, has_buy: Number(bought.has(i+1)) })),
+  });
   const sock = {
     onFrame(_cmd: number, _m: Msg) {},
     watchState() {
@@ -50,6 +57,16 @@ async function wheelFixture(t: TestContext) {
         if (cmd === 16637) {
           this.push(cmd, { dial_data: wheels });
           return;
+        }
+        if (cmd === 13403 || cmd === 13405) {
+          assert.equal(m.type,16);
+          if (cmd === 13405) { shopPoints -= 50; refreshes++; bought.clear(); this.push(10302,{lev:40,star_point:shopPoints}); }
+          this.push(cmd,shopReply()); return;
+        }
+        if (cmd === 13407) {
+          const order = Number(m.order);
+          assert.ok(!bought.has(order)); bought.add(order); shopPoints -= order===1 ? 8000 : 625;
+          this.push(10302,{lev:40,star_point:shopPoints}); this.push(cmd,{...m,code:1}); return;
         }
         const w = wheels[Number(m.type) - 1];
         if (cmd === 16638 || cmd === 16643) {
@@ -156,6 +173,7 @@ async function wheelFixture(t: TestContext) {
     denyNextDraw() {
       rejectDraw = true;
     },
+    points(n: number) { shopPoints=n; sock.push(10302, {lev:40,star_point:n}); },
     visible(name: string) {
       return !!findActive(canvas, name);
     },
@@ -243,3 +261,48 @@ test(
     assert.deepEqual(f.requests(16643), [{ type: 2, type2: 1 }]);
   },
 );
+
+test("both treasure wheels share the points shelf, confirm once and preserve the selected wheel", {
+  skip: !process.env.TREASURE_SHOP_RELEASE && "Set TREASURE_SHOP_RELEASE to the treasure shop release",
+}, async t => {
+  const f = await wheelFixture(t, process.env.TREASURE_SHOP_RELEASE);
+  const shop = async () => {
+    await f.click("btn_shop");
+    await f.waitNode("treasure_offer_8");
+    return f.node("score_shop_window");
+  };
+  const window = await shop();
+  await f.click("treasure_offer_1", window);
+  assert.equal(f.notices.at(-1), "探宝积分不足");
+  assert.equal(f.visible("confirm_order"), false);
+  f.points(8700);
+  assert.equal(f.label("count_txt", window), "8,700");
+  await f.click("treasure_offer_1", window);
+  const confirm = await f.waitNode("confirm_order");
+  assert.equal(f.label("total_price", confirm), "8,000");
+  await f.click("cancel_btn", confirm);
+  assert.equal(f.requests(13407).length, 0);
+  await f.click("treasure_offer_1", window);
+  const ok = f.node("ok_btn", await f.waitNode("confirm_order"));
+  f.tapCenter(ok); f.tapCenter(ok); await f.settle();
+  await f.waitNode("got_shadow");
+  assert.deepEqual(f.requests(13407), [{order:1,type:16,buy_type:1,num:1}]);
+  assert.equal(f.label("count_txt", window), "700");
+  await f.click("treasure_offer_1", window);
+  assert.equal(f.notices.at(-1), "本轮已兑换");
+  await f.click("close_btn", window);
+  assert.equal(f.label("draw_count", f.node("btn_treasure_2")), "探宝15次");
+  await f.click("tab_btn_2");
+  await shop();
+  assert.ok(f.visible("got_shadow"));
+  await f.click("treasure_offer_2", window);
+  await f.click("ok_btn", await f.waitNode("confirm_order"));
+  assert.equal(f.label("count_txt", window), "75");
+  await f.click("reset_btn", window);
+  assert.equal(f.label("count_txt", window), "25");
+  assert.equal(f.visible("got_shadow"), false);
+  await f.click("reset_btn", window);
+  assert.equal(f.requests(13405).length, 1);
+  await f.click("close_btn", window);
+  assert.equal(f.label("draw_count", f.node("btn_treasure_2")), "探宝10次");
+});

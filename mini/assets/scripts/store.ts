@@ -14,7 +14,7 @@ export interface Role {
   lev: number; exp: number; expMax: number; power: number; vipLev: number; vipExp: number; faceId: number; fans: number;
   autoPK: boolean; avatarFrameId: number; backdropId: number; titleId: number; boardAccess: number;
 }
-export interface Assets { coin: number; gold: number; heroExp: number; expeditionMedal: number; klb: number }
+export interface Assets { coin: number; gold: number; heroExp: number; expeditionMedal: number; treasurePoints: number; klb: number }
 
 // heroes also: 11002 (one hero changed)   role: 10301 (and the level, exp and power the server sends apart: 10302, 10306)   assets: 10302   heroes: 11025
 // bag: 10500 (items), 10501 (equipment)   drama: 13000, 13001   icons: 10922–10925
@@ -28,7 +28,7 @@ export class Store {
     lev: 0, exp: 0, expMax: 0, power: 0, vipLev: 0, vipExp: 0, faceId: 0, fans: 0,
     autoPK: false, avatarFrameId: 0, backdropId: 0, titleId: 0, boardAccess: 1,
   };
-  assets: Assets = { coin: 0, gold: 0, heroExp: 0, expeditionMedal: 0, klb: 0 };
+  assets: Assets = { coin: 0, gold: 0, heroExp: 0, expeditionMedal: 0, treasurePoints: 0, klb: 0 };
   heroes: Hero[] = [];
   heroCap = 0; // the hero bag's capacity
   items: Slot[] = [];
@@ -194,7 +194,7 @@ export class Store {
   }
 
   private readAssets(m: Msg) {
-    this.assets = { ...this.assets, coin: num(m.coin), gold: num(m.gold), heroExp: num(m.hero_exp), expeditionMedal: num(m.expedition_medal) };
+    this.assets = { ...this.assets, coin: num(m.coin), gold: num(m.gold), heroExp: num(m.hero_exp), expeditionMedal: num(m.expedition_medal), treasurePoints: num(m.star_point) };
   }
 
   private readHeroes(m: Msg) {

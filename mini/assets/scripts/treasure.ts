@@ -6,11 +6,13 @@ import type { DungeonReward } from "./dungeonrules";
 import { itemName, loadInventoryArt } from "./inventorydialog";
 import type { Msg } from "./shared/proto/codec";
 import { canClaim, readWheel, rows, TREASURE_TABLE, type DrawMode, type TreasureArt, type Wheel, type WheelType } from "./treasuredata";
+import { treasureShopFeature } from "./treasureshop";
 import { buildTreasurePage, buildTreasureResult } from "./treasureview";
 
 type Visit = { type: WheelType; wheels: Map<WheelType, Wheel>; art: TreasureArt; busy: boolean; result?: 0 | DrawMode };
 export function treasureFeature(app: App, visible: (shown: boolean) => void) {
   const { session, store, windows } = app;
+  const shop = treasureShopFeature(app);
   let serial = 0, visit: Visit | undefined, timer: ReturnType<typeof setInterval> | undefined;
   let offset = 0;
   const clock = (m?: Msg) => { if (Number(m?.time) > 0) offset = Number(m!.time) - Math.floor(Date.now() / 1000); };
@@ -26,7 +28,7 @@ export function treasureFeature(app: App, visible: (shown: boolean) => void) {
   const page = windows.define("full", async p => {
     const [art, inventory] = await Promise.all([loadJson<TreasureArt>(TREASURE_TABLE), loadInventoryArt()]);
     return buildTreasurePage(p, art, inventory, {
-      close, tab, draw, refresh, claim, notice: text => app.toast(text),
+      close, tab, draw, refresh, claim, shop: () => action(() => shop.open()),
       rules(button, event) {
         const v = visit;
         if (!v || v.busy) return;
@@ -45,7 +47,7 @@ export function treasureFeature(app: App, visible: (shown: boolean) => void) {
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
     visit = undefined;
-    confirm.hide(); tip.hide(); result.hide(); page.hide();
+    shop.close(); confirm.hide(); tip.hide(); result.hide(); page.hide();
     visible(false);
   }
   function paint() {
