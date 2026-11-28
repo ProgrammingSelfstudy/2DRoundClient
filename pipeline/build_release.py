@@ -26,6 +26,7 @@ import zipfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from audit import webp_info  # noqa: E402
 from csb_tree import tree  # noqa: E402
 from skel_to_json import convert, convert_json  # noqa: E402
 
@@ -243,6 +244,16 @@ def main(assets, version, groups, out_dir=None):
         os.makedirs(f"{out}/f/{digest[:2]}", exist_ok=True)
         open(f"{out}/f/{digest[:2]}/{digest}.{ext}", "wb").write(data)
         files[logical] = {"hash": digest, "ext": ext, "bytes": len(data), "group": group, "src": src, **extra}
+
+    for group in groups:
+        if group.startswith("battlebg-"):
+            map_id = group.split("-", 1)[1]
+            source = f"scene/battle/{map_id}/campaign_ground.webp"
+            if os.path.isfile(f"{assets}/{source}"):
+                with open(f"{assets}/{source}", "rb") as artwork:
+                    data = artwork.read()
+                _, width, height, _ = webp_info(data)
+                put(f"bg/battle/{map_id}/campaign_ground.webp", data, "webp", group, source, w=width, h=height)
 
     resources = sorted(found.items(), key=lambda kv: kv[1])
     # A Spine action is usable only when its skeleton, atlas and every texture page are available.

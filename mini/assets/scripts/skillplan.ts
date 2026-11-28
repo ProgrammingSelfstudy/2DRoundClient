@@ -145,8 +145,11 @@ export const hitShare = (change: number, n: number): number => (n > 1 ? Math.cei
 
 // BattleModel.effectArea: column coordinates precede the play type; SCENE ignores row offsets.
 // Field effects use scale 1 in SkillAct.effectArea, unlike effects attached to a renderer.
-export function fieldEffectPosition(type: number, side: number, row: number, column: boolean, xFix: number, yFix: number, width: number, height: number): Cell {
-  if (column) return [(side === 1 ? 34 : 44) * width / 80 + xFix, [17, 23, 29][Math.max(1, Math.min(3, row)) - 1] * height / 80 + yFix];
+export function fieldEffectPosition(type: number, side: number, row: number, column: boolean, xFix: number, yFix: number, width: number, height: number, rankGap = 6 * height / 80): Cell {
+  if (column) {
+    const rowOffset = (Math.max(1, Math.min(3, row)) - 2) * rankGap;
+    return [(side === 1 ? 34 : 44) * width / 80 + xFix, 23 * height / 80 + rowOffset + yFix];
+  }
   if (type === 2) return [width / 2, height / 2];
   return [((type === 3) === (side === 1) ? 0.22 : 0.78) * width + xFix * side, height / 4 + yFix];
 }

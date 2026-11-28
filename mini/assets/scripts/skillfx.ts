@@ -23,7 +23,7 @@ export function entitiesOf(t: FxRes, effectBids: number[], list: number): number
 }
 
 export interface FxSpot { root: Node; above: Node; below: Node; side: number; height: number; row: number; timeScale: number } // the original renderer has separate bottom/body/top children
-export interface FxLayers { above: Node; below: Node }
+export interface FxLayers { above: Node; below: Node; rankGap?: number }
 
 function resource(res: string, action: string): { base: string; own: boolean } | null {
   if (!res) return null;
@@ -140,7 +140,7 @@ export function playEntity(t: FxRes, id: number, list: number, caster: FxSpot, t
     });
   };
   const field = () => {
-    const [baseX, baseY] = fieldEffectPosition(type, dir, caster.row, column === 1, xFix, yFix, W, H);
+    const [baseX, baseY] = fieldEffectPosition(type, dir, caster.row, column === 1, xFix, yFix, W, H, layers.rankGap);
     const x = baseX + tuned.dx * dir, y = baseY + tuned.dy;
     later(() => {
       void once(up, upAct || "action", layers.above, x, y, tuned.scale, dir, isCurrent, caster.timeScale);

@@ -2,10 +2,10 @@
 // every fighter's Spine animations at its grid cell. The grid is the original's (SkillAct.Pos2GridLeft / Pos2GridRight; a cell is 1/80
 // of the design width and height, the role layer sits 300 above the bottom). How a skill is played (its animation, the run to the target and back, the
 // screen shake, hurt or not) is worked out by skillplan.ts from tables/skill_fx.json; this file carries it out. Skill effects and the elf come later.
-import { Color, Director, Graphics, HorizontalTextAlignment, Label, Node, Sprite, Tween, UIOpacity, UITransform, Vec3, VerticalTextAlignment, director, sp, tween, view } from "cc";
+import { Color, Director, Graphics, HorizontalTextAlignment, Label, Node, Rect, Size, Sprite, SpriteFrame, Tween, UIOpacity, UITransform, Vec3, VerticalTextAlignment, director, sp, tween, view } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { playSpine, preloadSpines, setModel, spineData, spineNode } from "./spine";
-import { W, H, ROLE_LAYER_Y, FAR_Y, GROUND_Y, campaignTerrain, hookFieldSize } from "./design";
+import { W, H, ROLE_LAYER_Y, FAR_Y, GROUND_Y, CAMPAIGN_RANK_GAP, campaignCellY, campaignTerrain, hookFieldSize } from "./design";
 import { GUILD_BOSS_COMBAT } from "./guildmodel";
 import { hookCast } from "./hookplan";
 import { attackOf, backTarget, battleCell, battleZOrder, blackOf, effectInfo, hitEvent, hitShare, movePlan, moveTarget, shakeSteps } from "./skillplan";
@@ -152,14 +152,33 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     sortRoles();
   };
 
-  const picture = async (parent: Node, logical: string) => {
+  let legacyForest: SpriteFrame | undefined;
+  root.once(Node.EventType.NODE_DESTROYED, () => legacyForest?.destroy());
+  const picture = async (parent: Node, logical: string, extendForest = false) => {
     const mine = token;
     const s = parent.getComponent(Sprite) ?? parent.addComponent(Sprite); // a leftover Sprite of the last fight is reused: removeComponent only takes effect later
     s.spriteFrame = null;
+    s.type = Sprite.Type.SIMPLE;
     s.sizeMode = Sprite.SizeMode.RAW;
     try {
       const frame = await spriteFrame(logical);
-      if (mine === token) s.spriteFrame = frame;
+      if (mine !== token) return;
+      if (extendForest) {
+        // Older releases have the village below row 640 of the 960×1111 map.
+        // Keep the ridge at its native height and stretch just the unoccupied dirt to the near edge.
+        if (!legacyForest) {
+          legacyForest = frame.clone();
+          legacyForest.rect = new Rect(0, 0, 960, 620);
+          legacyForest.originalSize = new Size(960, 620);
+          legacyForest.insetTop = 350;
+        }
+        s.sizeMode = Sprite.SizeMode.CUSTOM;
+        s.type = Sprite.Type.SLICED;
+        s.spriteFrame = legacyForest;
+        parent.getComponent(UITransform)!.setContentSize(frame.originalSize);
+      } else {
+        s.spriteFrame = frame;
+      }
     } catch (e) { console.warn(`battle scene: ${(e as Error).message}`); }
   };
 
@@ -404,7 +423,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     }
   };
 
-  const cellPos = (c: Cell) => new Vec3(c[0] * (W / 80), c[1] * (H / 80), 0);
+  const cellPos = (c: Cell) => new Vec3(c[0] * W / 80, campaign ? campaignCellY(c[1]) : c[1] * H / 80, 0);
 
   // the fighter runs to a cell: the original's moveTo / moveBack, an exponential ease out that starts after a delay
   const motions = new Map<Fighter, Set<{ done: Promise<void>; cancel(): void }>>();
@@ -688,7 +707,12 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         single.setPosition(W * (1 - scale) / 2, H * (1 - scale) / 2);
         single.setScale(scale, scale, 1);
         await picture(single, backdrop);
-      } else await Promise.all([picture(far, `bg/battle/${mapId}/m_bg.webp`), picture(ground, `bg/battle/${mapId}/map_bg.webp`)]);
+      } else {
+        const fieldArt = `bg/battle/${mapId}/campaign_ground.webp`;
+        const authored = campaign && hasFile(fieldArt);
+        const terrain = authored ? fieldArt : `bg/battle/${mapId}/map_bg.webp`;
+        await Promise.all([picture(far, `bg/battle/${mapId}/m_bg.webp`), picture(ground, terrain, campaign && mapId === 10008 && !authored)]);
+      }
       if (mine !== token) return;
       guildDamage.active = false;
       if (mode === "battle" && Number(opening.combat_type) === GUILD_BOSS_COMBAT) await showGuildDamage();
@@ -701,8 +725,10 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         const type = Number(o.object_type), group = Number(o.group), bid = Number(o.object_bid);
         if (type === 5 && (tower || !(o.skills as Msg[] | undefined)?.length) &&
             !(o.sprites as Msg[] | undefined)?.some(sprite => Number(sprite.item_bid) > 0)) continue;
-        const home = battleCell(pos);
-        if (!home) continue;
+        const slot = battleCell(pos);
+        if (!slot) continue;
+        const outerColumn = group === 1 ? 8 : 72;
+        const home: Cell = campaign ? [outerColumn + (slot[0] - outerColumn) * 1.2, slot[1]] : slot;
         const gy = home[1];
         const unit = type === OBJECT_UNIT ? unitModels?.[bid] ?? models.u[bid] : undefined;
         const model = type === OBJECT_PARTNER ? models.p[`${bid}_${o.star}`] : unit?.[0];
@@ -763,7 +789,15 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
             const found = await skeletonFor(f, "stand2");
             if (mine !== token) return;
             if (!found) placeholder(f, String(o.object_name || bid));
-            else await perform(f, "stand2", true);
+            else {
+              if (campaign && vitals) {
+                const bounds = found.s.node.getComponent(UITransform)!;
+                const barY = Math.max(130, (1 - bounds.anchorY) * bounds.height * size + 10);
+                fr.getChildByName("bar")!.setPosition(0, barY, 0);
+                vitals.status.node.setPosition(0, barY + 22, 0);
+              }
+              await perform(f, "stand2", true);
+            }
           })());
         }
         else {
@@ -862,7 +896,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         if (fxRes && lastCast) lastCast.entities = Array.from(new Set([0, 1, 2, 3, 4, 5].reduce<number[]>((all, list) => all.concat(entitiesOf(fxRes, bids, list)), [])));
         const targets = effects.map(e => fighters.get(Number(e.target))).filter((t): t is Fighter => !!t && t.group !== actor.group);
         const isCurrent = () => mine === token && cast === previewCastToken;
-        const layers = { above: fxAbove, below: fxBelow };
+        const layers = { above: fxAbove, below: fxBelow, rankGap: campaign ? CAMPAIGN_RANK_GAP : undefined };
         const playFx = (list: number, onTargets: boolean, onlyTarget?: Fighter) => {
           if (!fxRes || mine !== token) return;
           if (preview && onTargets) {

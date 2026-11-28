@@ -39,25 +39,42 @@ test("idle fighters mirror their numbered slots within the visible battlefield a
   close(foot(18).y, expected.y);
 });
 
-test("campaign ranks follow the visible dirt path and remain mirrored after rotation", {
+test("ten campaign fighters share the clearing with room between ranks and above navigation after resize", {
   skip: !layoutOptions.releaseDir && "requires the Cocos bundle and campaign release",
 }, async context => {
   const { cc, canvas, load, settle } = await cocosFixture(layoutOptions);
   const scene = await load("battlescene").buildBattleScene(canvas, "campaign", undefined, true);
   context.after(async () => { scene.root.destroy(); await settle(); });
-  const slots = [9, 5, 7];
+  const slots = [9, 6, 5, 7, 4];
   const party = slots.map(pos => ({ pos, bid: 20510, star: 5 }));
   const enemies = slots.map(pos => ({ pos, bid: 101011 }));
   await scene.start(hookOpening({ partner_list: party, wave_list: [{ unit_list: enemies }] }), 10008);
   scene.show(true);
-  const terrain = scene.root.getChildByPath("campaign_scenery/ground").getComponent(cc.UITransform);
-  for (const [width, height] of [[720, 1280], [720, 1560], [844, 390], [720, 1280]]) {
+  const ground = scene.root.getChildByPath("campaign_scenery/ground");
+  const sprite = ground.getComponent(cc.Sprite);
+  const cdn = load("cdn");
+  if (cdn.hasFile("bg/battle/10008/campaign_ground.webp")) {
+    assert.equal(sprite.spriteFrame, await cdn.spriteFrame("bg/battle/10008/campaign_ground.webp"));
+  } else {
+    const original = await cdn.spriteFrame("bg/battle/10008/map_bg.webp");
+    assert.equal(original.rect.height, 1111);
+    assert.equal(sprite.spriteFrame.rect.height, 620);
+    assert.equal(sprite.type, cc.Sprite.Type.SLICED);
+  }
+  assert.equal(ground.getComponent(cc.UITransform).height, 1111);
+  const fighter = (pos: number) => findActive(scene.root, "fighter_" + pos).worldPosition;
+  for (const [width, height] of [[720, 1280], [390, 844], [720, 1560], [768, 1024], [844, 390], [720, 1280]]) {
     cc.view.getVisibleSize = () => new cc.Size(width, height);
     cc.view.emit("design-resolution-changed");
-    const pathY = terrain.convertToWorldSpaceAR(new cc.Vec3(0, 560, 0)).y;
-    const fighter = (pos: number) => findActive(scene.root, "fighter_" + pos).worldPosition;
-    assert.ok(Math.abs(fighter(5).y - pathY) < .01);
-    assert.ok(fighter(9).y > pathY && fighter(7).y < pathY);
+    const scale = Math.min(width / 720, height / 1280);
+    const frontClearance = fighter(7).y - (canvas.worldPosition.y - height / 2);
+    assert.ok(frontClearance >= 180 * scale && frontClearance < height * .22);
+    assert.ok(fighter(9).y - fighter(5).y >= 185 * scale);
+    assert.ok(fighter(5).y - fighter(7).y >= 185 * scale);
+    for (const [outer, inner] of [[9, 6], [7, 4]]) {
+      assert.ok(Math.abs(fighter(outer).y - fighter(inner).y) < .01);
+      assert.ok(fighter(inner).x - fighter(outer).x >= 100 * scale);
+    }
     for (const pos of slots) {
       assert.ok(Math.abs(fighter(pos).y - fighter(pos + 9).y) < .01);
       assert.ok(Math.abs(fighter(pos).x + fighter(pos + 9).x - 2 * canvas.worldPosition.x) < .01);

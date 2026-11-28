@@ -8,13 +8,19 @@ export function hookFieldSize(width: number, height: number) {
   return { scale: Math.min(width / W, height / H), ground: height * ROLE_LAYER_Y / H };
 }
 
-// Forest 10008 has a 760-unit backdrop and a 114-unit transparent foreground edge.
-// Put the middle rank (cell 21) on the dirt path at y=560 in the foreground artwork.
+// The ranks are six grid units apart. Leave one standing fighter's height between
+// neighbouring ranks, and keep the front feet clear of the raised centre navigation icon.
+export const CAMPAIGN_RANK_GAP = 192;
+export function campaignCellY(y: number): number {
+  return 21 * H / 80 + (y - 21) * CAMPAIGN_RANK_GAP / 6;
+}
+
 export function campaignTerrain(width: number, height: number) {
   const { scale } = hookFieldSize(width, height);
-  const cover = Math.max(1, height / (FAR_Y + 760 - 114));
+  const cover = Math.max(scale, height / (FAR_Y + 760 - 114));
   const base = -114 * cover;
-  const ground = base + (GROUND_Y + 560) * cover - 21 * H / 80 * scale;
+  const front = 206 * scale + (height - H * scale) * .15;
+  const ground = front - campaignCellY(15) * scale;
   return { scale, ground, cover, base };
 }
 

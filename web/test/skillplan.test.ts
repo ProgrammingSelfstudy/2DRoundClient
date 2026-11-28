@@ -22,6 +22,8 @@ test("original scene, column and side effects use distinct coordinate rules", ()
   assert.deepEqual(fieldEffectPosition(2, -1, 2, false, 90, -30, 720, 1280), [360, 640]);
   assert.deepEqual(fieldEffectPosition(4, 1, 2, true, 30, -10, 720, 1280), [336, 358]);
   assert.deepEqual(fieldEffectPosition(4, -1, 3, true, 30, -10, 720, 1280), [426, 454]);
+  assert.deepEqual(fieldEffectPosition(4, 1, 1, true, 30, -10, 720, 1280, 192), [336, 166]);
+  assert.deepEqual(fieldEffectPosition(4, -1, 3, true, 30, -10, 720, 1280, 192), [426, 550]);
   assert.deepEqual(fieldEffectPosition(3, 1, 2, false, 30, -10, 720, 1280), [188.4, 310]);
   assert.deepEqual(fieldEffectPosition(4, -1, 2, false, 30, -10, 720, 1280), [128.4, 310]);
 });
