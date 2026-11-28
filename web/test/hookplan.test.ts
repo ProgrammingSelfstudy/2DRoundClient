@@ -39,6 +39,32 @@ test("idle fighters mirror their numbered slots within the visible battlefield a
   close(foot(18).y, expected.y);
 });
 
+test("campaign ranks follow the visible dirt path and remain mirrored after rotation", {
+  skip: !layoutOptions.releaseDir && "requires the Cocos bundle and campaign release",
+}, async context => {
+  const { cc, canvas, load, settle } = await cocosFixture(layoutOptions);
+  const scene = await load("battlescene").buildBattleScene(canvas, "campaign", undefined, true);
+  context.after(async () => { scene.root.destroy(); await settle(); });
+  const slots = [9, 5, 7];
+  const party = slots.map(pos => ({ pos, bid: 20510, star: 5 }));
+  const enemies = slots.map(pos => ({ pos, bid: 101011 }));
+  await scene.start(hookOpening({ partner_list: party, wave_list: [{ unit_list: enemies }] }), 10008);
+  scene.show(true);
+  const terrain = scene.root.getChildByPath("campaign_scenery/ground").getComponent(cc.UITransform);
+  for (const [width, height] of [[720, 1280], [720, 1560], [844, 390], [720, 1280]]) {
+    cc.view.getVisibleSize = () => new cc.Size(width, height);
+    cc.view.emit("design-resolution-changed");
+    const pathY = terrain.convertToWorldSpaceAR(new cc.Vec3(0, 560, 0)).y;
+    const fighter = (pos: number) => findActive(scene.root, "fighter_" + pos).worldPosition;
+    assert.ok(Math.abs(fighter(5).y - pathY) < .01);
+    assert.ok(fighter(9).y > pathY && fighter(7).y < pathY);
+    for (const pos of slots) {
+      assert.ok(Math.abs(fighter(pos).y - fighter(pos + 9).y) < .01);
+      assert.ok(Math.abs(fighter(pos).x + fighter(pos + 9).x - 2 * canvas.worldPosition.x) < .01);
+    }
+  }
+});
+
 const packet = () => ({
   partner_list: [{ pos: 1, bid: 70501, star: 5, hp: 100, speed: 150,
     skill_list: [{ sid: 541101, effect_list: [{ eid: 5411001, min_hurt: 15, max_hurt: 20 }] }] }],

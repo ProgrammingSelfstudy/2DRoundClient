@@ -7,8 +7,8 @@ import { buildLayout, LNode } from "./ui";
 export async function buildHookCollect(parent: Node, upgrade: Node) {
   const built = await buildLayout(await loadJson<LNode>("layouts/battle/battle_resources_collect.json"), parent);
   const { root, byName: by } = built;
-  // BttleTopDramaView adds this CSB to battle_button_list at (540, 500).
-  root.setPosition(540, 500, 0);
+  // Keep the chest just above the compact campaign controls.
+  root.setPosition(540, 292, 0);
   const model = by.get("resources_model")!;
   const box = await spineNode("spine/fx/E31324/action", "action", model);
   // Cocos2d children use the parent's bottom-left; Creator uses its anchor (1, 0).

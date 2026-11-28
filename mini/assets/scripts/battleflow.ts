@@ -67,7 +67,7 @@ const MAX_ROUNDS = 15; // the round limit of a campaign fight (maxFightRounds of
 
 // The caller subscribes before asking for the fight. Resolve with the result command for the current mode.
 export async function runFight(feed: Feed, scene: BattleScene, opening: Msg, mapId: number, resultCmd = 13016,
-  replay = resultCmd === 20006, onSceneShown?: () => void): Promise<Msg> {
+  replay = resultCmd === 20006, onSceneShown?: () => void, onRound?: (round: number) => void): Promise<Msg> {
   await scene.start(opening, mapId);
   feed.ensureOpen();
   scene.show(true);
@@ -77,7 +77,8 @@ export async function runFight(feed: Feed, scene: BattleScene, opening: Msg, map
   for (let round = 0; round < 60; round++) { // the server's script never runs this long
     if (next.cmd === resultCmd) return next.msg;
     const roundNumber = Number(next.msg.action_count) || round + 1;
-    if (replay) scene.caption(`录像回放 · 第${roundNumber}/${MAX_ROUNDS}回合`);
+    if (onRound) onRound(roundNumber);
+    else if (replay) scene.caption(`录像回放 · 第${roundNumber}/${MAX_ROUNDS}回合`);
     else scene.round(roundNumber, MAX_ROUNDS);
     if ([2, 7].includes(Number(opening.combat_type))) await scene.playRoundStart((next.msg.skill_plays as Msg[] | undefined) ?? []);
     feed.send(20019);

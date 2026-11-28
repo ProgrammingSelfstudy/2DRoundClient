@@ -1,240 +1,181 @@
-// Campaign panel from the original layout and runtime positioning, over the server-provided idle battle.
-import { Color, HorizontalTextAlignment, Label, Mask, Node, Sprite, UITransform, VerticalTextAlignment, view } from "cc";
-import { atlasFrame, loadJson, spriteFrame } from "./cdn";
-import { LNode, buildLayout, blockInput } from "./ui";
-import { dragScroll } from "./widgets";
-import { buildHookBattle } from "./hookbattle";
-import { buildHookCollect } from "./hookcollect";
+// The campaign keeps the same battlefield on screen from one server encounter to the next.
+import { Color, Graphics, HorizontalTextAlignment, Label, Node, Sprite, UITransform, view } from "cc";
+import { buildBattleScene } from "./battlescene";
 import { buildCampaignHud } from "./campaignhud";
-import { W, H, FIRST_STAGE, hookFieldSize } from "./design";
+import { loadJson, spriteFrame } from "./cdn";
+import { W, H, FIRST_STAGE, campaignTerrain, chapterMap } from "./design";
+import { buildHookCollect } from "./hookcollect";
+import { hookOpening } from "./hookplan";
+import { uiButton, uiLabel, uiNode, WHITE } from "./moduleui";
 import { battleCell } from "./skillplan";
+import { buildLayout, type LNode } from "./ui";
 import type { Msg } from "./shared/proto/codec";
 
-// id -> [name, unit id, shown rewards [item, count], per-minute rewards [item, count], level limit, next stage], from tables/dungeons.json
-type StageTable = { [id: string]: [string, number, number[][], number[][], number, number, number[][]] };
-type ItemTable = { [id: string]: [string, number, number, number] };
-// what the boss button asks for: "next" goes to the next chapter (status 3), "fight" challenges the boss, "level" is short of the level limit
-export type BossAction = "next" | "fight" | "level";
-export interface DramaPage { root: Node; bossButton: Node; hud: Awaited<ReturnType<typeof buildCampaignHud>>; setDrama(d: Msg | undefined, roleLev: number): void; show(on: boolean): void; onShow(f: (on: boolean) => void): void; setHook(data: Msg): void; setIncome(seconds: number): void; onCollect(f: () => Promise<void>): void; onNotice(f: (message: string) => void): void; pauseHook(on: boolean): void; onBoss(f: (a: BossAction) => void): void; onQuick(f: () => void): void; onStronger(f: () => void): void; maxDunId(): number }
+type StageTable = Record<number, [string, number, number[][], number[][], number, number, number[][]]>;
+type ItemTable = Record<number, [string, number, number, number]>;
+export type DramaPage = Awaited<ReturnType<typeof buildDramaPage>>;
 
-
-
-export async function buildDramaPage(canvas: Node): Promise<DramaPage> {
-  const [layout, stages, items, models] = await Promise.all([
+export async function buildDramaPage(parent: Node) {
+  const [layout, stages, items] = await Promise.all([
     loadJson<LNode>("layouts/battle/battle_button_list.json"),
-    loadJson<StageTable>("tables/dungeons.json"),
-    loadJson<ItemTable>("tables/items.json"),
-    loadJson<{ b: { [unit: string]: number } }>("tables/battle_models.json"), // b: stage unit -> head_icon of its boss
+    loadJson<StageTable>("tables/dungeons.json"), loadJson<ItemTable>("tables/items.json"),
   ]);
-  // panelImages: the boss button is a Panel carrying its own picture (battledrama_1044); no other visible Panel of this layout has one
-  const built = await buildLayout(layout, canvas, { hide: ["next_battle_time", "tips"], panelImages: true });
-  const by = built.byName;
-  const root = built.root;
+  const stageNumbers = new Map(Object.keys(stages).map(Number).sort((a, b) => a - b).map((id, i) => [id, i + 1]));
+  const root = uiNode(parent, "campaign_page", 0, 0, W, H);
   root.active = false;
-  const hookBattle = await buildHookBattle(canvas);
-  const hud = await buildCampaignHud(canvas);
-  // Keep the income column and its upgrade control above the enemy ranks as the viewport changes.
-  const rewardLayout = by.get("reward_layout")!;
-  const upgrade = by.get("encounter_btn")!;
-  const upgradeOffset = upgrade.position.clone().subtract(rewardLayout.position);
-  const rewardSize = rewardLayout.getComponent(UITransform)!;
-  rewardLayout.setParent(hud.incomeAnchor);
-  rewardLayout.setPosition(-rewardSize.width / 2, -rewardSize.height, 0);
-  upgrade.setParent(rewardLayout);
-  upgrade.setPosition(upgradeOffset);
-  const collect = await buildHookCollect(root, upgrade);
-  // The original button panel starts 33 units below the visible bottom.
-  const panelInset = 33;
-  const lowestRow = battleCell(1)![1] * H / 80;
-  const fitScreen = () => {
-    const { width, height } = view.getVisibleSize();
-    const { ground, scale } = hookFieldSize(width, height);
-    root.setPosition(-W / 2, -height / 2 - panelInset, 0);
-    collect.fitBelowFormation(ground + lowestRow * scale + panelInset);
-  };
-  fitScreen();
-  view.on("design-resolution-changed", fitScreen);
-  root.on(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fitScreen));
-  root.on(Node.EventType.NODE_DESTROYED, () => hud.root.destroy());
-  collect.show(false);
-  hookBattle.root.setSiblingIndex(root.getSiblingIndex());
-  blockInput(hookBattle.root, W, H);
-  let visibility = (_on: boolean) => {};
-  const text = (n: string) => by.get(n)?.getComponent(Label);
-  const label = (parent: Node, str: string, x: number, y: number, size: number, color: Color) => {
-    const n = new Node("label");
-    n.layer = parent.layer;
-    const ut = n.addComponent(UITransform);
-    ut.setContentSize(180, size + 8);
-    ut.setAnchorPoint(0, 0.5); // x is the text's left edge
-    const l = n.addComponent(Label);
-    l.string = str;
-    l.fontSize = size;
-    l.lineHeight = size + 4;
-    l.horizontalAlign = HorizontalTextAlignment.LEFT;
-    l.verticalAlign = VerticalTextAlignment.CENTER;
-    l.color = color;
-    l.enableOutline = true;
-    l.outlineColor = new Color(17, 17, 17, 255);
-    l.outlineWidth = 2;
-    n.setPosition(x, y, 0);
-    parent.addChild(n);
-    return l;
-  };
-  // the description is a Text of the layout's scroll_view; the layout has none, so it is added: the original shows "《ONE PIECE》" when the stage has none
-  const desc = by.get("scroll_view")!;
-  const descLabel = label(desc, "《ONE PIECE》", -170 + 5, 0, 20, new Color(81, 55, 59, 255));
-  const descTransform = descLabel.node.getComponent(UITransform)!;
-  descTransform.setAnchorPoint(0, 1);
-  descTransform.setContentSize(330, 110);
-  descLabel.verticalAlign = VerticalTextAlignment.TOP;
-  descLabel.enableOutline = false;
-  text("title_pass")!.horizontalAlign = HorizontalTextAlignment.LEFT;
-  text("title_reward")!.fontSize = 20;
-  text("title_reward")!.lineHeight = 22;
+  const scene = await buildBattleScene(root, "campaign");
+  await scene.start({ objects: [] }, chapterMap(1));
+  scene.show(true);
 
-
-  const hook: Node[] = []; // what the last fill added to the reward column
-  const scroll = by.get("item_scrollview")!;
-  const icons: Node[] = [];
-  // the shown rewards sit in a clipped strip that drags sideways when they do not fit
-  scroll.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
-  const strip = new Node("strip");
-  strip.layer = scroll.layer;
-  strip.addComponent(UITransform).setContentSize(0, 0);
-  scroll.addChild(strip);
-  const drag = dragScroll(scroll, strip, "x");
-
-  const addItem = (id: number, count: number, parent: Node, x: number, y: number) => {
-    const n = new Node(`item_${id}`);
-    n.layer = parent.layer;
-    n.addComponent(UITransform).setContentSize(119, 119);
-    n.setScale(0.5, 0.5, 1);
-    n.setPosition(x, y, 0);
-    parent.addChild(n);
-    const row = items[String(id)];
-    const bg = n.addComponent(Sprite);
-    bg.sizeMode = Sprite.SizeMode.CUSTOM;
-    atlasFrame("ui/common/common.json", `common_${1005 + Math.min(5, row?.[3] ?? 0)}.png`)
-      .then(sf => { if (bg.isValid) bg.spriteFrame = sf; }, e => console.warn("reward frame:", e));
-    const icon = new Node("icon");
-    icon.layer = parent.layer;
-    icon.addComponent(UITransform);
-    n.addChild(icon);
-    const s = icon.addComponent(Sprite);
-    s.sizeMode = Sprite.SizeMode.RAW;
-    if (row) spriteFrame(`icons/item/${row[1]}.webp`).then(sf => { if (s.isValid) s.spriteFrame = sf; }, e => console.warn("reward icon:", e));
-    // BackPackItem.setSelfNum hides a quantity of one.
-    if (count > 1) {
-      const amount = label(n, String(count), 50, -37, 22, new Color(255, 255, 255, 255));
-      amount.node.getComponent(UITransform)!.setAnchorPoint(1, 0.5);
-      amount.horizontalAlign = HorizontalTextAlignment.RIGHT;
-    }
-    return n;
-  };
-
-  const bossPic = by.get("image_boss")!;
-  const boss = by.get("guildsign_battle_boss_btn")!;
-  const bossNotice = text("notice_label")!;
-  const bossChallenge = by.get("challenge_item")!;
-  by.get("guidesign_battle_quick_btn")!.getChildByName("tips")!.active = false;
-
-  let fillGeneration = 0;
-  const fill = (stageId: number) => {
-    const mine = ++fillGeneration;
-    const st = stages[String(stageId)] ?? stages[String(FIRST_STAGE)];
-    text("title_pass")!.string = st[0];
-    descLabel.string = "《ONE PIECE》";
-    const head = models.b[String(st[1])];
-    const oldPortrait = bossPic.getComponent(Sprite);
-    if (oldPortrait) oldPortrait.spriteFrame = null;
-    if (head !== undefined) {
-      let sp = bossPic.getComponent(Sprite);
-      if (!sp) { sp = bossPic.addComponent(Sprite); sp.sizeMode = Sprite.SizeMode.CUSTOM; } // the layout's picture has no texture, so no Sprite was built
-      const pic = sp;
-      spriteFrame(`icons/head/b${head}.webp`).then(sf => { if (bossPic.isValid && mine === fillGeneration) pic.spriteFrame = sf; }, () => {});
-    }
-    hook.forEach(n => n.destroy());
-    hook.length = 0;
-    // per-minute hook rewards, listed from the bottom up as "<icon> N/m"
-    st[3].forEach(([id, n], i) => {
-      const row = items[String(id)];
-      const y = 2 + i * 40 + 17; // the original's rich label sits at (13, i * 40 + 2) with its origin bottom-left
-      if (row) {
-        const ic = new Node("icon");
-        ic.layer = rewardLayout.layer;
-        ic.addComponent(UITransform);
-        ic.setScale(0.28, 0.28, 1);
-        const s = ic.addComponent(Sprite);
-        s.sizeMode = Sprite.SizeMode.RAW;
-        spriteFrame(`icons/item/${row[1]}.webp`).then(sf => { if (s.isValid) s.spriteFrame = sf; }, () => {});
-        ic.setPosition(27, y, 0);
-        rewardLayout.addChild(ic);
-        hook.push(ic);
-      }
-      const l = label(rewardLayout, `${n}/m`, 46, y, 20, new Color(255, 255, 255, 255));
-      hook.push(l.node);
-    });
-    icons.forEach(n => n.destroy());
-    icons.length = 0;
-    // the shown rewards in the scroll view, at half size with 10 between
-    const w = scroll.getComponent(UITransform)!;
-    st[2].forEach(([id, n], i) => {
-      icons.push(addItem(id, n, strip, 5 + 29.75 + i * (59.5 + 10), w.height / 2));
-    });
-    drag.range(Math.min(0, w.width - (st[2].length * 69.5 - 10 + 5)), 0);
-    strip.setPosition(0, 0, 0);
-  };
-
-  let action: BossAction = "fight";
-  let handler = (_a: BossAction) => {};
-  boss.on(Node.EventType.TOUCH_END, () => handler(action));
-  let quickHandler = () => {};
-  by.get("guidesign_battle_quick_btn")!.on(Node.EventType.TOUCH_END, () => quickHandler());
-  let strongerHandler = () => {};
+  const retained = new Set(["guidesign_battle_quick_btn", "encounter_btn", "reward_layout"]);
+  const utilities = await buildLayout({ ...layout, children: layout.children.filter(n => retained.has(n.name)) }, root);
+  const quick = utilities.byName.get("guidesign_battle_quick_btn")!;
+  quick.getChildByName("tips")!.active = false;
+  const hud = await buildCampaignHud(root);
+  const rates = utilities.byName.get("reward_layout")!;
+  const upgrade = utilities.byName.get("encounter_btn")!;
+  const offset = upgrade.position.clone().subtract(rates.position);
+  const rateSize = rates.getComponent(UITransform)!;
+  rates.setParent(hud.incomeAnchor);
+  rates.setPosition(-rateSize.width / 2, -rateSize.height, 0);
+  upgrade.setParent(rates);
+  upgrade.setPosition(offset);
   upgrade.active = true;
-  upgrade.on(Node.EventType.TOUCH_END, () => strongerHandler());
-  let maxDun = 0; // max_dun_id of the last 13000/13001: the quick battle window lists the drops of that stage
-
-  return {
-    root,
-    bossButton: boss,
-    hud,
-    show(on) {
-      const changed = root.active !== on;
-      root.active = on; hookBattle.show(on); collect.show(on); hud.show(on);
-      if (changed) visibility(on);
-    },
-    onShow(f) { visibility = f; },
-    setHook(data) { hookBattle.setData(data); },
-    setIncome(seconds) { collect.setIncome(seconds); },
-    onCollect(f) { collect.onCollect(f); },
-    onNotice(f) { collect.onNotice(f); },
-    pauseHook(on) { hookBattle.pause(on); collect.show(!on && root.active); hud.show(!on && root.active); },
-    onBoss(f) { handler = f; },
-    onQuick(f) { quickHandler = f; },
-    onStronger(f) { strongerHandler = f; },
-    maxDunId() { return maxDun; },
-    setDrama(d, roleLev) {
-      const maxId = Number(d?.max_dun_id ?? 0);
-      maxDun = maxId;
-      fill(maxId === 0 ? FIRST_STAGE : Number(d?.dun_id ?? FIRST_STAGE));
-      // status 2 with no cool-down: the boss can be challenged (or needs a level); 3: this chapter is done; 1 with a cool-down: waiting
-      const status = Number(d?.status ?? 0), cool = Number(d?.cool_time ?? 0);
-      const st = stages[String(d?.dun_id ?? FIRST_STAGE)];
-      const need = st?.[4] ?? 0;
-      boss.active = (status === 2 && cool === 0) || status === 3;
-      by.get("next_battle_time")!.active = status === 1 && cool !== 0;
-      if (status === 3) {
-        action = "next";
-        bossNotice.node.active = true; bossChallenge.active = false; bossNotice.string = "前往下一章";
-      } else if (need > roleLev) {
-        action = "level";
-        bossNotice.node.active = true; bossChallenge.active = false; bossNotice.string = `${need}级可挑战`;
-      } else {
-        action = "fight";
-        bossNotice.node.active = false; bossChallenge.active = true;
+  const collect = await buildHookCollect(utilities.root, upgrade);
+  const rateRows: Node[] = [];
+  let rateStage = 0;
+  function setRates(stage: number) {
+    if (stage === rateStage) return;
+    rateStage = stage;
+    for (const n of rateRows.splice(0)) { n.removeFromParent(); n.destroy(); }
+    for (const [i, [id, count]] of (stages[stage]?.[3] ?? []).entries()) {
+      const y = 19 + i * 40, row = items[id];
+      if (row) {
+        const icon = uiNode(rates, "icon", 27, y, 0, 0);
+        icon.setScale(.28, .28, 1);
+        const s = icon.addComponent(Sprite);
+        s.sizeMode = Sprite.SizeMode.RAW;
+        spriteFrame("icons/item/" + row[1] + ".webp").then(sf => { if (s.isValid) s.spriteFrame = sf; }, () => {});
+        rateRows.push(icon);
       }
+      const value = uiLabel(rates, "rate", count + "/m", 85, y, 82, 30, 20, WHITE);
+      value.horizontalAlign = HorizontalTextAlignment.LEFT;
+      value.enableOutline = true;
+      value.outlineWidth = 2;
+      value.outlineColor = new Color(30, 24, 17);
+      rateRows.push(value.node);
+    }
+  }
+
+  const rail = uiNode(root, "campaign_controls", 0, 0, W, 90);
+  const plate = rail.addComponent(Graphics);
+  plate.fillColor = new Color(38, 25, 18, 243);
+  plate.rect(-W / 2, -45, W, 90); plate.fill();
+  plate.fillColor = new Color(167, 125, 61);
+  plate.rect(-W / 2, 43, W, 2); plate.fill();
+  const title = uiLabel(rail, "stage_title", "", -191, 15, 282, 39, 32, new Color(255, 226, 160));
+  title.horizontalAlign = HorizontalTextAlignment.LEFT;
+  title.isBold = true;
+  const detail = uiLabel(rail, "stage_detail", "", -181, -20, 302, 29, 21, WHITE);
+  detail.horizontalAlign = HorizontalTextAlignment.LEFT;
+  const loot = uiLabel(rail, "recent_loot", "", 0, 70, W - 42, 34, 21, new Color(255, 229, 155));
+  loot.enableOutline = true; loot.outlineColor = new Color(46, 27, 15); loot.outlineWidth = 3;
+  let lootTimer: ReturnType<typeof setTimeout> | undefined;
+  root.once(Node.EventType.NODE_DESTROYED, () => clearTimeout(lootTimer));
+  let action = () => {}, edit = () => {}, quickTap = () => {}, upgradeTap = () => {}, visibility = (_on: boolean) => {};
+  const form = await uiButton(rail, "campaign_formation", "布阵", 68, 0, 94, 56, () => edit());
+  const bossButton = await uiButton(rail, "guildsign_battle_boss_btn", "自动闯关", 240, 0, 188, 62, () => action());
+  const buttonText = bossButton.getChildByName("label")!.getComponent(Label)!;
+  quick.on(Node.EventType.TOUCH_END, () => quickTap());
+  upgrade.on(Node.EventType.TOUCH_END, () => upgradeTap());
+
+  const frontRow = battleCell(1)![1] * H / 80;
+  function fit() {
+    const { width, height } = view.getVisibleSize();
+    const { ground, scale } = campaignTerrain(width, height);
+    rail.setPosition(0, -height / 2 + 168, 0);
+    utilities.root.setPosition(-W / 2, -height / 2 - 33, 0);
+    quick.setPosition(12, 263, 0);
+    collect.fitBelowFormation(ground + frontRow * scale + 33);
+  }
+  fit();
+  view.on("design-resolution-changed", fit);
+  root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
+
+  let drama: Msg | undefined, level = 1, stage = FIRST_STAGE, round = 0, opponent = "", note = "", lineup = "";
+  let running = false, continuing = true, retry = false;
+  function gate() {
+    if (!drama || !stages[Number(drama.dun_id)]) return "关卡加载中";
+    if (Number(drama.status) === 3) return "已到达终点";
+    const need = stages[Number(drama.dun_id)][4];
+    if (level < need) return need + " 级开启";
+    if (Number(drama.status) !== 2 || Number(drama.cool_time) > 0) return "等待关卡开放";
+    return "";
+  }
+  function paint() {
+    if (!running) stage = Number(drama?.dun_id) || FIRST_STAGE;
+    const number = stageNumbers.get(stage);
+    title.string = number ? "第 " + number + " 关" : stages[stage]?.[0] || "伟大航路";
+    detail.string = running ? [opponent, round ? "第 " + round + " 回合" : "准备交战"].filter(Boolean).join("  ·  ")
+      : note || gate() || lineup;
+    buttonText.string = running ? (continuing ? "本关后暂停" : "恢复连战") : retry ? "重试本关" : "自动闯关";
+    form.active = !running;
+  }
+  function showUtilities(on: boolean) {
+    hud.show(on);
+    utilities.root.active = on;
+    collect.show(on);
+  }
+  collect.show(false);
+  return {
+    root, scene, hud, bossButton, gate,
+    show(on: boolean) {
+      if (root.active === on) return;
+      root.active = on;
+      showUtilities(on && !running);
+      visibility(on);
+    },
+    onShow(f: typeof visibility) { visibility = f; },
+    onBoss(f: () => void) { action = f; },
+    onFormation(f: () => void) { edit = f; },
+    onQuick(f: () => void) { quickTap = f; },
+    onStronger(f: () => void) { upgradeTap = f; },
+    onCollect: collect.onCollect, onNotice: collect.onNotice, setIncome: collect.setIncome,
+    maxDunId() { return Number(drama?.max_dun_id) || FIRST_STAGE; },
+    setDrama(value: Msg | undefined, roleLevel: number) {
+      if (value?.dun_id !== drama?.dun_id) {
+        lineup = "";
+        if (!running) { note = ""; opponent = ""; retry = false; }
+      }
+      drama = value; level = roleLevel;
+      setRates(Number(value?.dun_id) || FIRST_STAGE);
+      paint();
+    },
+    async setHook(packet: Msg) {
+      if (running || !root.active || Number(packet.dun_bid) !== Number(drama?.dun_id)) return;
+      const opening = hookOpening(packet), actors = opening.objects as Msg[];
+      const allies = actors.filter(actor => actor.group === 1).length;
+      lineup = "我方 " + allies + " 人　·　敌方 " + (actors.length - allies) + " 人";
+      paint();
+      await scene.start(opening, chapterMap(Number(drama?.chapter_id)));
+    },
+    beginStage(id: number, name: string) {
+      running = true; stage = id; opponent = name; round = 0; note = "";
+      showUtilities(false);
+      paint();
+    },
+    setRound(n: number) { round = n; paint(); },
+    showLoot(result: Msg) {
+      clearTimeout(lootTimer);
+      const rewards = (result.item_rewards ?? []) as Msg[];
+      loot.string = rewards.map(r => (items[Number(r.bid)]?.[0] || "物品") + " +" + Number(r.num)).join("  ·  ");
+      lootTimer = setTimeout(() => { if (loot.isValid) loot.string = ""; }, 2400);
+    },
+    continueAfter(on: boolean) { continuing = on; paint(); },
+    finish(message: string, canRetry: boolean) {
+      running = false; opponent = ""; note = message; retry = canRetry;
+      showUtilities(root.active);
+      paint();
     },
   };
 }

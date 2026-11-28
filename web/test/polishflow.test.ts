@@ -22,12 +22,12 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   const { cc, canvas, load, tapCenter, settle, bounds, assertInside, setVisibleHeight } = await cocosFixture({
     ...options,
     battleScene(engine, parent, mode) {
-      assert.equal(mode, "hook");
+      assert.equal(mode, "campaign");
       const root = new engine.Node("hook");
       root.layer = parent.layer;
       root.active = false;
       parent.addChild(root);
-      return { root, async start() {}, stop() {}, show(on: boolean) { root.active = on; } };
+      return { root, async start() {}, async play() {}, stop() {}, show(on: boolean) { root.active = on; } };
     },
   });
   const { enterCity } = load("game"), { Windows } = load("windows"), { Store } = load("store");
@@ -84,6 +84,15 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
         outgoing.push({ cmd, payload });
         queueMicrotask(() => {
           if (initial[cmd]) { this.push(cmd, initial[cmd]); return; }
+          if (cmd === 13003) {
+            assert.deepEqual(payload, { is_auto: 1 });
+            this.push(13003, { code: 1, msg: "" });
+            this.push(20027, { combat_type: 3, objects: [], target_role_name: "海贼" });
+            return;
+          }
+          if (cmd === 20001) { this.push(20002, { action_count: 1 }); return; }
+          if (cmd === 20019) { this.push(20004, { skill_plays: [] }); return; }
+          if (cmd === 20005) return; // The test delivers settlement and progress separately.
           if (cmd === 11025) { this.roster(); return; }
           if (cmd === 10500) { this.bag(); return; }
           if (cmd === 20060) {
@@ -191,12 +200,46 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   setVisibleHeight(1400);
   await settle();
   checkIncomeColumn();
-  assert.ok(compactScale > 0 && compactScale < chestArt.scale.x && chestArt.scale.x <= 1);
+  assert.ok(compactScale > 0 && compactScale <= chestArt.scale.x && chestArt.scale.x <= 1);
   assert.equal(bounds(chest).right - bounds(chest).left, hitWidth);
   sharesCenter(active("spine", guide), active("guildsign_battle_boss_btn"));
   assert.equal(active("skip_guide").worldPosition.y, 574);
   await click("skip_guide");
   assert.ok(!findActive(canvas, "campaign_guide"));
+  assert.ok(!findActive(canvas, "image_boss") && !findActive(canvas, "item_scrollview"));
+  const starts = () => outgoing.filter(x => x.cmd === 13003).length;
+  const toggle = "guildsign_battle_boss_btn";
+  await click(toggle);
+  assert.equal(starts(), 1);
+  assert.equal(label("stage_title"), "第 1 关");
+  await click(toggle);
+  assert.equal(label("label", active(toggle)), "恢复连战");
+  await click(toggle);
+  const settleStage = (won: boolean) => first.socket.push(13016, { combat_type: 3, result: won ? 1 : 2,
+    item_rewards: won ? [{ bid: 1, num: 100, is_bind: 1 }] : [] });
+  const advance = (id: number, last: number) => first.socket.push(13001, { mode: 1, chapter_id: 1,
+    dun_id: id, max_dun_id: last, status: 2, cool_time: 0 });
+  settleStage(true);
+  await settle();
+  assert.equal(starts(), 1, "wait for the authoritative next stage");
+  assert.ok(!findActive(windows.layer("popup"), "root_wnd"));
+  advance(10020, 10010);
+  await settle();
+  assert.equal(starts(), 2);
+  assert.equal(label("stage_title"), "第 2 关");
+  assert.match(label("recent_loot"), /100/);
+  settleStage(false);
+  await settle();
+  assert.equal(starts(), 2);
+  assert.equal(label("label", active(toggle)), "重试本关");
+  assert.equal(label("stage_title"), "第 2 关");
+  await click(toggle);
+  await click(toggle); // stop after this fight
+  settleStage(true); advance(10030, 10020);
+  await settle();
+  assert.equal(starts(), 3);
+  assert.equal(label("stage_title"), "第 3 关");
+  assert.equal(label("stage_detail"), "已暂停");
   await click("mainui_tab_1");
 
   setVisibleHeight(1280);

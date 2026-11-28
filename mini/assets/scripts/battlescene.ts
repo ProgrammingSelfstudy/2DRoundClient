@@ -5,7 +5,7 @@
 import { Color, Director, Graphics, HorizontalTextAlignment, Label, Node, Sprite, Tween, UIOpacity, UITransform, Vec3, VerticalTextAlignment, director, sp, tween, view } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { playSpine, preloadSpines, setModel, spineData, spineNode } from "./spine";
-import { W, H, ROLE_LAYER_Y, hookFieldSize } from "./design";
+import { W, H, ROLE_LAYER_Y, FAR_Y, GROUND_Y, campaignTerrain, hookFieldSize } from "./design";
 import { GUILD_BOSS_COMBAT } from "./guildmodel";
 import { hookCast } from "./hookplan";
 import { attackOf, backTarget, battleCell, battleZOrder, blackOf, effectInfo, hitEvent, hitShare, movePlan, moveTarget, shakeSteps } from "./skillplan";
@@ -18,7 +18,6 @@ import type { Msg } from "./shared/proto/codec";
 
 interface Models { p: { [bidStar: string]: string }; u: { [unit: string]: [string, number] } }
 
-const FAR_Y = 736, GROUND_Y = 40;
 const OBJECT_PARTNER = 2, OBJECT_UNIT = 3; // BattleObjectType; the elf (5) and the hallows come later
 
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -61,10 +60,11 @@ interface Fighter {
   files: Map<string, Promise<sp.Skeleton | null>>;
 }
 
-export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" | "hook" = "battle", unitModels?: Models["u"],
+export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" | "hook" | "campaign" = "battle", unitModels?: Models["u"],
   originalOnly = false): Promise<BattleScene> {
   const preview = mode === "preview";
   const hook = mode === "hook";
+  const campaign = mode === "campaign";
   const [, models, fx, fxRes, buffTable, skillNames] = await Promise.all([
     loadTune(() => loadJson<Tune>("tables/skill_tune.json")),
     loadJson<Models>("tables/battle_models.json"),
@@ -96,23 +96,29 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     floor.rect(0, 0, W, 170);
     floor.fill();
   }
+  const scenery = campaign ? layer("campaign_scenery", 0, 0) : root;
   const single = layer("single_background", 0, 0);
-  const far = layer("far", 0, FAR_Y), ground = layer("ground", 0, GROUND_Y), blackLayer = layer("black", 0, 0);
-  const field = hook ? layer("formation", 0, 0) : root;
-  if (hook) {
+  const far = layer("far", 0, FAR_Y, scenery), ground = layer("ground", 0, GROUND_Y, scenery), blackLayer = layer("black", 0, 0);
+  const field = hook || campaign ? layer("formation", 0, 0) : root;
+  if (hook || campaign) {
     // Fit the portrait battlefield inside the visible screen. Both teams and their
     // effects share this transform, including when the screen resizes during a move.
     const fit = () => {
       const { width, height } = view.getVisibleSize();
-      const { scale, ground } = hookFieldSize(width, height);
+      const terrain = campaign ? campaignTerrain(width, height) : undefined;
+      const { scale, ground } = terrain ?? hookFieldSize(width, height);
       field.setScale(scale, scale, 1);
       field.setPosition((W - W * scale) / 2, (H - height) / 2 + ground, 0);
+      if (terrain) {
+        scenery.setScale(terrain.cover, terrain.cover, 1);
+        scenery.setPosition(W * (1 - terrain.cover) / 2, (H - height) / 2 + terrain.base, 0);
+      }
     };
     fit();
     view.on("design-resolution-changed", fit);
     root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
   }
-  const baseline = hook ? 0 : ROLE_LAYER_Y;
+  const baseline = hook || campaign ? 0 : ROLE_LAYER_Y;
   const fxBelow = layer("fx_below", 0, baseline, field), roles = layer("roles", 0, baseline, field), fxAbove = layer("fx_above", 0, baseline, field);
   // the effect layers sit as high as the role layer (battle_scene_view.lua: effect_layer_1 and _2 at map_init_y), so a scene effect's place is
   // counted from the fighters' ground line, not from the bottom of the screen
@@ -752,7 +758,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
             }
           })());
         }
-        else if (hook) {
+        else if (hook || campaign) {
           poses.push((async () => {
             const found = await skeletonFor(f, "stand2");
             if (mine !== token) return;
