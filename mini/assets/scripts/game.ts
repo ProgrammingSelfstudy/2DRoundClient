@@ -38,10 +38,11 @@ import { shopFeature } from "./shop";
 import { socialFeature } from "./social";
 import { starTowerFeature } from "./startower";
 import { summonFeature } from "./summon";
+import { varietyFeature } from "./varietystore";
 import { trainingCampFeature } from "./trainingcamp";
 import type { Win } from "./windows";
 
-const buildingEntries: Readonly<Record<number, string>> = { 1: "shop", 3: "arena", 4: "tower", 5: "summon" };
+const buildingEntries: Readonly<Record<number, string>> = { 1: "shop", 3: "arena", 4: "tower", 5: "summon", 10: "variety" };
 
 export async function enterCity(app: App, social = new SocialSession(app.session)): Promise<void> {
   const { store, windows, query, log } = app;
@@ -94,6 +95,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const summon = summonFeature(app, shown => { summonShown = shown; syncCity(); },
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
   const shop = shopFeature(app);
+  const variety = varietyFeature(app);
   const pay = payFeature(app, heroes.inspectRewardHero);
   const profile = playerProfileFeature(app);
   const fighting = () => campaign.fighting() || tower.fighting() || arena.fighting() || guild.fighting() || dungeons.fighting() || escort.fighting() || camp.fighting();
@@ -147,7 +149,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     dungeons.close();
     escort.close();
     camp.close();
-    shop.close();
+    shop.close(); variety.close();
     pay.close();
     profile.close();
     if (t === 1) log.record("city");
@@ -183,7 +185,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
       const locked = entryLock(target, { level: store.role.lev, maxStage: Number(store.drama?.max_dun_id ?? 0) });
       if (locked) { app.toast(locked); return; }
       if (tab !== 1) selectTab(1);
-      arena.close(); closeCompetitive(); campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); pay.close(); profile.close();
+      arena.close(); closeCompetitive(); campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); variety.close(); pay.close(); profile.close();
       socialPanel.close(); welfare.close(); growth.close(); festival.close(); escort.close(); camp.close();
       daysRank.open();
       return;
@@ -195,7 +197,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
       const locked = entryLock(activity.target, { level: store.role.lev, maxStage: Number(store.drama?.max_dun_id ?? 0) });
       if (locked) { app.toast(locked); return; }
       if (tab !== 1) selectTab(1);
-      arena.close(); closeCompetitive(); campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); pay.close(); profile.close();
+      arena.close(); closeCompetitive(); campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); variety.close(); pay.close(); profile.close();
       socialPanel.close(); welfare.close(); growth.close();
       festival.open(activity);
       return;
@@ -213,7 +215,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     const locked = entryLock(target, { level: store.role.lev, maxStage: Number(store.drama?.max_dun_id ?? 0) });
     if (locked) { app.toast(locked); return; }
     if (isPayEntry(target)) {
-      arena.close(); campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); profile.close();
+      arena.close(); campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); variety.close(); profile.close();
       socialPanel.close(); welfare.close();
       attempt(app, () => pay.open(target));
       return;
@@ -223,13 +225,13 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     if (target === "recordings" || target === "ladder" || target === "champion" || target === "weekly-champion") {
       if (!hasFile(ARENA_PLUS_UI)) { app.toast(entryUnavailable(target)); return; }
       arena.close(); closeCompetitive(target);
-      campaign.modules.cancel(); summon.close(); tower.close(); shop.close();
+      campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); variety.close();
       attempt(app, competitive[target].open);
       return;
     }
     closeCompetitive();
     if (target === "arena" || target === "rank") {
-      campaign.modules.cancel(); summon.close(); tower.close(); shop.close();
+      campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); variety.close();
       attempt(app, target === "arena" ? arena.open : arena.openRank);
       return;
     }
@@ -251,17 +253,25 @@ export async function enterCity(app: App, social = new SocialSession(app.session
       attempt(app, shop.open);
       return;
     }
+    if (target === "variety") { // 酒吧柜台: the tavern's random shop
+      campaign.modules.cancel();
+      summon.close();
+      tower.close();
+      shop.close(); variety.close();
+      variety.open();
+      return;
+    }
     if (target === "summon") {
       campaign.modules.cancel();
       tower.close();
-      shop.close();
+      shop.close(); variety.close();
       attempt(app, summon.open);
       return;
     }
     if (target === "tower") {
       campaign.modules.cancel();
       summon.close();
-      shop.close();
+      shop.close(); variety.close();
       attempt(app, tower.open);
       return;
     }
