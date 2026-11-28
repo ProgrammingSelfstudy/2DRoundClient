@@ -97,7 +97,7 @@ async function loadEngine(entry) {
   return load(entry);
 }
 
-function stubRendering(cc) {
+function stubRendering(cc, onSpineComplete) {
   const skipRendering = () => {};
   for (const component of [cc.Label, cc.Sprite]) {
     for (const hook of ["__preload", "onEnable", "onDisable", "onDestroy", "_flushAssembler", "updateMaterial"]) {
@@ -115,6 +115,7 @@ function stubRendering(cc) {
   });
   class Graphics extends cc.Component { rect() {} fill() {} }
   class Skeleton extends cc.Component { findAnimation() { return null; } }
+  if (onSpineComplete) Skeleton.prototype.setCompleteListener = function (listener) { onSpineComplete(this.node, listener); };
   return { ...cc, Graphics, sp: { ...cc.sp, Skeleton } };
 }
 
@@ -133,7 +134,7 @@ function looseArraySpread(typescript) {
   };
 }
 
-export async function cocosFixture({ engineDir, typescriptPath, releaseDir, designOrigin = false, battleScene }) {
+export async function cocosFixture({ engineDir, typescriptPath, releaseDir, designOrigin = false, battleScene, onSpineComplete }) {
   installDOM();
   const cc = await loadEngine(resolve(engineDir, "cc.js"));
   // Web HMD input polls for Director on import. Let its real timer clear before tests install mock clocks.
@@ -146,7 +147,7 @@ export async function cocosFixture({ engineDir, typescriptPath, releaseDir, desi
     visibleHeight = height;
     cc.view.emit("design-resolution-changed");
   }
-  const engine = stubRendering(cc);
+  const engine = stubRendering(cc, onSpineComplete);
   const typescript = createRequire(import.meta.url)(resolve(typescriptPath));
   const manifest = JSON.parse(readFileSync(resolve(releaseDir, "manifest.web.json"), "utf8"));
   const files = new Map(Object.values(manifest.files).map(meta => [`/cdn/f/${meta.hash.slice(0, 2)}/${meta.hash}.${meta.ext}`, meta]));

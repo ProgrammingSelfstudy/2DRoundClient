@@ -12,8 +12,8 @@ import { H, W } from "./design";
 import { buildDungeonConfirm, buildDungeonGains, buildDungeonRuleTip } from "./dungeonresults";
 import { isDungeonHero } from "./dungeonrules";
 import { dungeonLayout, dungeonScroll, dungeonTap, dungeonText, dungeonWindow, fitDungeonBackground, rewardCell } from "./dungeonwidgets";
-import { heroCellMaker, type PartnerTable } from "./herocell";
-import { drawGrowthStars } from "./herogrowthpanel";
+import { heroCellMaker, type Hero, type PartnerTable } from "./herocell";
+import { clearGrowthNodes, drawGrowthStars } from "./herogrowthpanel";
 import { itemIcon, itemName, loadInventoryArt, place, sizeOf, type InventoryArt } from "./inventorydialog";
 import { uiLabel, uiNode } from "./moduleui";
 import type { Msg } from "./shared/proto/codec";
@@ -37,8 +37,14 @@ interface SeerArt {
   awards: Record<string, { desc: string; star: number; items: number[][] }[]>;
   effects: Record<string, string>;
 }
-type Hero = { partner_id: number; bid: number; star: number; lev: number; power: number; locked?: boolean | number };
 type Close = () => void;
+type Cast = (current: () => boolean) => Promise<void>;
+
+function discard(node: Node | null | undefined) {
+  if (!node) return;
+  node.removeFromParent();
+  node.destroy();
+}
 
 // a spine of resource/effect that can be switched to another animation (setAnimation): it is built again
 function effect(parent: Node, model: string | undefined, animation: string, x: number, y: number, loop = true) {
@@ -48,7 +54,7 @@ function effect(parent: Node, model: string | undefined, animation: string, x: n
 
 // <img src=item scale=0.3 /> n 召唤 / 转换: an icon before a white outlined label, centred in the button
 function costLabel(parent: Node, items: InventoryArt["items"], cost: [number, number] | undefined, word: string, size: number) {
-  parent.getChildByName("cost_label")?.destroy();
+  discard(parent.getChildByName("cost_label"));
   const box = uiNode(parent, "cost_label", 0, 0, 0, 0);
   place(box, sizeOf(parent).width / 2, sizeOf(parent).height / 2);
   const text = uiLabel(box, "text", cost ? `${cost[1]} ${word}` : word, 0, 0, 300, size + 10, size, Color.WHITE);
@@ -72,7 +78,6 @@ interface MainActions { close: Close; tab(index: number): void; shop(): void; gi
 async function buildSeerMain(parent: Node, art: SeerArt, items: InventoryArt["items"], actions: MainActions) {
   const { root, byName } = await dungeonWindow(parent, LAYOUT + "main_window", false);
   root.name = "seerpalace_main_window";
-  root.active = true;
   const shade = uiNode(root, "seer_backdrop", W / 2, H / 2, W * 3, H * 3);
   shade.setSiblingIndex(0);
   solidSprite(shade, Color.BLACK);
@@ -126,7 +131,7 @@ async function buildSeerMain(parent: Node, art: SeerArt, items: InventoryArt["it
 // SeerpalaceSummonPanel: the seer (effect 630) and four books; a book is picked (raised 30, its effect action2), 召唤
 // plays the seer and the summon effect (632) before 23213
 async function buildSummonPanel(parent: Node, art: SeerArt, items: InventoryArt["items"],
-  actions: { summon(group: number, play: (done: () => void) => void): void; preview(group: number): void }) {
+  actions: { summon(group: number, play: Cast): void; preview(group: number): void }) {
   const built = await dungeonLayout(parent, LAYOUT + "summon_panel");
   built.root.name = "seerpalace_summon_panel";
   place(built.root, 0, 0);
@@ -134,6 +139,8 @@ async function buildSummonPanel(parent: Node, art: SeerArt, items: InventoryArt[
   let npc = effect(at("pos_npc"), art.effects["630"], "action1", 0, -145);
   const button = at("btn_summon");
   let picked = 0;
+  let stopCast: Close | undefined;
+  built.root.on(Node.EventType.ACTIVE_IN_HIERARCHY_CHANGED, () => { if (!built.root.activeInHierarchy) stopCast?.(); });
   const cards: { group: number; root: Node; fx?: Node }[] = [];
   const paintButton = () => costLabel(button, items, picked ? art.groups[String(picked)]?.cost : undefined, "召唤", 30);
   for (let i = 0; i < BOOKS.length; i++) {
@@ -146,7 +153,7 @@ async function buildSummonPanel(parent: Node, art: SeerArt, items: InventoryArt[
     const [x, y] = BOOK_POS[group];
     card.fx = effect(node("effect_node"), art.effects[String(BOOK_EFFECT[group])], "action1", x, y);
     dungeonTap(node("summon_layer"), () => {
-      if (picked === group) return;
+      if (stopCast || picked === group) return;
       cards.forEach(other => {
         const on = other.group === group;
         other.root.getChildByName("container")!.getChildByName("summon_layer")!.setPosition(0, on ? 30 : 0, 0);
@@ -163,21 +170,28 @@ async function buildSummonPanel(parent: Node, art: SeerArt, items: InventoryArt[
     cards.push(card);
   }
   paintButton();
-  dungeonTap(button, () => {
-    if (!picked) return actions.summon(0, () => {});
-    actions.summon(picked, done => {
-      // the seer's action2, then the summon effect (632, once); the summon goes out when it ends
+  async function cast(current: () => boolean) {
+    const data = await spineData(`spine/fx/${art.effects["632"]}/action`);
+    if (!current()) return;
+    const ball = uiNode(at("pos_ball"), "seer_cast", 4, -44, 0, 0);
+    npc?.destroy();
+    npc = effect(at("pos_npc"), art.effects["630"], "action2", 0, -145, false);
+    try {
+      const skeleton = ball.addComponent(sp.Skeleton);
+      setModel(skeleton, data);
+      await new Promise<void>(resolve => {
+        stopCast = resolve;
+        skeleton.setCompleteListener(() => resolve());
+        playSpine(skeleton, "action");
+      });
+    } finally {
+      stopCast = undefined;
+      ball.destroy();
       npc?.destroy();
-      npc = effect(at("pos_npc"), art.effects["630"], "action2", 0, -145, false);
-      const ball = effect(at("pos_ball"), art.effects["632"], "action", 4, -44, false);
-      setTimeout(() => {
-        ball?.destroy();
-        npc?.destroy();
-        npc = effect(at("pos_npc"), art.effects["630"], "action1", 0, -145);
-        done();
-      }, ball ? 1600 : 0);
-    });
-  });
+      if (built.root.isValid) npc = effect(at("pos_npc"), art.effects["630"], "action1", 0, -145);
+    }
+  }
+  dungeonTap(button, () => actions.summon(picked, cast));
   return { root: built.root };
 }
 
@@ -253,6 +267,7 @@ async function buildScoreWindow(parent: Node, art: SeerArt, items: InventoryArt[
     item.root.setPosition(-90, -98, 0);
     const node = (name: string) => item.byName.get(name)!;
     void atlasFrame(ATLAS, `seerpalace_brand_${i + 1}.png`).then(frame => {
+      if (!item.root.isValid) return;
       const sprite = node("brand").getComponent(Sprite) ?? node("brand").addComponent(Sprite);
       sprite.sizeMode = Sprite.SizeMode.RAW;
       sprite.spriteFrame = frame;
@@ -304,7 +319,7 @@ async function buildChangePanel(parent: Node, art: SeerArt, items: InventoryArt[
   });
 
   function model(panel: Node, bid: number, star: number) {
-    panel.getChildByName("seer_model")?.destroy();
+    discard(panel.getChildByName("seer_model"));
     const key = models.p[`${bid}_${star}`];
     if (!key) return;
     const holder = uiNode(panel, "seer_model", 0, 0, 0, 0);
@@ -319,11 +334,12 @@ async function buildChangePanel(parent: Node, art: SeerArt, items: InventoryArt[
     }).catch(() => {});
   }
   function nameplate(panel: Node, bid: number, text: string) {
-    panel.getChildByName("seer_name")?.destroy();
+    discard(panel.getChildByName("seer_name"));
     const plate = uiNode(panel, "seer_name", 0, 0, 0, 0);
     place(plate, 100, 372);
     const icon = uiNode(plate, "camp", -60, 0, 0, 0);
     void atlasFrame("ui/common/common.json", `${CAMP_ICON[campOf(bid)] ?? "common_90067"}.png`).then(frame => {
+      if (!icon.isValid) return;
       const sprite = icon.addComponent(Sprite);
       sprite.sizeMode = Sprite.SizeMode.RAW;
       sprite.spriteFrame = frame;
@@ -334,7 +350,7 @@ async function buildChangePanel(parent: Node, art: SeerArt, items: InventoryArt[
     label.outlineColor = Color.BLACK;
   }
   function stars(panel: Node, star: number) {
-    panel.getChildByName("seer_stars")?.destroy();
+    discard(panel.getChildByName("seer_stars"));
     const row = uiNode(panel, "seer_stars", 0, 0, 0, 0);
     place(row, 100, 338);
     drawGrowthStars(row, star, 30);
@@ -353,15 +369,15 @@ async function buildChangePanel(parent: Node, art: SeerArt, items: InventoryArt[
     at("right_lv_label").getComponent(Label)!.string = String(hero.lev);
     stars(at("left_panel"), hero.star);
     stars(at("right_panel"), hero.star);
-    if (into) { model(at("right_panel"), into, hero.star); nameplate(at("right_panel"), hero.bid, nameOf(into)); }
-    else { at("right_panel").getChildByName("seer_model")?.destroy(); nameplate(at("right_panel"), hero.bid, "????"); }
+    if (into) { model(at("right_panel"), into, hero.star); nameplate(at("right_panel"), into, nameOf(into)); }
+    else { discard(at("right_panel").getChildByName("seer_model")); nameplate(at("right_panel"), hero.bid, "????"); }
     const cost = art.const[`hero_change${hero.star}`] as number[][] | undefined;
     costLabel(at("change_btn"), items, cost?.[0] as [number, number] | undefined, "转换", 26);
   }
 
   function drawList() {
     camps.forEach((button, i) => { button.getChildByName("select_image")!.active = i + 1 === camp; });
-    scroll.content.removeAllChildren();
+    clearGrowthNodes(scroll.content);
     const want = camp === 1 ? 0 : camp - 1; // Change_Index_Camp: all, water, fire, wind
     const shown = heroes.filter(h => {
       const c = campOf(h.bid);
@@ -369,7 +385,7 @@ async function buildChangePanel(parent: Node, art: SeerArt, items: InventoryArt[
     }).sort((a, b) => Number(locked.has(a.partner_id)) - Number(locked.has(b.partner_id)) || b.star - a.star || campOf(a.bid) - campOf(b.bid) || b.lev - a.lev);
     const pitch = 119 * 0.9 + 15;
     shown.forEach((hero, i) => {
-      const cell = makeHero(hero as never);
+      const cell = makeHero(hero);
       cell.name = `seer_hero_${hero.partner_id}`;
       scroll.content.addChild(cell);
       cell.setScale(0.85, 0.85, 1);
@@ -377,6 +393,7 @@ async function buildChangePanel(parent: Node, art: SeerArt, items: InventoryArt[
       if (picked?.partner_id === hero.partner_id) {
         const mark = uiNode(cell, "selected", 0, 0, 0, 0);
         void atlasFrame("ui/common/common.json", "common_90019.png").then(frame => {
+          if (!mark.isValid) return;
           const sprite = mark.addComponent(Sprite);
           sprite.sizeMode = Sprite.SizeMode.RAW;
           sprite.spriteFrame = frame;
@@ -398,9 +415,9 @@ async function buildChangePanel(parent: Node, art: SeerArt, items: InventoryArt[
 
   return {
     root: built.root,
-    heroes(list: Hero[]) { heroes = list; if (picked) picked = list.find(h => h.partner_id === picked!.partner_id); if (!turning) drawList(); drawPair(); },
     // 23214: the hero being changed (0 none) and what it turns into
-    info(msg: Msg) {
+    info(msg: Msg, list?: Hero[]) {
+      if (list) heroes = list;
       turning = Number(msg.partner_id);
       into = Number(msg.new_partner_bid);
       locked = new Set(((msg.partner_ids as Msg[] | undefined) ?? []).map(row => Number(row.id)));
@@ -421,6 +438,7 @@ export function seerFeature(app: App, openShopPrestige: () => void, openPrivileg
   const request = (command: number, body: Msg = {}) => session.request(command, body, command);
   const tap = (task: () => Promise<unknown>) => attempt(app, task);
   let serial = 0, tab = 0, art: SeerArt | undefined, items: InventoryArt["items"] | undefined;
+  let summoning = false, changing = false, dialogSerial = 0;
   let summonPanel: Awaited<ReturnType<typeof buildSummonPanel>> | undefined;
   let changePanel: Awaited<ReturnType<typeof buildChangePanel>> | undefined;
   let score: Awaited<ReturnType<typeof buildScoreWindow>> | undefined;
@@ -437,14 +455,14 @@ export function seerFeature(app: App, openShopPrestige: () => void, openPrivileg
     root.layer = parent.layer;
     parent.addChild(root);
     return { root };
-  }, window => window.root.removeAllChildren());
+  }, window => { ++dialogSerial; score = undefined; clearGrowthNodes(window.root); });
   const rule = windows.define("popup", buildDungeonRuleTip, window => { window.root.active = false; });
   const confirm = windows.define("popup", buildDungeonConfirm, window => window.close());
   const gains = windows.define("popup", buildDungeonGains, window => window.close());
 
   const bagCount = (bid: number) => store.items.reduce((sum, item) => sum + (item.base_id === bid ? item.quantity : 0), 0);
   const asset = (field: string) => Number(session.last.get(10302)?.[field] ?? 0);
-  const fiveStars = (table: PartnerTable) => store.heroes.filter(h => isDungeonHero(table, h)) as unknown as Hero[];
+  const fiveStars = (table: PartnerTable) => store.heroes.filter(h => h.star === 5 && isDungeonHero(table, h));
   function paint() {
     const view = page.ready();
     if (!view?.root.activeInHierarchy) return;
@@ -458,6 +476,7 @@ export function seerFeature(app: App, openShopPrestige: () => void, openPrivileg
     if (!hasFile(SEER_TABLE)) { app.toast("伟大召唤处：暂未开放"); return; }
     const current = ++serial;
     [art, { items }] = await Promise.all([loadJson<SeerArt>(SEER_TABLE), loadInventoryArt()]);
+    if (current !== serial) return;
     const limit = Number(art.const.common_limit ?? 20);
     if (store.role.lev < limit) { app.toast(`${limit}级开启伟大召唤处`); return; }
     const view = await page.front();
@@ -471,62 +490,96 @@ export function seerFeature(app: App, openShopPrestige: () => void, openPrivileg
   async function select(index: number) {
     const view = page.ready();
     if (!view || tab === index) return;
+    const current = ++serial;
     tab = index;
     view.select(index);
     summonPanel?.root.isValid && (summonPanel.root.active = index === 1);
     changePanel?.root.isValid && (changePanel.root.active = index === 2);
     if (index === 1) {
       void request(23234).catch(() => {}); // requestSummonOpen: today's star reading red point
-      if (!summonPanel?.root.isValid) summonPanel = await buildSummonPanel(view.container, art!, items!, {
-        summon: (group, play) => tap(() => summon(group, play)),
-        preview: group => tap(() => preview(group)),
-      });
+      if (!summonPanel?.root.isValid) {
+        const panel = await buildSummonPanel(view.container, art!, items!, {
+          summon: (group, play) => tap(() => summon(group, play)),
+          preview: group => tap(() => preview(group)),
+        });
+        if (current !== serial) { panel.root.destroy(); return; }
+        summonPanel = panel;
+      }
     } else {
+      const partners = await loadJson<PartnerTable>("tables/partners.json");
+      if (current !== serial) return;
       if (!changePanel?.root.isValid) {
-        const [partners, models] = await Promise.all([loadJson<PartnerTable>("tables/partners.json"), loadJson<{ p: Record<string, string> }>("tables/battle_models.json")]);
-        changePanel = await buildChangePanel(view.container, art!, items!, partners, models, {
-          change: hero => tap(() => change(hero)),
-          save: () => tap(() => finish(2)),
-          cancel: () => tap(() => finish(0)),
+        const models = await loadJson<{ p: Record<string, string> }>("tables/battle_models.json");
+        const panel = await buildChangePanel(view.container, art!, items!, partners, models, {
+          change: hero => tap(() => changeOnce(() => change(hero))),
+          save: () => tap(() => changeOnce(() => finish(2))),
+          cancel: () => tap(() => changeOnce(() => finish(0))),
           notify: app.toast,
         });
-        await store.refreshHeroes();
-        changePanel.heroes(fiveStars(partners));
+        if (current !== serial) { panel.root.destroy(); return; }
+        changePanel = panel;
       }
-      changePanel.info(await request(23214));
+      const [info] = await Promise.all([request(23214), store.refreshHeroes()]);
+      if (current !== serial) return;
+      changePanel.info(info, fiveStars(partners));
     }
   }
 
   // _onClickSummonBtn: a book must be picked; with the crystal the seer plays first
-  async function summon(group: number, play?: (done: () => void) => void) {
+  async function summon(group: number, play?: Cast) {
+    if (summoning) return;
     if (!group) { app.toast("请先选择一种卡牌"); return; }
     const cost = art!.groups[String(group)]?.cost;
-    if (cost && bagCount(cost[0]) < cost[1]) { app.toast(`${itemName(items!, cost[0])}不足`); return; }
-    if (play) await new Promise<void>(resolve => play(resolve));
-    const reply = await request(23213, { group_id: group });
-    const loot = ((reply.rewards as Msg[] | undefined) ?? []).map(row => [Number(row.base_id), Number(row.num)] as [number, number]);
-    const current = serial;
-    if (loot.length) await (await gains.front()).open(loot, () => current === serial);
+    if (!cost) return;
+    if (cost[0] === STAR_CARDS && store.role.vipLev < Number(art!.const.recruit_vip)) {
+      app.toast(`VIP${art!.const.recruit_vip}方可召唤`); return;
+    }
+    const balance = () => cost[0] === STAR_CARDS ? asset("predict_point") : bagCount(cost[0]);
+    if (balance() < cost[1]) { app.toast(`${itemName(items!, cost[0])}不足`); return; }
+    const opened = serial, source = play ? summonPanel?.root : score?.root;
+    const current = () => opened === serial && !!source?.activeInHierarchy;
+    summoning = true;
+    try {
+      if (play) await play(current);
+      if (!current()) return;
+      if (balance() < cost[1]) { app.toast(`${itemName(items!, cost[0])}不足`); return; }
+      const reply = await request(23213, { group_id: group });
+      const loot = ((reply.rewards as Msg[] | undefined) ?? []).map(row => [Number(row.base_id), Number(row.num)] as [number, number]);
+      if (current() && loot.length) await (await gains.front()).open(loot, current);
+    } finally { summoning = false; }
   }
 
-  async function preview(group: number) {
+  async function openDialog<T>(build: (parent: Node, dismiss: Close) => Promise<T>) {
+    const opened = serial, id = ++dialogSerial;
     const host = await dialog.front();
-    host.root.removeAllChildren();
-    await buildSeerPreview(host.root, art!, group, () => dialog.hide());
+    const content = new Node("seer_dialog_content");
+    content.layer = host.root.layer;
+    try {
+      const view = await build(content, () => dialog.hide());
+      if (serial !== opened || id !== dialogSerial) { content.destroy(); return; }
+      clearGrowthNodes(host.root);
+      host.root.addChild(content);
+      return view;
+    } catch (err) {
+      content.destroy();
+      throw err;
+    }
+  }
+
+  function preview(group: number) {
+    return openDialog((parent, dismiss) => buildSeerPreview(parent, art!, group, dismiss));
   }
 
   async function openScore() {
-    const host = await dialog.front();
-    host.root.removeAllChildren();
-    score = await buildScoreWindow(host.root, art!, items!, () => asset("predict_point"), () => store.role.vipLev, {
-      summon: group => tap(async () => {
-        const cost = art!.groups[String(group)]?.cost;
-        if (cost && asset("predict_point") < cost[1]) { app.toast(`${itemName(items!, STAR_CARDS)}不足`); return; }
-        await summon(group);
-        score?.paint();
-      }),
-      notify: app.toast,
-    }, () => dialog.hide());
+    const view = await openDialog((parent, dismiss) => buildScoreWindow(parent, art!, items!,
+      () => asset("predict_point"), () => store.role.vipLev, { summon: group => tap(() => summon(group)), notify: app.toast }, dismiss));
+    if (view) { score = view; score.paint(); }
+  }
+
+  async function changeOnce(task: () => Promise<void>) {
+    if (changing) return;
+    changing = true;
+    try { await task(); } finally { changing = false; }
   }
 
   // requestSeerpalaceChangeRole: action 1 turns the hero (the essences are spent), 2 keeps the new hero, 0 keeps the old one
@@ -549,11 +602,10 @@ export function seerFeature(app: App, openShopPrestige: () => void, openPrivileg
     if (reply.msg) app.toast(String(reply.msg));
     await store.refreshHeroes();
     const partners = await loadJson<PartnerTable>("tables/partners.json");
-    changePanel?.heroes(fiveStars(partners));
-    changePanel?.info(await request(23214));
+    changePanel?.info(await request(23214), fiveStars(partners));
   }
 
-  function close() { serial++; dialog.hide(); page.hide(); }
+  function close() { serial++; tab = 0; confirm.hide(); rule.hide(); gains.hide(); dialog.hide(); page.hide(); }
 
   return { open: (index?: number) => tap(() => open(index)), close };
 }
