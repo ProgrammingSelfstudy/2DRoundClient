@@ -1,6 +1,6 @@
 // Resources come from the CDN at run time, never from the project: the server (/client/config) says where the release manifest is, the
 // manifest maps a logical path ("boot/loading_bg.webp") to a file named by its content hash. See docs/PATHS.md.
-import { ImageAsset, Rect, Size, SpriteFrame, Texture2D, Vec2, assetManager } from "cc";
+import { ImageAsset, Rect, Size, SpriteFrame, Texture2D, Vec2, assetManager, sys } from "cc";
 import { PageAssetError } from "./polishstate";
 import { fetchRelease, type Manifest } from "./shared/release";
 
@@ -32,19 +32,37 @@ export function hasFile(logical: string): boolean {
 
 const pages = new Map<string, Promise<Texture2D>>();
 
+async function textureImage(logical: string): Promise<ImageAsset> {
+  const f = manifest?.files[logical];
+  if (!f) throw new PageAssetError(logical);
+  const url = fileUrl(logical);
+  // Several fighters can need their hurt atlases in the same frame. Decode Spine pages
+  // before WebGL uploads them, using the same straight alpha as Creator's bitmap loader.
+  if (logical.startsWith("spine/") && sys.hasFeature(sys.Feature.IMAGE_BITMAP) && typeof createImageBitmap === "function") {
+    try {
+      const response = await fetch(url);
+      if (response.ok) {
+        const bitmap = await createImageBitmap(await response.blob(), { premultiplyAlpha: "none" });
+        return new ImageAsset(bitmap);
+      }
+    } catch { /* Some browsers only decode this image through the DOM loader. */ }
+  }
+  return new Promise((resolve, reject) => {
+    assetManager.loadRemote<ImageAsset>(url, { ext: "." + f.ext }, (err, img) => {
+      if (err || !img) reject(new PageAssetError(logical, err));
+      else resolve(img);
+    });
+  });
+}
+
 // the texture of an image in the manifest; loaded once and shared by every frame cut from it
 export function texture(logical: string): Promise<Texture2D> {
   let p = pages.get(logical);
   if (!p) {
-    p = new Promise<Texture2D>((resolve, reject) => {
-      const f = manifest?.files[logical];
-      if (!f) return reject(new PageAssetError(logical));
-      assetManager.loadRemote<ImageAsset>(fileUrl(logical), { ext: "." + f.ext }, (err, img) => {
-        if (err || !img) return reject(new PageAssetError(logical, err));
-        const tex = new Texture2D();
-        tex.image = img;
-        resolve(tex);
-      });
+    p = textureImage(logical).then(img => {
+      const tex = new Texture2D();
+      tex.image = img;
+      return tex;
     });
     pages.set(logical, p);
     void p.catch(() => { if (pages.get(logical) === p) pages.delete(logical); });

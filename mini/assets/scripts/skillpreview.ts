@@ -1,3 +1,4 @@
+import { heroSkillInfo } from "./publishedskills";
 // Skill playback from the hero bag or compendium. The preview has its own scene and uses skill rows directly.
 import { Color, Graphics, HorizontalTextAlignment, Label, Mask, Node, UIOpacity, UITransform, VerticalTextAlignment } from "cc";
 import { buildBattleScene } from "./battlescene";
@@ -25,7 +26,7 @@ export async function buildSkillPreview(parent: Node, log?: OperationLog): Promi
   const [fx, table, info, partners] = await Promise.all([
     loadJson<Fx>("tables/skill_fx.json"),
     loadJson<HeroSkills>("tables/hero_skills.json"),
-    loadJson<SkillInfo>("tables/hero_skill_info.json"),
+    heroSkillInfo(),
     loadJson<PartnerTable>("tables/partners.json"),
   ]);
   const root = new Node("skill_preview");

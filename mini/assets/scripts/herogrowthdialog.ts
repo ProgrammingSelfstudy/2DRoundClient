@@ -1,3 +1,4 @@
+import { heroSkillInfo } from "./publishedskills";
 import { BlockInputEvents, Color, Label, Node, Sprite, UITransform, sp } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { H, W } from "./design";
@@ -23,7 +24,7 @@ export async function buildHeroGrowthDialog(parent: Node, notice: (message: stri
   const [partners, items, data, base, skills, selectTree, advanceTree, refundTree] = await Promise.all([
     loadJson<PartnerTable>("tables/partners.json"), loadJson<GrowthItems>("tables/items.json"), loadJson<GrowthViewData>(GROWTH_UI_DATA),
     loadJson<{ base: Record<number, [number, number, string]> }>("tables/hero_growth.json"),
-    loadJson<SkillInfo>("tables/hero_skill_info.json").catch(() => null),
+    heroSkillInfo().catch(() => null),
     loadJson<LNode>("layouts/hero/hero_upgrade_star_select_panel.json"),
     loadJson<LNode>("layouts/hero/hero_break_panel.json"), loadJson<LNode>("layouts/mainui/item_exhibition_view.json"),
   ]);

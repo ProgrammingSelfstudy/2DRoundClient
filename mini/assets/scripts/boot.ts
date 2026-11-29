@@ -1,5 +1,6 @@
 // The scene holds a Canvas and a camera. Register the startup flow when the scene is ready.
 import { Canvas, Director, ResolutionPolicy, director, profiler, screen, view } from "cc";
+import { runAdminBattle } from "./adminbattlepreview";
 import { buildBattleScene } from "./battlescene";
 import { mountH5Login, prepareH5, startupQuery } from "./h5login";
 import { runSkillButtons, runSkillDemo } from "./skilldemo";
@@ -33,7 +34,13 @@ director.once(Director.EVENT_AFTER_SCENE_LAUNCH, async () => {
   // the skill preview pages (?skilltune=, ?skillbtn=, ?skilldemo=) need no account: they show a hero against a dummy from the release tables alone,
   // so they open straight from the hero picker (mini/heroes.html) without the login page
   const previewSpec = q.get("skilltune") || q.get("skillbtn") || q.get("skilldemo");
-  const { log, release, page } = await prepareH5(canvas, !!previewSpec);
+  const adminPreview = q.get("skillpreview") === "admin";
+  const { log, release, page } = await prepareH5(canvas, !!previewSpec || adminPreview);
+  if (adminPreview) {
+    screen.on("window-resize", fitView);
+    await runAdminBattle(new Windows(canvas).layer("popup"));
+    return;
+  }
   if (previewSpec) {
     screen.on("window-resize", fitView);
     try {

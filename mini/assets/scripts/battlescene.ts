@@ -4,6 +4,7 @@
 // screen shake, hurt or not) is worked out by skillplan.ts from tables/skill_fx.json; this file carries it out. Skill effects and the elf come later.
 import { Color, Director, Graphics, HorizontalTextAlignment, Label, Node, Rect, Size, Sprite, SpriteFrame, Tween, UIOpacity, UITransform, Vec3, VerticalTextAlignment, director, sp, tween, view } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
+import { openingSkills, type BattlePresentation } from "./publishedskills";
 import { BattleBuffBar, type BuffTable } from "./battlebuffs";
 import { battleHpBar, loadBattleHpArt } from "./battlehp";
 import { playSpine, preloadSpines, setModel, spineData, spineNode } from "./spine";
@@ -31,7 +32,8 @@ interface Hooks { landed?: (k: number, seconds: number) => void; landTimes?: (se
 
 export interface BattleScene {
   root: Node;
-  start(opening: Msg, mapId: number): Promise<void>;
+  start(opening: Msg, mapId: number, publication?: BattlePresentation): Promise<void>;
+  health(): Record<number, number>;
   prepare(skillPlays: Msg[]): Promise<void>; // prewarm just the selected skill, before its clock starts
   playRoundStart(skillPlays: Msg[]): Promise<void>;
   playRoundBuffs(entries: Msg[]): Promise<void>;
@@ -533,9 +535,10 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
   const lastBanner = new Map<Fighter, number>(); // the skill the banner last showed for a fighter (temp_skill_bid): the same skill again shows none
   const bannerSpine = new Map<number, Promise<sp.Skeleton | null>>();
   let bannerTimer: ReturnType<typeof setTimeout> | undefined;
+  let overrides: BattlePresentation = { names: {}, buffs: {} };
   const showSkillName = async (f: Fighter, skillBid: number): Promise<void> => {
     const mine = token;
-    const name = fx.nm?.[String(skillBid)] ?? skillNames?.k[String(skillBid)]?.[0];
+    const name = overrides.names[String(skillBid)] ?? fx.nm?.[String(skillBid)] ?? skillNames?.k[String(skillBid)]?.[0];
     if (f.type !== OBJECT_PARTNER || !name || (fx.n ?? []).indexOf(skillBid) >= 0 || !hasFile(`icons/head/${f.bid}.webp`)) return;
     if (lastBanner.get(f) === skillBid) return;
     lastBanner.set(f, skillBid);
@@ -658,7 +661,14 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         vitals.buffs.clear();
         f.root.active = false;
       } else if (k === 1 && !noHurt) void perform(f, "hurt", false);
-    } else if (change > 0) float(f, `+${share}`, new Color(90, 255, 120, 255), false);
+    } else if (change > 0) {
+      if (last && f.dead && vitals.hp > 0) {
+        f.dead = false;
+        f.root.active = true;
+        void perform(f, "stand2", true);
+      }
+      float(f, `+${share}`, new Color(90, 255, 120, 255), false);
+    }
   };
 
   const clearPreview = () => {
@@ -707,8 +717,17 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
       text(top, str, 64, win ? new Color(255, 220, 90, 255) : new Color(200, 200, 220, 255), W / 2, H / 2 + 100);
       text(top, "点一下返回", 28, new Color(255, 255, 255, 255), W / 2, H / 2 + 30);
     },
-    async start(opening, mapId) {
+    health() {
+      const hp: Record<number, number> = {};
+      for (const [pos, f] of fighters) if (f.vitals) hp[pos] = f.vitals.hp;
+      return hp;
+    },
+    async start(opening, mapId, publication) {
       const mine = ++token;
+      const current = publication ?? openingSkills(opening);
+      if (mine !== token) return;
+      overrides = current;
+      Object.assign(buffTable, current.buffs);
       statusEffects.clear();
       cancelFlights();
       if (preview) clearPreview();
@@ -1088,7 +1107,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
           await settle(actor);
           if (mine !== token) return;
           sortRoles();
-          await wait(200);
+          if (hook) await wait(200); // The idle showcase spaces out its attacks.
         }
       }
       await Promise.all(reactions);

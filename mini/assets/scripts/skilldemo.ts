@@ -1,3 +1,4 @@
+import { heroSkillInfo } from "./publishedskills";
 // Dev convenience: ?skilldemo=10401_4 (a hero's bid and star) plays every active skill of that hero in turn on the battle scene, against a standing
 // dummy (the first stage's pirate, H30012), with the skill's name, number and animation over the field. Several can be given, ?skilldemo=10401_4,10101_1.
 // The preview scene plays actions and effects without combat stats. Progress is kept in window.__skilldemo for scripted checks.
@@ -29,7 +30,7 @@ async function startPreview(scene: BattleScene, hero: string, fx: Fx, effects: n
 
 export async function runSkillDemo(scene: BattleScene, spec: string): Promise<void> {
   const [fx, table, info, available] = await Promise.all([
-    loadJson<Fx>("tables/skill_fx.json"), loadJson<HeroSkills>("tables/hero_skills.json"), loadJson<SkillInfo>("tables/hero_skill_info.json"),
+    loadJson<Fx>("tables/skill_fx.json"), loadJson<HeroSkills>("tables/hero_skills.json"), heroSkillInfo(),
     availablePreviews(spec.split(",").filter(Boolean)),
   ]);
   const steps: DemoStep[] = [], heroes: DemoHero[] = [], warns: string[] = [];
@@ -70,7 +71,7 @@ export async function runSkillDemo(scene: BattleScene, spec: string): Promise<vo
 export async function runSkillButtons(scene: BattleScene, spec: string): Promise<(sid: number) => void> {
   const [hero, extra] = spec.split(":");
   const [fx, table, info, available] = await Promise.all([
-    loadJson<Fx>("tables/skill_fx.json"), loadJson<HeroSkills>("tables/hero_skills.json"), loadJson<SkillInfo>("tables/hero_skill_info.json"),
+    loadJson<Fx>("tables/skill_fx.json"), loadJson<HeroSkills>("tables/hero_skills.json"), heroSkillInfo(),
     availablePreviews([hero]),
   ]);
   if (!available.length) return () => {};

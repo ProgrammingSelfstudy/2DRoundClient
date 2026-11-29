@@ -1,3 +1,4 @@
+import { heroSkillInfo } from "./publishedskills";
 // The hero info window: the original `hero/hero_main_info_window` (HeroMainInfoWindow). Opened by tapping a cell of the hero list. Shows the
 // window's own background, the hero's model (Spine, when the release carries it), name, camp, stars and power, and the attribute list the
 // server sends in 11063. Equipment is attached to lay_hero while the tab area hosts training and star-up.
@@ -66,7 +67,7 @@ export async function buildHeroDetail(canvas: Node, gear?: HeroEquipmentFeature)
     loadJson<LNode>("layouts/hero/hero_main_info_window.json"),
     loadJson<PartnerTable>("tables/partners.json"),
     loadJson<Models>("tables/battle_models.json"),
-    loadJson<SkillInfo>("tables/hero_skill_info.json").catch(() => null), // a release without it just has no skill page
+    heroSkillInfo().catch(() => null), // a release without it just has no skill page
     loadJson<LNode>("layouts/hero/hero_main_tab_train_panel.json"),
     loadJson<Growth>("tables/hero_growth.json"),
     loadJson<{ [id: string]: [string, number, number, number] }>("tables/items.json"),
