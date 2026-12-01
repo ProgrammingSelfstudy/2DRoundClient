@@ -60,7 +60,7 @@ def campaign_inputs(lua):
     return layouts, resources, [(name, None) for name in models], tables
 
 
-def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui", layout_styles=False):
+def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui", layout_styles=False, artwork=None):
     import plistlib
     from PIL import Image, ImageOps
     sys.path.insert(0, str(original / "outputs/recovery-tools"))
@@ -240,6 +240,9 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
         resource(source)
     for name, action in dict.fromkeys(models):
         model(name, action)
+    for logical, image in (artwork or {}).items():
+        with Image.open(image) as art:
+            put(logical, image.read_bytes(), "webp", image.relative_to(Path(__file__).parent).as_posix(), w=art.width, h=art.height)
     for logical, data in tables.items():
         put(logical, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode(), "json", "recovered-lua-ui-config")
     (output / "missing-original-resources.json").write_text(json.dumps(sorted(set(missing)), ensure_ascii=False, indent=2))

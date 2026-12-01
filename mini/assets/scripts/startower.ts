@@ -1,6 +1,5 @@
 import { Node } from "cc";
 import { attempt, type App } from "./app";
-import { entryLock } from "./polishnav";
 import { buildFailWindow } from "./battlefail";
 import { Feed, runFight } from "./battleflow";
 import { buildBattleScene } from "./battlescene";
@@ -8,6 +7,7 @@ import { hasFile, loadJson } from "./cdn";
 import type { FormationFeature } from "./formation";
 import type { Msg } from "./shared/proto/codec";
 import { buildTowerPage, TOWER_DATA, type TowerConfig, type TowerMilestone, type TowerState } from "./startowerpage";
+import { STAGE_FLOORS, STAGE_STAMINA } from "./startowermap";
 import { buildTowerStatistics } from "./startowerstatistics";
 import { buildTowerDetail, buildTowerMilestones, buildTowerPrompt, buildTowerRank, buildTowerReplays,
   buildTowerResult, buildTowerReward, towerAwards, towerRows } from "./startowerwindows";
@@ -20,7 +20,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
   let data: TowerConfig;
   let shown = false, busy = false, fighting = false;
   let generation = 0, selected = 0, recordGeneration = 0;
-  const state: TowerState = { cleared: 0, count: 0, bought: 0, buysLeft: 0, price: 0, canClaim: false };
+  const state: TowerState = { cleared: 0, stamina: 0, bought: 0, buysLeft: 0, price: 0, canClaim: false };
   const statuses = new Map<number, number>();
   let recording: Promise<Msg> | undefined;
 
@@ -28,9 +28,10 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
   const page = windows.define("full", parent => buildTowerPage(parent, data, {
     close, rules: () => tap(openRules), buy: () => tap(() => offerPurchase()), awards: () => tap(openAwards),
     rank: () => tap(openRank), floor: floor => tap(() => openFloor(floor)),
+    challenge: floor => tap(() => setFormation(floor)),
   }), w => w.show(false));
   const detail = windows.define("popup", parent => buildTowerDetail(parent, {
-    fight: () => tap(setFormation), sweep: () => tap(() => sweepFloor(selected)), replays: () => tap(openReplays),
+    fight: () => tap(() => setFormation(selected, true)), sweep: () => tap(() => sweepFloor(selected)), replays: () => tap(openReplays),
   }), w => w.close());
   const milestones = windows.define("popup", parent => buildTowerMilestones(parent, row => tap(() => claim(row)), () => {
     milestones.hide();
@@ -59,7 +60,6 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
 
   const visible = () => shown && (page.ready()?.root.activeInHierarchy ?? false);
   const isCurrent = (at: number) => generation === at && visible();
-  const lockMessage = () => entryLock("tower", { level: store.role.lev, maxStage: 0 }, { level: data.level });
 
   function paint(focus = false) {
     if (!data) return;
@@ -78,7 +78,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
   }
 
   function applyCount(msg: Msg) {
-    state.count = Number(msg.count);
+    state.stamina = Number(msg.count);
     if (msg.buy_count !== undefined) state.bought = Number(msg.buy_count);
   }
 
@@ -86,7 +86,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
   function refresh() {
     if (refreshing) return refreshing;
     refreshing = session.request(11320, {}, 11320).then(msg => {
-      if (Number(msg.result) !== 1) { app.toast(lockMessage() ?? String(msg.msg || "暂时无法进入海底监狱")); return false; }
+      if (Number(msg.result) !== 1) { app.toast(String(msg.msg || "暂时无法进入海底监狱")); return false; }
       state.cleared = Number(msg.max_tower);
       applyCount(msg);
       statuses.clear();
@@ -95,11 +95,6 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
       return true;
     }).finally(() => { refreshing = undefined; });
     return refreshing;
-  }
-
-  async function loadRankTop(at = generation) {
-    const reply = await session.request(11327, {}, 11327);
-    if (isCurrent(at)) page.ready()!.setRank(towerRows(reply.rank_lists).map(row => ({ name: String(row.name), tower: Number(row.tower) })));
   }
 
   const stop = session.on(11329, msg => { applyStatuses(msg.award_list); paint(); });
@@ -112,8 +107,6 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
     if (!hasFile(TOWER_DATA)) { app.toast("当前资源版本缺少海底监狱素材"); return; }
     data ??= await loadJson<TowerConfig>(TOWER_DATA);
     if (at !== generation) return;
-    const locked = lockMessage();
-    if (locked) { app.toast(locked); return; }
     await app.ensureConnected();
     if (at !== generation || !(await refresh())) return;
     const w = await page.front();
@@ -123,7 +116,6 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
     w.show(true);
     paint(true);
     onShow(true);
-    tap(() => loadRankTop(at));
   }
 
   async function openFloor(floor: number) {
@@ -175,7 +167,8 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
     if (!visible() || busy) return;
     const at = generation;
     const w = await prompt.front();
-    if (isCurrent(at)) w.open("海底监狱规则", `1. 首次挑战每层免费，首通可获得进阶石。\n2. 已通关的楼层可扫荡，扫荡和重复挑战消耗次数。\n3. 每天${data.reset}:00重置次数，赠送${data.free}次免费挑战，可用钻石购买次数。\n4. 达到指定层数后，可在奖励总览领取通关奖励。`);
+    if (isCurrent(at)) w.open("海底监狱规则",
+      `上下滑动外墙可查看各层，点舱门可查看守卫和录像。\n每次出战消耗1体力，已通关楼层可消耗1体力扫荡。\n每${STAGE_FLOORS}层为一阶段，首次通关阶段末层即获${STAGE_STAMINA}体力，自动到账。\n指定层数的道具奖励可在「奖励」中领取。`);
   }
 
   async function mutate(action: (at: number) => Promise<void>) {
@@ -208,15 +201,15 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
     const at = generation;
     await app.ensureConnected();
     if (!isCurrent(at) || !(await refresh()) || !isCurrent(at)) return;
-    if (after && state.count > 0) { await after(); return; }
-    if (!state.price) { app.toast("本日购买次数已达上限"); return; }
+    if (after && state.stamina > 0) { await after(); return; }
+    if (!state.price) { app.toast("今日补充体力次数已达上限"); return; }
     const price = state.price;
     const w = await prompt.front();
     if (!isCurrent(at)) return;
-    w.open("购买挑战次数", `是否花费${price}钻石购买一次挑战次数？`, () => tap(async () => {
+    w.open("补充体力", `花费${price}钻石补充1点监狱体力？`, () => tap(async () => {
       let purchased = false;
       await mutate(async () => {
-        if (state.price !== price) { app.toast("购买价格已变化，请重新确认"); return; }
+        if (state.price !== price) { app.toast("补充价格已变化，请重新确认"); return; }
         const reply = await session.request(11321, {}, 11321);
         applyCount(reply);
         paint();
@@ -229,7 +222,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
 
   async function sweepFloor(floor: number) {
     if (floor > state.cleared || floor < 1) return;
-    if (!state.count) { await offerPurchase(() => sweepFloor(floor)); return; }
+    if (!state.stamina) { await offerPurchase(() => sweepFloor(floor)); return; }
     await mutate(async at => {
       const feed = new Feed(session, [11323]);
       try {
@@ -247,12 +240,12 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
     });
   }
 
-  async function setFormation() {
+  async function setFormation(floor: number, fromDetail = false) {
     if (busy || !visible()) return;
-    const at = generation, floor = selected;
-    const isOpen = () => isCurrent(at) && floor === selected && !!detail.ready()?.root.activeInHierarchy;
+    const at = generation;
+    const isOpen = () => isCurrent(at) && (!fromDetail || (selected === floor && !!detail.ready()?.root.activeInHierarchy));
     if (!isOpen()) return;
-    if (floor <= state.cleared && !state.count) { await offerPurchase(setFormation); return; }
+    if (state.stamina < 1) { await offerPurchase(() => setFormation(floor, fromDetail)); return; }
     await formation.open(() => challenge(floor), { kind: FORM_TOWER, isOpen });
   }
 
@@ -273,6 +266,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
   }
 
   async function challenge(floor: number) {
+    if (state.stamina < 1) { await offerPurchase(() => challenge(floor)); return; }
     await mutate(async at => {
       const feed = new Feed(session, [20027, 20002, 20004, 11323]);
       fighting = true;
@@ -281,8 +275,9 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
         const scene = await battle.front();
         if (!isCurrent(at) || feed.closed) return;
         const reply = await session.request(11322, { tower: floor }, 11322);
-        if (Number(reply.result) !== 1) { app.toast(String(reply.msg)); return; }
+        if (Number(reply.result) !== 1) { app.toast(String(reply.msg)); await refresh(); return; }
         detail.hide();
+        await refresh();
         const next = await feed.take([20027, 11323]);
         if (next.cmd === 20027 && Number(next.msg.combat_type) !== COMBAT_TOWER) throw new Error("海底监狱战斗未能开始");
         const settlement = next.cmd === 11323 ? next.msg : await runFight(feed, scene, next.msg, data.map, 11323);
@@ -300,7 +295,6 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
           void w.open(`海底监狱 · ${data.floors[floor - 1].name}`, onStats).then(() => { if (!fighting) battle.hide(); });
           return;
         }
-        if (state.cleared > before) tap(() => loadRankTop(at));
         const w = await result.front();
         if (!isCurrent(at)) return;
         await w.open(settlement, state.cleared < data.floors.length && floor === state.cleared, onStats);

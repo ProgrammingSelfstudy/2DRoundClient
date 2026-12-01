@@ -1,5 +1,6 @@
 import { BlockInputEvents, Color, HorizontalTextAlignment, Node, Sprite, UITransform, type EventMouse } from "cc";
 import { atlasFrame, loadJson } from "./cdn";
+import { STAGE_FLOORS, STAGE_STAMINA } from "./startowermap";
 import { buildPlayerHead } from "./mainpage";
 import { INK, GREEN, WHITE, uiButton, uiImage, uiItem, uiLabel, uiNode, uiScroll, uiWindow } from "./moduleui";
 import type { Msg } from "./shared/proto/codec";
@@ -41,8 +42,9 @@ export async function buildTowerDetail(parent: Node, actions: DetailActions) {
   quickest.horizontalAlign = lowest.horizontalAlign = power.horizontalAlign = left;
   const hint = uiLabel(panel, "sweep_hint", "挑战成功可进行扫荡", 198, -383, 235, 37, 22, INK);
   const fight = get("btn1"), sweep = get("btn2"), gem = get("dianmond");
-  const sweepText = towerText(sweep, "扫荡");
-  towerText(fight, "挑战");
+  towerText(sweep, "扫荡 · 1体力", 185, 23);
+  towerText(fight, "挑战 · 1体力", 185, 23);
+  gem.active = false;
   towerText(get("video_btn").getChildByName("label")!, "通关录像", 100, 22);
   fight.on(Node.EventType.TOUCH_END, actions.fight);
   sweep.on(Node.EventType.TOUCH_END, actions.sweep);
@@ -59,8 +61,7 @@ export async function buildTowerDetail(parent: Node, actions: DetailActions) {
       fight.setPosition(first ? 0 : -160, fight.position.y);
       sweep.active = !first;
       hint.node.active = first;
-      gem.active = !first && state.count === 0 && state.price > 0;
-      sweepText.string = gem.active ? `   ${state.price}扫荡` : "扫荡";
+      hint.string = state.stamina < 1 ? "体力不足" : "通关后可扫荡";
       if (shown !== floor) void model(floor.model);
       if (shown === floor && firstWin === first) return;
       shown = floor;
@@ -335,7 +336,10 @@ export async function buildTowerResult(parent: Node, onClose: () => void, nextFl
       paused = false;
       onStats = statistics;
       harm.active = !!onStats;
-      floor.string = `海底监狱　${result.target_role_name ?? `第${result.tower}层`}`;
+      const n = Number(result.tower);
+      const stageWin = n > 0 && n % STAGE_FLOORS === 0 && towerRows(result.first_award).length > 0;
+      title.string = stageWin ? "阶段通关" : "战斗胜利";
+      floor.string = stageWin ? `第${n / STAGE_FLOORS}阶段 · 第${n}层　体力 +${STAGE_STAMINA}` : `海底监狱　${result.target_role_name ?? `第${n}层`}`;
       duration.string = Number(result.timer) > 0 ? `通关时间：${towerTime(result.timer)}` : "";
       ok.setPosition(canContinue ? 190 : 360, 474);
       next.active = canContinue;

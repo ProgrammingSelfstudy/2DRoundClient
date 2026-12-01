@@ -62,7 +62,7 @@ def tower_inputs(lua):
             heads[key] = [int(head[0]) if head[0].isdecimal() else 0, int(head[1])]
 
     config = {
-        "level": constants["open_floor"]["val"][0][1],
+        "level": 0,
         "free": constants["free_times"]["val"],
         "reset": constants["reset"]["val"],
         "map": map_id,
@@ -88,5 +88,9 @@ def tower_inputs(lua):
     return layouts, resources, [("H32063", "show")], {"tables/star_tower_ui.json": config}
 
 
+PRISON_ART = {f"ui/startower/{name}.webp": Path(__file__).parent / "art" / "startower" / f"{name}.webp"
+              for name in ("exterior", "depths", "submarine")}
+
+
 if __name__ == "__main__":
-    build(*(Path(arg).resolve() for arg in sys.argv[1:4]), inputs=tower_inputs, group="star-tower-ui")
+    build(*(Path(arg).resolve() for arg in sys.argv[1:4]), inputs=tower_inputs, group="star-tower-ui", artwork=PRISON_ART)

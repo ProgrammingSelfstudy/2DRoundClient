@@ -78,6 +78,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const syncCity = () => {
     if (!city.root.isValid) return;
     city.root.active = !socialShown && !welfareShown;
+    main.root.active = !towerShown;
     main.icons.show(tab === 1 && city.root.active && !towerShown && !summonShown && !growthShown && !festivalShown && !escortShown && !campShown && !daysRankShown && !treasureShown && !altarShown);
   };
   const socialPanel = socialFeature(app, main, social, shown => {
