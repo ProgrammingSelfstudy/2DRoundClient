@@ -139,6 +139,26 @@ export function effectInfo(fx: Fx, effectBid: number): EffectInfo | null {
   return { anim, animeRes, shakeId, noHurt: hitAction === "no-hurt", splitHurt: Math.max(1, splitHurt || 1) };
 }
 
+export function playsActor(fx: Fx, bid: number): boolean {
+  const mode = fx.am?.[String(bid)];
+  return mode === "attack" || (mode !== "none" && Boolean(effectInfo(fx, bid)?.anim));
+}
+
+// Native combat can synthesize an effect ID from the rank even when that rank reuses another
+// effect, or has a separate effect for its action. Keep the packet's targets and settlement.
+export function withAuthoredAction(fx: Fx, play: Msg, configured: readonly number[]): Msg {
+  const skill = Number(play.skill_bid);
+  const synthetic = Math.floor(skill / 100) * 1000 + skill % 100;
+  const effects = (play.effect_play ?? []) as Msg[];
+  if (effects.some(effect => playsActor(fx, Number(effect.effect_bid)))) return play;
+  const authored = configured.find(bid => playsActor(fx, bid));
+  if (authored === undefined) return play;
+  const replace = (effect: Msg) => effect.hp != null && Number(effect.effect_bid) === synthetic &&
+    Number(effect.actor ?? play.actor) === Number(play.actor) && Number(effect.skill_bid_of_effect ?? skill) === skill && !Number(effect.hp_cost);
+  if (!effects.some(replace)) return play;
+  return { ...play, effect_play: effects.map(effect => replace(effect) ? { ...effect, effect_bid: authored } : effect) };
+}
+
 // what one hit of an effect whose damage is split into n hits shows (BattleModel.playMagic: math.ceil(hp_changed / split_hurt), so a loss of 100 in
 // 3 hits is 33 each, three times; the target's hit points are then set to the server's after the last hit)
 export const hitShare = (change: number, n: number): number => (n > 1 ? Math.ceil(change / n) : change);
@@ -190,16 +210,22 @@ export function attackOf(fx: Fx, skillBid: number, effectBids: number[]): { anim
 // the animation's own entry, falling back to action1 and finally to the default row, the way the original looks it up
 export interface MovePlan { delay: number; time: number; x: number; y: number; area: boolean; col: boolean; reverse: boolean; backDelay: number; backTime: number; backX: number }
 
-export function movePlan(fx: Fx, model: string, animeRes: string, anim: string): MovePlan {
+export function movePlan(fx: Fx, model: string, animeRes: string, anim: string, skillBid = 0): MovePlan {
   const base = fx.m["0"].action1.action1;
   const byRes = (fx.m[model] ?? fx.m["0"])[animeRes] ?? fx.m["0"].action1;
   const row = byRes[anim] ?? byRes.action1 ?? base;
   const p = {} as MoveRow;
   MOVE_FIELDS.forEach((k, i) => { p[k] = row[i] ?? 0; });
-  return {
+  const plan: MovePlan = {
     delay: p.moveDelay / 30, time: p.moveTime / 60, x: p.moveX, y: p.moveY, area: p.area === 1, col: p.col === 1, reverse: p.reverse === 1,
     backDelay: p.backDelay / 30, backTime: p.backTime / 60, backX: p.backX,
   };
+  // Wano Zoro's Purgatory Slash shares a center-field animation with his other active.
+  // Keep its timing and use the client's normal melee spacing in front of each victim.
+  if (skillBid >= 541101 && skillBid <= 541104) {
+    return { ...plan, area: false, col: false, reverse: false, x: base[MOVE_FIELDS.indexOf("moveX")], y: 0, backX: 0 };
+  }
+  return plan;
 }
 
 // where the attacker runs to, in grid cells. side is +1 for the first group and -1 for the second (obj_type). `home` is its own cell, `target` the

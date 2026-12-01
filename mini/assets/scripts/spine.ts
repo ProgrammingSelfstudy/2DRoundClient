@@ -7,6 +7,23 @@ import { armAnimationStart, prepareSelectedResources } from "./skillpreload";
 const models = new Map<string, Promise<sp.SkeletonData>>();
 const pma = new WeakSet<sp.SkeletonData>(); // the models whose pictures were loaded premultiplied (see below)
 
+interface SpineJson {
+  slots?: { name: string; color?: string; blend?: string }[];
+  animations?: Record<string, { slots?: Record<string, { color?: { color: string }[] }> }>;
+}
+
+const impactOpacity: Record<string, Record<string, number>> = {
+  "spine/fx/e_sl_lymingzhong/action": { "images/y_00066": 0.24, "images/j_00000": 0.57 },
+  "spine/fx/E80166/action": { "images/q_0": 0.62 },
+  "spine/fx/E80167/action": { "images/q_0": 0.58 },
+  "spine/fx/E70323/action": { "tx/guangyun4": 0.22 },
+};
+
+function scaleAlpha(color: string, opacity: number): string {
+  const alpha = Math.round(Number.parseInt(color.slice(6), 16) * opacity);
+  return color.slice(0, 6) + alpha.toString(16).padStart(2, "0");
+}
+
 // give a skeleton its model; this, not `skeletonData =` alone, so that it draws premultiplied pictures as such
 export function setModel(s: sp.Skeleton, data: sp.SkeletonData): void {
   s.skeletonData = data;
@@ -42,13 +59,30 @@ export function spineData(base: string): Promise<sp.SkeletonData> {
         fetch(fileUrl(base + ".json")).then(r => r.json()),
         fetch(fileUrl(base + ".atlas")).then(r => r.text()),
       ]);
+      const skeleton = json as SpineJson;
+      // Preserve the hit rings, waves and debris while keeping the fighters visible through the flash.
+      for (const slot of skeleton.slots ?? []) {
+        const opacity = impactOpacity[base]?.[slot.name];
+        if (opacity === undefined) continue;
+        slot.color = scaleAlpha(slot.color ?? "ffffffff", opacity);
+        for (const sequence of Object.values(skeleton.animations ?? {})) {
+          for (const key of sequence.slots?.[slot.name]?.color ?? []) key.color = scaleAlpha(key.color, opacity);
+        }
+      }
+      if (base === "spine/fx/e_hzgl_skill1_hit/action") {
+        // Shock Wille's additive gradient covers the battlefield at the hit cue.
+        // Keep the flash soft enough to see the formation through it.
+        for (const key of skeleton.animations?.action?.slots?.jianbian?.color ?? []) {
+          key.color = key.color.slice(0, 6) + "33";
+        }
+      }
       const pageNames = atlas.split(/\r?\n/).map(l => l.trim()).filter(l => /\.png$/i.test(l));
       const sd = new sp.SkeletonData();
       sd.skeletonJson = json;
       sd.atlasText = atlas;
       sd.textureNames = pageNames;
       // a model with a "screen" or "multiply" slot needs premultiplied pictures (cdn.ts texturePma); the others keep the plain ones
-      const blended = ((json as { slots?: { blend?: string }[] }).slots || []).some(s => s.blend === "screen" || s.blend === "multiply");
+      const blended = (skeleton.slots ?? []).some(s => s.blend === "screen" || s.blend === "multiply");
       const load = blended ? texturePma : texture;
       sd.textures = await Promise.all(pageNames.map(n => load(dir + n.replace(/\.png$/i, ".webp"))));
       if (blended) pma.add(sd);

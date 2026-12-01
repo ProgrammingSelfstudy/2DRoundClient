@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { attackOf, backTarget, battleCell, battleZOrder, effectInfo, fieldEffectPosition, hitEvent, hitShare, movePlan, moveTarget, previewCast, previewCasts, previewOpening, projectilePath, shakeSteps } from "../../mini/assets/scripts/skillplan.ts";
+import { attackOf, backTarget, battleCell, battleZOrder, effectInfo, fieldEffectPosition, hitEvent, hitShare, movePlan, moveTarget, previewCast, previewCasts, previewOpening, projectilePath, shakeSteps, withAuthoredAction } from "../../mini/assets/scripts/skillplan.ts";
 import type { Fx, MovePlan } from "../../mini/assets/scripts/skillplan.ts";
 
 const ASSETS = process.env.ASSETS ?? join(import.meta.dirname, "../../../2DRoundAssets");
@@ -16,6 +16,25 @@ const fx: Fx = have ? (() => {
   return JSON.parse(readFileSync(join(dir, "f", f.hash.slice(0, 2), `${f.hash}.json`), "utf8"));
 })() : ({} as Fx);
 const opts = { skip: have ? false : "no built release with tables/skill_fx.json" };
+
+test("a native rank can reuse the authored action without changing its settlement or other packets", () => {
+  const table: Fx = {
+    t: [["action2", "action1", 0, "hurt", 1], ["", "", 0, "no-hurt", 1]], g: {}, m: {}, s: {},
+    e: { "2201003": 0, "2201103": 1, "2201004": 1 }, am: { "2201003": "attack", "2201004": "none" },
+  };
+  const damage = { actor: 4, target: 13, skill_bid_of_effect: 220104, effect_bid: 2201004, hp_changed: -75, hp: 0, is_dead: 1, overkill: 24 };
+  const secondary = { ...damage, actor: 6, target: 14 };
+  const buff = { actor: 4, target: 4, effect_bid: 2201103, hp: 90, buff_list: [{ target: 4, buff_bid: 5 }] };
+  const play = { actor: 4, skill_bid: 220104, effect_play: [damage, secondary, buff] };
+  assert.deepEqual(withAuthoredAction(table, play, [2201103, 2201003]), {
+    ...play, effect_play: [{ ...damage, effect_bid: 2201003 }, secondary, buff],
+  });
+  assert.equal(damage.effect_bid, 2201004);
+  const authorized = { ...play, effect_play: [{ ...damage, effect_bid: 2201003 }, buff] };
+  assert.equal(withAuthoredAction(table, authorized, [2201003]), authorized);
+  const standalone = { ...play, effect_play: [{ actor: 4, target: 13, effect_bid: 2201004 }] };
+  assert.equal(withAuthoredAction(table, standalone, [2201003]), standalone);
+});
 
 test("original scene, column and side effects use distinct coordinate rules", () => {
   assert.deepEqual(fieldEffectPosition(2, 1, 2, false, 90, -30, 720, 1280), [360, 640]);
@@ -139,6 +158,24 @@ test("original moveTo keeps column offsets in pixels and reverse offsets relativ
   assert.deepEqual(backTarget({ ...p, backX: -3 }, 1, home, target), [15, 21]);
   assert.deepEqual(backTarget({ ...p, backX: -3 }, -1, target, home), [65, 21]);
   assert.deepEqual(backTarget({ ...p, backX: 3 }, 1, home, target), [59, 21]);
+});
+
+test("each Purgatory Slash grade approaches the current opponent with normal melee spacing on either side", () => {
+  const table: Fx = { t: [], e: {}, g: {}, s: {}, m: {
+    "0": { action1: { action1: [12, -12, 0, 0, 8, 0, 0, 0, 0, 0, 0] } },
+    h_suolonghezhiguo: { action: { skill1: [8, -1, -1, 0, 8, 0, 0, 0, 1, 0, 0] } },
+  } };
+  const forSkill = (id: number) => movePlan(table, "h_suolonghezhiguo", "action", "skill1", id);
+  for (const id of [541101, 541102, 541103, 541104]) {
+    const p = forSkill(id);
+    assert.equal(p.time, 8 / 60);
+    assert.deepEqual(moveTarget(p, 1, [28, 21], [53, 15], 1), [41, 15]);
+    assert.deepEqual(moveTarget(p, 1, [28, 21], [61, 27], 3), [49, 27]);
+    assert.deepEqual(moveTarget(p, -1, [52, 21], [19, 27], 3), [31, 27]);
+    assert.deepEqual(backTarget(p, -1, [52, 21], [19, 27]), [52, 21]);
+  }
+  const secondActive = forSkill(541301);
+  assert.deepEqual(moveTarget(secondActive, 1, [28, 21], [53, 15], 1), [39, 80 * 11 / 36 - 1]);
 });
 
 test("an effect row says its animation, its shake and whether the target is hurt", opts, () => {

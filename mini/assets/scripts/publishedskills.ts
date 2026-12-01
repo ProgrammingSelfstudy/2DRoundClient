@@ -1,14 +1,16 @@
 import type { BuffTable } from "./battlebuffs";
-import { loadJson } from "./cdn";
+import { hasFile, loadJson } from "./cdn";
 import type { Msg } from "./shared/proto/codec";
 import type { SkillInfo } from "./skillcatalog";
 
 export interface PublishedSkills {
   skills: Record<string, { name: string; description: string; first: number; cooldown: number }>;
   buffs: BuffTable;
+  presentation?: Record<string, { icon?: string; description?: string }> | null;
+  heroStars?: Record<string, number[]>;
 }
 
-export interface BattlePresentation { names: Record<string,string>; buffs: BuffTable }
+export interface BattlePresentation { names: Record<string,string>; buffs: BuffTable; trainingPreview?: boolean }
 
 export function openingSkills(opening: Msg): BattlePresentation {
   const prefix = "2dround.skills:";
@@ -39,12 +41,23 @@ export async function publishedSkills(): Promise<PublishedSkills> {
 
 export async function heroSkillInfo(): Promise<SkillInfo> {
   const [info, overrides] = await Promise.all([loadJson<SkillInfo>("tables/hero_skill_info.json"), publishedSkills()]);
+  Object.assign(info.h, overrides.heroStars);
   for (const [id, skill] of Object.entries(overrides.skills)) {
     if (!info.k[id]) continue;
     info.k[id][0] = skill.name;
     info.k[id][1] = skill.description;
     const detail = info.t?.[id];
     if (detail) Object.assign(detail, { description: skill.description, first: skill.first, cd: skill.cooldown, buffs: [], next: "" });
+  }
+  for (const [id, display] of Object.entries(overrides.presentation ?? {})) {
+    const row = info.k[id];
+    if (!row) continue;
+    if (display.icon && hasFile(`icons/skill/${display.icon}.webp`)) row[2] = display.icon;
+    if (display.description) {
+      row[1] = display.description;
+      const detail = info.t?.[id];
+      if (detail) detail.description = display.description;
+    }
   }
   return info;
 }

@@ -32,31 +32,42 @@
   <div class="row">
     <input id="q" type="search" placeholder="搜索名字或编号，例如 索隆 或 70501">
     <select id="mode">
-      <option value="skillbtn">技能预览（点选播放）</option>
+      <option value="skillpreview">技能训练（属性与伤害）</option>
+      <option value="skillbtn">技能动作预览</option>
       <option value="skilltune">技能调参页（skilltune）</option>
       <option value="skilldemo">技能演示（skilldemo）</option>
     </select>
+    <a href="/?skillpreview=team" style="color:var(--accent)">组队试战</a>
     <span class="meta" id="count"></span>
   </div>
 </header>
 <div id="err"></div>
 <main id="grid"></main>
 <script>
-// Lists the 5-star heroes the H5 release carries (partners table, base[2] = star); a click opens the game page with the skill preview of that hero.
+// The current review includes every non-legendary hero and two Wano legends.
 const grid = document.getElementById("grid"), q = document.getElementById("q"), mode = document.getElementById("mode"), count = document.getElementById("count");
+const legendary = new Set(["70501", "70502"]);
 let heroes = [];
 
 async function load() {
-  const man = (await (await fetch("/cdn/manifest.web.json", { cache: "no-cache" })).json()).files;
-  const url = (p) => { const x = man[p]; return x ? `/cdn/f/${x.hash.slice(0, 2)}/${x.hash}.${x.ext}` : ""; };
-  const t = await (await fetch(url("tables/partners.json"))).json();
+  const read = async (path) => {
+    const response = await fetch(path, { cache: "no-cache" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  };
+  const config = await read("/loginapi/client/config?platform=h5&ver=0.1");
+  const { files } = await read(config.release.manifest_url);
+  const cdn = config.cdn_base.replace(/\/$/, "");
+  const url = (p) => { const x = files[p]; return x ? `${cdn}/f/${x.hash.slice(0, 2)}/${x.hash}.${x.ext}` : ""; };
+  const t = await read(url("tables/partners.json"));
+  const removed = new Set(t.removed ?? []);
   heroes = Object.entries(t.base)
-    .filter(([, v]) => v[2] === 5)
+    .filter(([id, v]) => !removed.has(Number(id)) && (v[1] !== 7 || legendary.has(id)))
     .map(([id, v]) => {
       const head = t.head[`${id}_${v[2]}`] ?? id;
-      return { id, name: v[0], icon: url(`icons/head/${head}.webp`) || url(`icons/head/${id}.webp`) };
+      return { id, name: v[0], star: v[2], icon: url(`icons/head/${head}.webp`) || url(`icons/head/${id}.webp`) };
     })
-    .sort((a, b) => Number(a.id) - Number(b.id));
+    .sort((a, b) => Number(legendary.has(b.id)) - Number(legendary.has(a.id)) || Number(a.id) - Number(b.id));
   render();
 }
 
@@ -67,14 +78,14 @@ function render() {
   grid.replaceChildren(...list.map((h) => {
     const a = document.createElement("a");
     a.className = "card";
-    a.href = `/?${mode.value}=${h.id}_5`;
+    a.href = `/?${mode.value}=${h.id}_${h.star}`;
     a.target = "_blank";
     const img = document.createElement("img");
     img.loading = "lazy";
     img.alt = h.name;
     if (h.icon) img.src = h.icon;
     const n = document.createElement("div"); n.className = "name"; n.textContent = h.name;
-    const i = document.createElement("div"); i.className = "id"; i.textContent = h.id;
+    const i = document.createElement("div"); i.className = "id"; i.textContent = `${h.id} · ${h.star} 星`;
     a.append(img, n, i);
     return a;
   }));
