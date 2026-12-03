@@ -288,7 +288,8 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
   toggleMenu();
   assert.equal(active(canvas, "邮件"), cityMail);
   assert.equal(label(cityMail, "num"), "2");
-  for (const [name, res] of [["排行榜", 5], ["录像馆", 4], ["好友", 1], ["扫一扫", 108]] as const) {
+  assert.equal(findActive(canvas, "扫一扫"), undefined);
+  for (const [name, res] of [["排行榜", 5], ["录像馆", 4], ["好友", 1]] as const) {
     const node = active(canvas, name);
     assert.equal(sprite(node, "button"), await cdn.spriteFrame(`icons/function/icon_${res}.webp`));
     if (name === "好友") continue; // The social flow test exercises this icon's window.
@@ -307,7 +308,7 @@ test("the city fold menu opens mail, eight-day login and daily sign-in with the 
       tapCenter(active(ranks, "close_btn"));
       continue;
     }
-    assert.equal(notices.at(-1), name === "扫一扫" ? "扫一扫：暂未开放" : `${name}暂未开放`);
+    assert.equal(notices.at(-1), `${name}暂未开放`);
   }
   const daily = active(canvas, "日常");
   assert.equal(daily.parent.name, "column");

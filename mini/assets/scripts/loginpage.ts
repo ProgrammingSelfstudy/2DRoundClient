@@ -41,13 +41,16 @@ export interface LoginPage {
   setBusy(busy: boolean): void;
   onLogin(f: () => void): void;
   onRegister(f: () => void): void;
+  readonly remember: boolean;
+  onRemember(f: (enabled: boolean) => void): void;
+  maskPassword(): void;
   setFooter(text: string): void;
   setNote(text: string): void; // stays on screen: what the player has to write down (the made-up account and password)
   hide(): void;
   relayout(): void; // call after the window size changed
 }
 
-export async function buildLoginPage(canvas: Node, account: string): Promise<LoginPage> {
+export async function buildLoginPage(canvas: Node, account: string, remember = true, rememberSupported = true): Promise<LoginPage> {
   const root = child(canvas, "login", 0, 0, W, H);
 
   // the background covers the whole visible area (cropped, not stretched), which is taller than the design on a tall phone
@@ -117,10 +120,39 @@ export async function buildLoginPage(canvas: Node, account: string): Promise<Log
     b.on(Node.EventType.TOUCH_CANCEL, () => b.setScale(1, 1, 1));
     b.on(Node.EventType.TOUCH_END, () => { b.setScale(1, 1, 1); if (!busy) f(); });
   };
+  const reveal = text(root, "显示", 21, rgba(84, 54, 24), 82, 48);
+  reveal.node.name = "password_visibility";
+  reveal.node.setPosition(192, -184, 0);
+  reveal.enableOutline = false;
+  const maskPassword = () => { pass.inputFlag = EditBox.InputFlag.PASSWORD; reveal.string = "显示"; };
+  press(reveal.node, () => {
+    if (pass.inputFlag !== EditBox.InputFlag.PASSWORD) return maskPassword();
+    pass.inputFlag = EditBox.InputFlag.DEFAULT;
+    reveal.string = "隐藏";
+  });
+  if (!rememberSupported) remember = false;
+  const choice = text(root, "", 20, rememberSupported ? rgba(84, 54, 24) : rgba(140, 120, 100), 196, 48);
+  choice.node.name = "remember_password";
+  choice.node.setPosition(0, -283, 0);
+  choice.enableOutline = false;
+  const updateChoice = () => {
+    choice.string = !rememberSupported ? "☐ 记住密码（需 HTTPS）" : remember ? "☑ 记住密码" : "☐ 记住密码";
+  };
+  let onRemember = (_enabled: boolean) => {};
+  updateChoice();
+  press(choice.node, () => {
+    if (!rememberSupported) return onRemember(false);
+    remember = !remember;
+    updateChoice();
+    onRemember(remember);
+  });
   press(bLogin, () => onLogin());
   press(bRegist, () => onRegister());
 
   return {
+    get remember() { return remember; },
+    onRemember: f => { onRemember = f; },
+    maskPassword,
     account: acct,
     password: pass,
     setStatus: (t, error = false) => { status.string = t; status.color = error ? rgba(255, 110, 110) : rgba(255, 255, 255); },

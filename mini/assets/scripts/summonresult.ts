@@ -10,6 +10,7 @@ import { buildLayout, Built, LNode } from "./ui";
 import { buildSkillPreview, SkillPreview } from "./skillpreview";
 import { toast } from "./toast";
 import type { Msg } from "./shared/proto/codec";
+import { ADVANCED_SUMMON, POINT_SUMMON } from "./summonrules";
 
 const COMMON = "ui/common/common.json";
 const SUMMON = "ui/partnersummon/partnersummon.json";
@@ -421,7 +422,10 @@ export async function buildSummonResult(parent: Node, again: (times: 1 | 10) => 
   tap(skip.node, () => { if (current() && stage !== "grid") showGrid(false); });
 
   async function open(reply: Msg, skipAnimation: boolean, currentView: Current = () => true, previouslyOwned?: ReadonlySet<number>): Promise<void> {
-    if (!currentView() || Number(reply.group_id) !== 300) return;
+    const group = Number(reply.group_id);
+    if (!currentView() || (group !== ADVANCED_SUMMON && group !== POINT_SUMMON)) return;
+    repeat.node.active = group === ADVANCED_SUMMON;
+    confirm.node.setPosition(repeat.node.active ? 200 : 0, -275, 0);
     entries = resultDrops(reply, partners, previouslyOwned);
     if (!entries.length) { close(); return; }
     times = Number(reply.times) === 10 ? 10 : 1;

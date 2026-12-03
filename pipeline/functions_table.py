@@ -17,7 +17,7 @@ def table(lua_dir):
     for row in re.split(r"\n\t(?:\[\d+\] = )?\{\n", src)[1:]:
         field = lambda k: re.search(rf'\t\t{k} = "?([^\n",]*)"?,?\n', row).group(1)
         lev = re.search(r'activate = \{\s*\{\s*"lev",\s*(\d+)', row)
-        if field("open_type") not in ("1", "2") or field("is_show") != "1" or not lev:
+        if field("id") == "30" or field("open_type") not in ("1", "2") or field("is_show") != "1" or not lev:
             continue
         out[field("id")] = [field("icon_res"), int(field("type")), int(field("index")), field("icon_name"), int(lev.group(1)), int(field("open_type"))]
     return out

@@ -3,10 +3,9 @@ import { App, attempt } from "./app";
 import { loadJson } from "./cdn";
 import { buildSummonPage } from "./summonpage";
 import { buildSummonResult } from "./summonresult";
-import { DrawCount, DrawOffer, SummonPrices, drawOffer } from "./summonrules";
+import { ADVANCED_SUMMON, POINT_SUMMON, DrawCount, DrawOffer, SummonPrices, drawOffer } from "./summonrules";
 import type { Msg } from "./shared/proto/codec";
 
-const ADVANCED = 300;
 const rows = (v: Msg[string] | undefined): Msg[] => Array.isArray(v) ? v : [];
 
 export function summonFeature(app: App, onVisibility: (shown: boolean) => void, lineup: () => void) {
@@ -22,6 +21,7 @@ export function summonFeature(app: App, onVisibility: (shown: boolean) => void, 
 
   const page = windows.define("full", parent => buildSummonPage(parent, {
     draw: times => attempt(app, () => choose(times)), close, lineup,
+    drawWithPoints: () => attempt(app, () => submit(1, { kind: 3, itemId: 23, amount: config.scoreGoal }, generation, POINT_SUMMON)),
     popup: windows.layer("popup"),
   }), w => w.show(false));
   const result = windows.define("popup", parent => buildSummonResult(parent, times => choose(times).catch(err => app.toast((err as Error).message)), () => {
@@ -57,7 +57,7 @@ export function summonFeature(app: App, onVisibility: (shown: boolean) => void, 
   function refresh() {
     if (!refreshing) {
       refreshing = session.request(23200, {}, 23200).then(m => {
-        const group = rows(m.recruit_list).find(g => Number(g.group_id) === ADVANCED);
+        const group = rows(m.recruit_list).find(g => Number(g.group_id) === ADVANCED_SUMMON);
         const single = group && rows(group.draw_list).find(d => Number(d.times) === 1);
         if (!single) throw new Error("未能读取高级召唤次数");
         const kv = rows(single.kv_list);
@@ -72,7 +72,7 @@ export function summonFeature(app: App, onVisibility: (shown: boolean) => void, 
   const stops = [
     store.watch("bag", paint), store.watch("assets", paint),
     session.on(23202, m => {
-      if (Number(m.group_id) !== ADVANCED) return;
+      if (Number(m.group_id) !== ADVANCED_SUMMON) return;
       free = Number(m.free_times); freeEnd = Number(m.free_cd_end);
       paint();
     }),
@@ -117,14 +117,14 @@ export function summonFeature(app: App, onVisibility: (shown: boolean) => void, 
       });
     } else await submit(times, cost, mine);
   }
-  async function submit(times: DrawCount, cost: DrawOffer, mine: number) {
+  async function submit(times: DrawCount, cost: DrawOffer, mine: number, group = ADVANCED_SUMMON) {
     const resultAtStart = resultGeneration;
     const current = () => shown && mine === generation && resultGeneration === resultAtStart;
     if (!current() || busy) return;
     const skipAnimation = page.ready()!.skipAnimation();
     const beforeBids = new Set(store.heroes.map(h => h.bid));
     const matches = (cmd: number, m: Msg) => {
-      if (cmd === 23201) return Number(m.group_id) === ADVANCED && Number(m.times) === times && Number(m.flag) === 0;
+      if (cmd === 23201) return Number(m.group_id) === group && Number(m.times) === times && Number(m.flag) === 0;
       // These notices are also used by other features. A recharge notice, for
       // example, is not a response to a summon request.
       if (cmd === 12741) return /^(?:英雄背包.*召唤|召唤所需资源不足|该召唤奖励暂不可用)/.test(String(m.msg ?? ""));
@@ -135,7 +135,7 @@ export function summonFeature(app: App, onVisibility: (shown: boolean) => void, 
     try {
       await app.ensureConnected();
       if (!current()) return;
-      const { cmd, msg: reply } = await session.requestAny(23201, { group_id: ADVANCED, times, recruit_type: cost.kind },
+      const { cmd, msg: reply } = await session.requestAny(23201, { group_id: group, times, recruit_type: cost.kind },
         [23201, 12741, 12745], matches);
       if (cmd !== 23201) {
         if (!current()) return;
@@ -146,7 +146,7 @@ export function summonFeature(app: App, onVisibility: (shown: boolean) => void, 
       }
       if (rows(reply.partner_bids).length + rows(reply.partner_chips).length !== times) throw new Error("召唤回包与本次请求不符");
       received = true;
-      rareRemaining = Number(reply.must_five_num ?? 0);
+      if (group === ADVANCED_SUMMON) rareRemaining = Number(reply.must_five_num ?? 0);
       try {
         // The server pushes newly granted instances, currency and tickets before it answers this roster request.
         await store.refreshHeroes();

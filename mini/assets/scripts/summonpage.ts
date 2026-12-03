@@ -28,6 +28,7 @@ export interface SummonPageState {
 }
 export interface SummonPageActions {
   draw(times: 1 | 10): void;
+  drawWithPoints(): void;
   close(): void;
   lineup(): void;
   popup?: Node;
@@ -358,9 +359,14 @@ export async function buildSummonPage(parent: Node, actions: SummonPageActions):
     get("btn_rule").on(Node.EventType.TOUCH_END, () => { void openRules(); });
     get("btn_lineup").on(Node.EventType.TOUCH_END, actions.lineup);
     get("score_btn").on(Node.EventType.TOUCH_END, () => {
-      if (!state) return;
+      if (!state || state.busy) return;
       const gain = config.group.recruit_hero_gain[0][1];
-      showPrompt("召唤积分", `每次高级召唤获得${gain}点积分。\n当前积分　${state.points}/${state.pointTarget}`);
+      const { points, pointTarget } = state;
+      if (points < pointTarget) {
+        showPrompt("召唤积分", `当前有${points}积分，还差${pointTarget - points}积分。\n每次高级召唤获得${gain}积分。`);
+        return;
+      }
+      showPrompt("积分召唤", `当前有${points}积分。\n消耗${pointTarget}积分召唤一次？`, actions.drawWithPoints);
     });
 
     const fit = () => {

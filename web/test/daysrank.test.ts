@@ -15,8 +15,8 @@ const iconStatus = (status: number) => ({ id: 108, status, int_args: [], ext_arg
 const overview = (is_cluster = 0) => ({ is_cluster, rank_list: titles.map((_, index) => ({ id: index + 1, end_time: deadline })) });
 const feat = (id: number, finish = 0, value = 0, target_val = 1) => ({ id, finish, end_time: deadline, finish_time: 0,
   progress: [{ id: 1, finish: Number(value >= target_val), target: 30, target_val, value }] });
-const board = (id: number) => ({ id, end_time: deadline, rank: id === 1 ? 11 : 0, rank_list: Array.from({ length: 20 }, (_, index) => ({
-  idx: index + 1, name: `榜${id}船长${index + 1}`, lev: 21 + index, face_id: index === 0 ? 1001 : 999999,
+const board = (id: number) => ({ id, end_time: deadline, rank: id === 1 ? 11 : 0, rank_list: Array.from({ length: id === 7 ? 1 : 20 }, (_, index) => ({
+  idx: index + 1, name: `榜${id}船长${index + 1}`, lev: 21 + index, face_id: [10401, 999999, 1001][index] ?? 1001,
   avatar_id: 0, rid: 100 + index, srv_id: "fixture",
 })) });
 const reply = (cmd: number, msg: Msg) => decode(recv[cmd], encode(recv[cmd], msg));
@@ -148,8 +148,10 @@ test("icon 108 opens the original rankings, scrolls original slots, claims once 
 
   const taskViewport = active(main, "scroll_con"), taskClip = active(taskViewport, "scroll_clip");
   const firstTask = () => active(main, "daysrank_task_1001");
-  assert.equal(bounds(firstTask()).top, bounds(taskClip).top);
-  assert.equal(bounds(firstTask()).left, bounds(taskClip).left);
+  const leaders = active(main, "top_3_view");
+  assert.equal(bounds(leaders).top, bounds(taskClip).top);
+  assert.equal(bounds(firstTask()).top, bounds(leaders).bottom);
+  assert.equal(bounds(firstTask()).left, bounds(active(main, "no3_con")).left);
   assert.equal(label(firstTask(), "desc_value"), "达成:1/1");
   assert.equal(active(active(firstTask(), "empty_reward_0"), "icon").getComponent(cc.Sprite).spriteFrame, null);
   assert.equal(label(active(main, "daysrank_task_1002"), "label"), "未达成");
@@ -162,10 +164,20 @@ test("icon 108 opens the original rankings, scrolls original slots, claims once 
   assert.equal(bounds(topClip).top - bounds(active(topStrip, "reward_50038")).top, 4);
   swipe(topStrip, -500, 0);
   assertInside(active(topStrip, "reward_99899"), topClip);
+  const movingRows = [topCard, active(main, "no2_con"), active(main, "no3_con"), firstTask()];
+  const startingTops = movingRows.map(row => bounds(row).top);
+  const fixedNodes = [active(main, "rank_title"), active(main, "close_btn"), active(main, "detail_btn")];
+  const fixedTops = fixedNodes.map(node => bounds(node).top);
+  swipe(topStrip, 0, 95);
+  assert.deepEqual(movingRows.map(row => bounds(row).top), startingTops.map(y => y + 95));
+  swipe(firstTask(), 0, -45);
+  assert.deepEqual(movingRows.map(row => bounds(row).top), startingTops.map(y => y + 50));
+  assert.deepEqual(fixedNodes.map(node => bounds(node).top), fixedTops);
   wheel(taskViewport, -10000);
   assertInside(active(main, "daysrank_tier_第11~20名"), taskClip);
   assert.equal(bounds(active(main, "daysrank_tier_第11~20名")).bottom, bounds(taskClip).bottom);
   wheel(taskViewport, 10000);
+  assert.deepEqual(movingRows.map(row => bounds(row).top), startingTops);
 
   const claim = active(firstTask(), "get_btn");
   tapCenter(claim);
@@ -194,6 +206,14 @@ test("icon 108 opens the original rankings, scrolls original slots, claims once 
   await click(rules, "ok_btn");
   await click(main, "detail_btn");
   const detail = active(popup, "rank_window");
+  assert.equal(label(detail, "my_rank_level"), "40");
+  const leader = (rank: number) => active(detail, `daysrank_leader_${rank}`);
+  assert.ok(active(leader(1), "leader_model"));
+  assert.equal(findActive(leader(1), "leader_head"), undefined);
+  for (const rank of [2, 3]) {
+    assert.ok(active(leader(rank), "portrait").getComponent(cc.Sprite).spriteFrame);
+    assert.equal(findActive(leader(rank), "leader_model"), undefined);
+  }
   const detailViewport = active(detail, "daysrank_detail_viewport");
   const detailClip = active(detailViewport, "scroll_clip");
   assertInside(active(detail, "daysrank_place_1"), detailClip);
@@ -245,6 +265,13 @@ test("icon 108 opens the original rankings, scrolls original slots, claims once 
   assert.equal(socket.requests.filter(([cmd]) => cmd === 22704).length, 3);
   await click(main, "detail_btn");
   assert.ok(active(popup, "rank_window"));
+  assert.equal(label(detail, "rank_id"), "未上榜");
+  assert.equal(label(detail, "my_rank_level"), "40");
+  for (const rank of [2, 3]) {
+    assert.equal(label(leader(rank), "leader_name"), "虚位以待");
+    assert.equal(findActive(leader(rank), "leader_head"), undefined);
+    assert.equal(findActive(leader(rank), "leader_model"), undefined);
+  }
   socket.push(10925, iconStatus(0));
   await settle();
   assert.equal(findActive(popup, "rank_window"), undefined);

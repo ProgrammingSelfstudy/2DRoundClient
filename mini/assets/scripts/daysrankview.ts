@@ -1,11 +1,14 @@
-import { Color, Label, Node, RichText, Sprite } from "cc";
+import { Color, Label, Node, RichText, Sprite, sp } from "cc";
 import { atlasFrame, hasFile, loadJson } from "./cdn";
 import { COMMON, dungeonLayout, dungeonScroll, dungeonTap, dungeonText, dungeonWindow, fitDungeonBackground } from "./dungeonwidgets";
 import { frame, image, list, note, part } from "./festivalwidgets";
 import { growthRewardAllowed, growthTime } from "./growthactivitydata";
+import type { PartnerTable } from "./herocell";
 import { addRichText, buildGoodsCell, itemIcon, loadInventoryArt, picture, place, sizeOf, type InventoryArt } from "./inventorydialog";
 import { buildPlayerHead } from "./mainpage";
 import { INK, WHITE, uiNode } from "./moduleui";
+import { playSpine, setModel, spineData } from "./spine";
+import type { Role } from "./store";
 import { DAYSRANK_TABLE, daysRankClaimable, type DaysRankBoard, type DaysRankConfig, type DaysRankReward,
   type DaysRankTab, type DaysRankTask } from "./shared/daysrank";
 
@@ -107,7 +110,13 @@ export async function buildDaysRankView(parent: Node, actions: Actions) {
     return { rank, name, crown, head, face, rewards: rewardStrip(strip, art, actions.notice) };
   }));
 
-  const drawRows = list<RewardRow>(get("scroll_con"), ROW_HEIGHT, ITEM, async (row, data) => {
+  const viewport = get("scroll_con"), leaders = get("top_3_view");
+  const rowsSize = sizeOf(viewport), leadersSize = sizeOf(leaders);
+  const rowInset = (leadersSize.width - rowsSize.width) / 2;
+  // Extend the top-anchored viewport up to the first-place card, keeping its bottom above the navigation.
+  viewport.setPosition(viewport.position.x, viewport.position.y + leadersSize.height, 0);
+  rowsSize.setContentSize(leadersSize.width, rowsSize.height + leadersSize.height);
+  const drawRows = list<RewardRow>(viewport, ROW_HEIGHT, ITEM, async (row, data) => {
     const title = part(row, "rank_num"), progress = part(row, "desc_value"), claim = part(row, "get_btn");
     dungeonText(title, data.desc, 150);
     place(title, 85, data.task ? 82 : 62);
@@ -122,7 +131,7 @@ export async function buildDaysRankView(parent: Node, actions: Actions) {
       if (data.canClaim) dungeonTap(claim, () => actions.claim(data.task!.id));
     } else row.root.name = `daysrank_tier_${data.desc}`;
     await rewardStrip(part(row, "srcoll_con"), art, actions.notice)(data.rewards);
-  }, 0);
+  }, rowInset, 0, leaders);
 
   let previous = 0;
   return {
@@ -179,6 +188,19 @@ export async function buildDaysRankView(parent: Node, actions: Actions) {
   };
 }
 
+// The event board supplies a face ID. Match hero portraits to their base-star model.
+async function daysRankModels() {
+  const [partners, models] = await Promise.all([
+    loadJson<PartnerTable>("tables/partners.json"), loadJson<{ p: Record<string, string> }>("tables/battle_models.json"),
+  ]);
+  const byFace = new Map<number, string>();
+  for (const [bid, base] of Object.entries(partners.base)) {
+    const key = `${bid}_${base[2]}`;
+    if (models.p[key]) byFace.set(partners.head[key] ?? Number(bid), models.p[key]);
+  }
+  return byFace;
+}
+
 export async function buildDaysRankDetail(parent: Node, close: () => void) {
   const built = await dungeonWindow(parent, "rank/rank_window", true, close);
   const get = (name: string) => part(built, name);
@@ -191,11 +213,44 @@ export async function buildDaysRankDetail(parent: Node, close: () => void) {
   dungeonText(own.getChildByName("title")!, "我的排名", 106);
   const ownRank = dungeonText(get("rank_id"), "", 104);
   const ownName = note(own, "my_rank_name", "", 285, 56, 150, 36);
+  const ownLevel = note(own, "my_rank_level", "", 520, 56, 120, 36);
+  const models = daysRankModels().catch(() => new Map<number, string>());
   const leaders = await Promise.all([359.5, 133.5, 593.5].map(async (x, index) => {
+    const podium = uiNode(panel, `daysrank_leader_${index + 1}`, 0, 0, 0, 0);
+    place(podium, x, index ? 706 : 712);
+    const head = uiNode(podium, "leader_head", 0, 94, 108, 108);
+    const face = await buildPlayerHead(head);
+    const actor = uiNode(podium, "leader_model", 0, 74, 0, 0);
+    actor.active = false;
+    const skeleton = actor.addComponent(sp.Skeleton);
     const badge = picture(panel, "daysrank_medal", x, index ? 930 : 943);
     badge.node.setScale(.7, .7, 1);
     await frame(badge.node, COMMON, `common_300${index + 1}.png`);
-    return note(panel, "leader_name", "", x, index ? 706 : 712, 200, 36, 24, WHITE);
+    const label = note(podium, "leader_name", "", 0, 0, 200, 36, 24, WHITE);
+    let revision = 0;
+    return async (player?: DaysRankBoard["players"][number]) => {
+      const request = ++revision;
+      label.string = player?.name ?? "虚位以待";
+      actor.active = false;
+      head.active = !!player;
+      if (!player) return;
+      face(player.face);
+      const id = player.face > 10000000 ? Math.floor(player.face / 10000) : player.face;
+      const model = (await models).get(id);
+      if (!model || request !== revision || !actor.isValid) return;
+      const base = `spine/hero/${model}`;
+      const pose = ["show", "stand2"].find(anim => hasFile(`${base}/${anim}.json`) && hasFile(`${base}/${anim}.atlas`));
+      if (!pose) return;
+      const data = await spineData(`${base}/${pose}`);
+      if (request !== revision || !actor.isValid) return;
+      const bounds = (data.skeletonJson as { skeleton?: { width: number; height: number } } | null)?.skeleton;
+      const scale = Math.min(.4, 194 / (bounds?.width || 1), 180 / (bounds?.height || 1));
+      actor.setScale(scale, scale, 1);
+      setModel(skeleton, data);
+      playSpine(skeleton, pose, true);
+      actor.active = true;
+      head.active = false;
+    };
   }));
 
   const viewport = uiNode(panel, "daysrank_detail_viewport", 0, 0, 640, 430);
@@ -204,11 +259,14 @@ export async function buildDaysRankDetail(parent: Node, close: () => void) {
   const skin = await atlasFrame(COMMON, "common_1029.png", [11, 11, 2, 2]);
   return {
     root: built.root,
-    show(board: DaysRankBoard, name: string, player: string) {
+    show(board: DaysRankBoard, name: string, player: Role) {
       dungeonText(get("title_label"), name, 245);
       ownRank.string = String(board.ownRank || "未上榜");
-      ownName.string = player;
-      leaders.forEach((label, index) => { label.string = board.players.find(row => row.place === index + 1)?.name ?? "虚位以待"; });
+      ownName.string = player.name;
+      ownLevel.string = String(player.lev);
+      leaders.forEach((show, index) => {
+        void show(board.players.find(row => row.place === index + 1)).catch(console.warn);
+      });
       scroll.clear();
       board.players.forEach((row, index) => {
         const tile = picture(scroll.content, `daysrank_place_${row.place}`, 315, -60 - index * 126, 630, 120);

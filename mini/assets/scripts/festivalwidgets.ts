@@ -52,8 +52,15 @@ export function rowBottom(index: number, height: number, pitch: number, top: num
 }
 
 export function list<T>(viewport: Node, pitch: number, file: string, draw: (row: Built, value: T) => Promise<void> | void,
-  left: number, top = 0) {
+  left: number, top = 0, header?: Node) {
   const scroll = dungeonScroll(viewport);
+  const headerHeight = header ? sizeOf(header).height : 0;
+  if (header) {
+    header.setParent(scroll.content);
+    const { width, anchorX, anchorY } = sizeOf(header);
+    header.setPosition((sizeOf(viewport).width - width) / 2 + width * anchorX, -top - headerHeight * (1 - anchorY), 0);
+  }
+  let visibleRows: Node | undefined;
   let rendered: string | undefined;
   let revision = 0;
   return (items: readonly T[], reset = false) => {
@@ -66,14 +73,15 @@ export function list<T>(viewport: Node, pitch: number, file: string, draw: (row:
     const tree = loadInventoryLayout(file);
     void tree.then(layout => Promise.all(items.map(async (item, index) => {
       const row = await buildLayout(layout, batch, { panelImages: true });
-      row.root.setPosition(left, rowBottom(index, sizeOf(row.root).height, pitch, top), 0);
+      row.root.setPosition(left, rowBottom(index, sizeOf(row.root).height, pitch, top + headerHeight), 0);
       await draw(row, item);
     }))).then(() => {
       if (request !== revision || !viewport.isValid) { batch.destroy(); return; }
       const offset = reset ? 0 : scroll.offset();
-      scroll.clear();
+      visibleRows?.destroy();
       scroll.content.addChild(batch);
-      scroll.resize(top * 2 + items.length * pitch);
+      visibleRows = batch;
+      scroll.resize(top * 2 + headerHeight + items.length * pitch);
       scroll.scrollTo(offset);
     }).catch(error => { if (request === revision) rendered = undefined; batch.destroy(); console.warn(file, error); });
   };

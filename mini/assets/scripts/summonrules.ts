@@ -1,4 +1,6 @@
 export type DrawCount = 1 | 10;
+export const ADVANCED_SUMMON = 300;
+export const POINT_SUMMON = 400;
 export type Price = [number, number];
 export interface SummonPrices {
   item_once: Price[]; item_five: Price[];

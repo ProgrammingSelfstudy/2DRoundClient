@@ -113,7 +113,11 @@ function stubRendering(cc, onSpineComplete) {
     get() { return this.fixtureStencil ?? null; },
     set(frame) { this.fixtureStencil = frame; },
   });
-  class Graphics extends cc.Component { rect() {} roundRect() {} fill() {} stroke() {} }
+  class Graphics extends cc.Component {
+    rect() {} roundRect() {} circle() {} ellipse() {}
+    moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo() {}
+    close() {} fill() {} stroke() {} clear() {}
+  }
   class Skeleton extends cc.Component { findAnimation() { return null; } }
   if (onSpineComplete) Skeleton.prototype.setCompleteListener = function (listener) { onSpineComplete(this.node, listener); };
   return { ...cc, Graphics, sp: { ...cc.sp, Skeleton } };

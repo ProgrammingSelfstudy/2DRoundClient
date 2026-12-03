@@ -43,7 +43,7 @@ export function daysRankFeature(app: App, navigate: (target: string) => void, on
       const revision = overlayRevision;
       attempt(app, async () => {
         const panel = await detail.front();
-        if (live(current) && revision === overlayRevision) panel.show(board, name, store.role.name);
+        if (live(current) && revision === overlayRevision) panel.show(board, name, store.role);
       });
     },
     rules() {

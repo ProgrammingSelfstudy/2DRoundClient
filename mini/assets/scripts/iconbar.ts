@@ -30,7 +30,7 @@ export interface IconBar {
 const TOP_H = 97;
 const MAIL = "2";
 const FRIEND = "1";
-const SKIP = new Set(["111"]); // 游戏中心: opened by the platform's own channel, not shown in the capture
+const SKIP = new Set(["30", "111"]); // Older H5 packages also include the scanner and platform game center.
 // cell sizes of function_icon_left.csb / function_icon_right.csb, and the gaps MainUiView uses
 const LEFT = { w: 74, h: 84 }, RIGHT = { w: 74, h: 74 };
 

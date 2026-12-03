@@ -47,7 +47,7 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   let windows: InstanceType<typeof Windows> | undefined;
   t.after(async () => { windows?.destroy(); await settle(); });
 
-  let heroes = [starter], tickets = 10, gold = 219, shards = 0, level = 1;
+  let heroes = [starter], tickets = 10, gold = 219, shards = 0, level = 1, points = 0;
   let refuse: "capacity" | "tickets" | "gold" | undefined;
   const item = (base_id: number, quantity: number, pos: number) => ({ id: pos, base_id, quantity, pos, bind: 0 });
 
@@ -71,7 +71,7 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
         const items = [item(TICKET, tickets, 1), item(SHARD, shards, 2)].filter(slot => slot.quantity > 0);
         this.push(10500, { item_list: items });
       },
-      assets() { this.push(10302, { lev: level, coin: "1000", gold: String(gold), hero_exp: "0", recruit_hero: "0" }); },
+      assets() { this.push(10302, { lev: level, coin: "1000", gold: String(gold), hero_exp: "0", recruit_hero: points }); },
       enter() {
         this.push(10301, { rid: RID, srv_id: SERVER, name: "见习船员", lev: level, exp_max: 60, face_id: ZORO, power: 0 });
         this.push(10306, { power: starter.power, max_power: starter.power });
@@ -110,6 +110,17 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
             return;
           }
           assert.equal(cmd, 23201, `Unexpected request ${cmd}`);
+          if (payload.group_id === 400) {
+            assert.deepEqual(payload, { group_id: 400, times: 1, recruit_type: 3 });
+            assert.ok(points >= 1000);
+            points -= 1000;
+            const hero = { ...starter, partner_id: heroes.length + 1 };
+            heroes = heroes.concat(hero);
+            this.push(23201, { group_id: 400, times: 1, flag: 0, partner_bids: [{ partner_bid: hero.bid, init_star: 5 }] });
+            this.push(11001, { partners: [hero] });
+            this.assets();
+            return;
+          }
           if (refuse === "capacity" || refuse === "tickets") {
             assert.deepEqual(payload, { group_id: 300, times: 10, recruit_type: 4 });
             if (refuse === "capacity") {
@@ -242,7 +253,7 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   assert.equal(label("fight_label"), "555");
   await click("build_4");
   assert.ok(findActive(canvas, "star_tower_page"));
-  await click("mainui_tab_1");
+  await click("back", active("star_tower_page"));
   assert.ok(!findActive(canvas, "star_tower_page"));
 
   heroes = copies(CAPACITY - 9);
@@ -325,6 +336,21 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   assert.ok(store.heroes.every(hero => hero.star >= 5));
   await click("guildsign_summon_comfirm_btn", result);
   assert.ok(!findActive(canvas, "partnersummon_gain_window"));
+  await click("score_btn", summon);
+  await confirmNotice(/还差1000积分/);
+  heroes = heroes.slice(0, -1); socket.roster();
+  points = 3440; socket.assets();
+  await click("score_btn", summon);
+  assert.match(label("message", dialog()), /消耗1000积分召唤一次/);
+  await click("cancel_btn", dialog());
+  assert.equal(draws(), 4);
+  await click("score_btn", summon);
+  await click("ok_btn", dialog());
+  assert.equal(draws(), 5);
+  assert.ok(findActive(result, "reward_1_" + ZORO));
+  assert.ok(!findActive(result, "again_btn"));
+  await click("guildsign_summon_comfirm_btn", result);
+  assert.equal(label("Text_2", active("score_bg", summon)), "2440/1000");
   await click("mainui_tab_1");
   assert.ok(!findActive(canvas, "summon_page"));
 

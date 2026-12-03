@@ -6,6 +6,7 @@ import { enterCity } from "./game";
 import { buildLoginPage, type LoginPage } from "./loginpage";
 import { mountNetworkPrompt, retryStartup } from "./networkprompt";
 import { H5_OPERATION_LOG_PREFIX, OperationLog } from "./operationlog";
+import { canRememberPassword, forgetPassword, readPassword, rememberPassword } from "./rememberedpassword";
 import { h5Timing } from "./polishtiming";
 import { loadH5City } from "./shared/city";
 import { enterGame, httpRegister, LoginRejectedError, randomCredentials, type Entered, type RoleIdentity } from "./shared/login";
@@ -58,9 +59,18 @@ export async function prepareH5(canvas: Node, preview: boolean) {
   const { release, page } = await retryStartup(async () => {
     const release = await loadRelease();
     log.setRelease(release.version);
+    const rememberSupported = canRememberPassword();
     let account = "";
-    try { account = localStorage.getItem("account") ?? ""; } catch { /* Storage may be blocked. */ }
-    const page = preview ? null : await buildLoginPage(canvas, account);
+    let remember = rememberSupported;
+    try {
+      account = localStorage.getItem("account") ?? savedLogin()?.account ?? "";
+      remember = rememberSupported && localStorage.getItem("rememberPassword") !== "0";
+    } catch { /* Storage may be blocked. */ }
+    const [page, password] = await Promise.all([
+      preview ? null : buildLoginPage(canvas, account, remember, rememberSupported),
+      !preview && remember && account ? readPassword(account) : "",
+    ]);
+    if (page && page.account.string === account && !page.password.string) page.password.string = password;
     return { release, page };
   }, () => log.record("releaseFailed"));
   return { log, release, page };
@@ -137,10 +147,30 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     return { status: "unknown", message: "未收到工单确认，草稿已保留。请先核对工单，避免重复提交。" };
   };
 
-  let saved = query.get("fresh") ? null : savedLogin();
+  let saved = savedLogin();
+  const passwordHint = () => {
+    page.password.placeholder = saved && saved.account === page.account.string.trim() ? "可直接点击登陆" : "请输入密码";
+  };
+  passwordHint();
+  page.account.node.on("text-changed", () => {
+    page.password.string = "";
+    page.maskPassword();
+    page.setNote("");
+    passwordHint();
+  });
+  page.onRemember(enabled => {
+    if (!canRememberPassword()) {
+      page.setStatus("当前连接非 HTTPS 或本机环境，浏览器不支持安全记住密码", true);
+      return;
+    }
+    try { localStorage.setItem("rememberPassword", enabled ? "1" : "0"); } catch { /* Storage may be blocked. */ }
+    page.setNote("");
+    if (!enabled) void forgetPassword().then(ok => { if (!ok) page.setStatus("无法清除本机密码记录", true); });
+  });
   const requireLogin = (message: string, rejected?: SavedLogin) => {
     if (rejected) forgetLogin(rejected);
     saved = null;
+    passwordHint();
     prompt.show("请重新登录", message, "返回登录");
   };
   let busy = false;
@@ -159,13 +189,20 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     try {
       const role = await enterGame(session, release.wsUrl, account, password, (name, state) => {
         if (state === "doing") page.setStatus(resume ? "正在恢复登录…" : `${name}…`);
-      }, resume?.token, savedRole(resume));
+      }, resume?.token, savedRole(saved?.account === account ? saved : undefined));
       saved = entered = { account, token: role.token, rid: role.rid, srv_id: role.srv_id, at: Date.now() };
       try {
         localStorage.setItem("account", account);
         localStorage.setItem("session", JSON.stringify(saved));
       } catch { /* Storage may be blocked. */ }
-      page.password.string = "";
+      if (!resume && page.remember) await rememberPassword(account, password);
+      if (query.has("fresh")) {
+        const url = new URL(location.href);
+        url.searchParams.delete("fresh");
+        try { history.replaceState(history.state, "", url); } catch { /* The session remains usable. */ }
+      }
+      page.maskPassword();
+      page.setNote("");
       page.setStatus(`已进入游戏：${role.name}，正在加载主城…`);
       store.load(await loadH5City(session));
       connection = keepConnected(session, release.wsUrl, account, role, (state, message) => {
@@ -188,6 +225,7 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
         draftKey: `2dround.feedback.${role.srv_id}.${role.rid}`,
       });
       page.hide();
+      page.password.string = "";
       h5Timing.cityReady(loginStartedAt, () => tips.isValid && tips.activeInHierarchy);
     } catch (e) {
       connection?.dispose();
@@ -196,7 +234,12 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
       windows?.destroy();
       log.record("loginFailed");
       const kick = session.last.get(10310);
-      if (kick || e instanceof LoginRejectedError) {
+      if (resume && !kick && e instanceof LoginRejectedError && page.password.string) {
+        forgetLogin(resume);
+        saved = null;
+        passwordHint();
+        page.setStatus("登录凭证已失效，点「登陆」使用已填密码重新登录", true);
+      } else if (kick || e instanceof LoginRejectedError) {
         requireLogin(kick ? String(kick.msg || "服务器已断开本次登录。") : (e as Error).message, entered ?? resume);
       } else {
         page.setStatus((e as Error).message || "登录失败，请重试", true);
@@ -218,9 +261,15 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
       const c = randomCredentials();
       page.setStatus("注册中…");
       await httpRegister(c.account, c.password);
+      saved = null;
+      try { localStorage.setItem("account", c.account); } catch { /* Storage may be blocked. */ }
       page.account.string = c.account;
+      page.maskPassword();
+      passwordHint();
       page.password.string = c.password;
-      page.setNote(`已注册　账号 ${c.account}　密码 ${c.password}\n请记下，之后用它们登录`);
+      const stored = page.remember && await rememberPassword(c.account, c.password);
+      page.setNote(stored ? "账号和密码已记在本机，点「显示」可查看密码" : "点「显示」查看密码，请先记下账号和密码");
+      page.setStatus("注册成功，点「登陆」进入游戏");
     } catch (e) {
       log.record("registerFailed");
       page.setStatus(`注册失败：${(e as Error).message}`, true);
@@ -228,10 +277,9 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     } finally {
       setBusy(false);
     }
-    await run();
   });
   h5Timing.loginReady(() => page.root.isValid && page.root.activeInHierarchy);
-  if (saved) {
+  if (saved && !query.get("fresh") && (!page.account.string || page.account.string === saved.account)) {
     page.account.string = saved.account;
     void run(saved);
   }

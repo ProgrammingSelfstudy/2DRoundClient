@@ -706,6 +706,13 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
       guildDamageValue.string = String(Math.max(0, vitals.hpMax - vitals.hp));
     }
     drawBar(f, vitals);
+    // Live reports encode the swap as absolute HP with zero hit damage. Older
+    // healing versions of Life Surgery carry their heal amount in hp_changed.
+    const skill = Number(e.skill_bid_of_effect);
+    if (last && change === 0 && previousHp !== vitals.hp && skill >= 545401 && skill <= 545404) {
+      float(f, "换血 " + vitals.hp.toLocaleString("zh-CN"), new Color(126, 230, 240), false);
+      return;
+    }
     if (change < 0) {
       const damage = overrides.trainingPreview ? part(-change + Number(e.overkill ?? 0)) : -share;
       if (damage && overrides.trainingPreview) {

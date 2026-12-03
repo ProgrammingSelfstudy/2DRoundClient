@@ -75,7 +75,7 @@ def group_of(path):
         return "icons-head"
     if path.startswith("resource/item/"):
         return "icons-item"
-    if path.startswith("resource/functionicon/"):
+    if path.startswith("resource/functionicon/") and path != "resource/functionicon/icon_108.png":
         return "icons-function"
     if path in ("resource/bigbg/bigbg_2.jpg", "resource/bigbg/pattern/pattern_3.png", "resource/bigbg/bigbg_50.png"):  # the backpack window's backdrop and the strip over its paper; the girl of the quick battle window
         return "bigbg-bag"

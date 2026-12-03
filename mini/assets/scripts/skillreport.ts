@@ -16,6 +16,7 @@ interface Target {
   healing: number;
   hpLoss?: number;
   hpCost?: number;
+  exchanged?: boolean;
   damageHits: number;
   misses: number;
   selected: boolean;
@@ -203,7 +204,7 @@ export function buildSkillDamagePanel(parent: Node, onOpen?: (open: boolean) => 
     for (let i = 0; i < result.rows.length; i++) {
       const row = result.rows[i],
         y = viewH / 2 - (i + 0.5) * lineH;
-      const state =
+      const state = row.exchanged ? "换血" :
         row.after === 0
           ? "已阵亡"
           : row.hpCost

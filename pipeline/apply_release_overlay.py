@@ -15,6 +15,9 @@ def build(base, fragment, tables, output, *, version=None, preserve_existing=Fal
     assert not output.exists(), f"Release already exists: {output}"
     manifest = json.loads((base / "manifest.web.json").read_text())
     overlay = json.loads((fragment / "manifest.web.json").read_text())
+    # A base or fragment may predate the retirement of the H5 city scanner.
+    for package in (manifest, overlay):
+        package["files"].pop("icons/function/icon_108.webp", None)
     output.mkdir(parents=True)
 
     def install(source, entry):
@@ -35,16 +38,23 @@ def build(base, fragment, tables, output, *, version=None, preserve_existing=Fal
         install(fragment, entry)
         manifest["files"][logical] = entry
         additions += 1
-    for path in sorted(tables.glob("*.json")):
-        logical = "tables/" + path.name
-        assert logical in manifest["files"], logical
-        data = path.read_bytes()
+    def put_table(logical, data):
         digest = hashlib.sha256(data).hexdigest()
         dest = output / "f" / digest[:2] / (digest + ".json")
         dest.parent.mkdir(parents=True, exist_ok=True)
         if not dest.exists():
             dest.write_bytes(data)
         manifest["files"][logical] = {**manifest["files"][logical], "hash": digest, "bytes": len(data)}
+
+    for path in sorted(tables.glob("*.json")):
+        put_table("tables/" + path.name, path.read_bytes())
+    logical = "tables/functions.json"
+    if logical in manifest["files"]:
+        entry = manifest["files"][logical]
+        blob = output / "f" / entry["hash"][:2] / (entry["hash"] + ".json")
+        functions = json.loads(blob.read_bytes())
+        if functions.pop("30", None) is not None:
+            put_table(logical, json.dumps(functions, ensure_ascii=False, separators=(",", ":")).encode())
     manifest["version"] = version or output.name
     body = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode()
     (output / "manifest.web.json").write_bytes(body)

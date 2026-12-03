@@ -33,7 +33,6 @@ H5 登录及重连时请求 `10800`，未读或有待领取附件的每封邮件
 | `icon_1.png` 双人 | 横排第 3 个，好友 | 打开好友列表 |
 | `icon_4.png` 摄像机 | 横排第 4 个，录像馆 | 显示「录像馆：暂未开放」 |
 | `icon_3.png` 卷轴 | 「＋」上方纵排，日常 | 打开既有日常任务窗口 |
-| `icon_108.png` 扫码框 | 「＋」上方纵排，扫一扫 | 显示「扫一扫：暂未开放」 |
 
 ## 资源包
 
@@ -58,4 +57,4 @@ python3 -B pipeline/apply_release_overlay.py \
 
 `web/test/mailwelfareflow.test.ts` 用 Cocos 3.8.8 验证邮件和公告的纸底及列表世界坐标、616 像素原版行宽、按行点击对应邮件，以及「删除已读」的位置与触区。夹具也检查了全屏窗口与弹窗的层级、福利页签在标准和加高视口中的包围盒、顶部贴图及兑换触区。协议夹具使用账号 28 的同构数据，覆盖未读红标、附件领取、回执丢失后的幂等重试、单封和批量删除、八日 × 和遮罩关闭、北京时间午夜解锁和末档图标隐藏，以及当日签到、到账、重复点击和重开状态。
 
-运行 `web/` 下的 `npm test` 时设置 `CAPTURES` 为服务端抓包目录，`ASSETS` 为原资源仓库，`COCOS_JS_DIR` 与 `COCOS_TYPESCRIPT` 指向 Cocos 3.8.8 的引擎包及 `typescript/lib/typescript.js`。`MAIL_WELFARE_RELEASE`、`BACKPACK_RELEASE`、`SHOP_RELEASE` 和 `HERO_GROWTH_RELEASE` 均可指向本次合并包。全量 85 项通过，Cocos TypeScript 检查通过。真实账号的 Chrome 联机复测待做。充值额外签到和排行榜、录像馆、扫一扫页面尚未接入。
+运行 `web/` 下的 `npm test` 时设置 `CAPTURES` 为服务端抓包目录，`ASSETS` 为原资源仓库，`COCOS_JS_DIR` 与 `COCOS_TYPESCRIPT` 指向 Cocos 3.8.8 的引擎包及 `typescript/lib/typescript.js`。`MAIL_WELFARE_RELEASE`、`BACKPACK_RELEASE`、`SHOP_RELEASE` 和 `HERO_GROWTH_RELEASE` 均可指向本次合并包。全量 85 项通过，Cocos TypeScript 检查通过。真实账号的 Chrome 联机复测待做。充值额外签到和排行榜、录像馆页面尚未接入。
