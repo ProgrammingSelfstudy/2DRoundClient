@@ -93,6 +93,20 @@ export function payFeature(app: App, inspectHero: (bid: number, source: Node) =>
       close: () => { if (still(at)) close(); },
       open: next => forView(at, () => attempt(app, () => open(next)))(),
       select: next => forView(at, () => attempt(app, () => changeSelection(next)))(),
+      reopenOrder: app.reopenOrder ? forView(at, () => {
+        const orderNo = window.prompt("请输入要找回的订单号")?.trim();
+        if (!orderNo) return;
+        void (async () => {
+          busy = true;
+          try {
+            const url = await app.reopenOrder!(orderNo);
+            if (still(at)) await confirm(at, "已找回订单", "可打开付款页查看订单状态。", {
+              label: "打开付款页", action: () => window.open(url, "_blank", "noopener,noreferrer"),
+            });
+          } catch (error) { if (still(at)) app.toast(error instanceof Error ? error.message : "未能找回订单"); }
+          finally { busy = false; }
+        })();
+      }) : undefined,
       order: (product, known) => forView(at, () => attempt(app, () => checkout(at, data, product, known)))(),
       spend: (command, payload, text) => forView(at, () => attempt(app, () => confirm(at, "确认兑换", text,
         { label: "确认", action: () => void mutate(at, command, payload) })))(),

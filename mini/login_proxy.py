@@ -11,6 +11,7 @@ ACCOUNT_SUFFIXES = ("/userlogin/userLogins2", "/userlogin/userLogins", "/userlog
 MAX_ACCOUNT_FORM = 8 << 10
 MAX_PAY_PROOF = 2 << 20
 PAY_PATH = re.compile(r"/pay/(order|status|proof)/[A-Za-z0-9_-]{1,96}")
+PAY_METHODS = {"order": {"GET", "POST"}, "status": {"GET"}, "proof": {"POST"}, "reopen": {"POST"}}
 LOCAL_LOGIN_OPENER = build_opener(ProxyHandler({}))
 
 
@@ -40,10 +41,13 @@ def login_response(handler, base):
     payment = is_pay_request(handler.path)
     target = request_path(handler.path).removeprefix(PREFIX) if payment else handler.path[len(PREFIX):]
     if payment:
-        route = PAY_PATH.fullmatch(target)
-        if not route:
-            return handler.send_error(404)
-        if handler.command != ("POST" if route.group(1) == "proof" else "GET"):
+        action = "reopen"
+        if target != "/pay/reopen":
+            route = PAY_PATH.fullmatch(target)
+            if not route:
+                return handler.send_error(404)
+            action = route.group(1)
+        if handler.command not in PAY_METHODS[action]:
             return handler.send_error(405)
 
     def reply(status, body, headers):
@@ -53,8 +57,10 @@ def login_response(handler, base):
         cache = "no-store" if auth or payment else headers.get("Cache-Control")
         if cache:
             handler.send_header("Cache-Control", cache)
-        if payment:
-            handler.send_header("Referrer-Policy", "no-referrer")
+        for name in ("Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options", "X-Frame-Options"):
+            value = "no-referrer" if payment and name == "Referrer-Policy" else headers.get(name)
+            if value:
+                handler.send_header(name, value)
         if headers.get("Allow"):
             handler.send_header("Allow", headers["Allow"])
         handler.end_headers()
@@ -67,7 +73,7 @@ def login_response(handler, base):
             length = int(handler.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        limit = MAX_PAY_PROOF if payment else MAX_ACCOUNT_FORM
+        limit = MAX_PAY_PROOF if payment and target.startswith("/pay/proof/") else MAX_ACCOUNT_FORM
         if not 0 <= length <= limit:
             return reply(413 if length > limit else 400, b"invalid request body length", {})
         form = handler.rfile.read(length)
@@ -78,8 +84,12 @@ def login_response(handler, base):
             headers["Content-Type"] = content_type
 
     req = Request(base + target, data=form, headers=headers, method=handler.command)
-    if payment and route.group(1) == "proof" and handler.headers.get("Authorization"):
-        req.add_unredirected_header("Authorization", handler.headers["Authorization"])
+    if payment:
+        # These headers belong only to the operator-configured upstream, never a redirect.
+        if action in ("reopen", "proof") and handler.headers.get("Authorization"):
+            req.add_unredirected_header("Authorization", handler.headers["Authorization"])
+        if action in ("status", "proof") and handler.headers.get("X-Order-Access"):
+            req.add_unredirected_header("X-Order-Access", handler.headers["X-Order-Access"])
     hostname = urlsplit(base).hostname
     open_upstream = LOCAL_LOGIN_OPENER.open if hostname in ("127.0.0.1", "::1", "localhost") else urlopen
     try:

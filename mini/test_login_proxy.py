@@ -80,6 +80,25 @@ class LoginProxyTest(unittest.TestCase):
                 self.assertNotIn("sample", " ".join(handler.logs))
                 self.assertNotIn("Order_1", " ".join(handler.logs))
 
+    def test_reopening_and_private_checkout_forward_only_the_required_upstream_headers(self):
+        routes = [("POST", "/loginapi/pay/reopen", "Authorization", "Bearer fixture", "order_no=P1"),
+                  ("POST", "/pay/order/P1", "", "", "access=fixture"),
+                  ("GET", "/pay/status/P1", "X-Order-Access", "fixture", "")]
+        for method, path, name, value, body in routes:
+            with self.subTest(path=path), patch("login_proxy.LOCAL_LOGIN_OPENER.open") as upstream:
+                upstream.return_value.__enter__.return_value = SimpleNamespace(code=200, read=lambda: b"ok",
+                    headers={"Content-Security-Policy": "frame-ancestors 'none'", "Referrer-Policy": "no-referrer"})
+                field = f"{name}: {value}\r\n" if name else ""
+                wire = f"{method} {path} HTTP/1.1\r\n{field}Content-Length: {len(body)}\r\n\r\n{body}"
+                handler = BufferedHandler(wire.encode())
+                request = upstream.call_args.args[0]
+                self.assertEqual(request.data, body.encode() if method == "POST" else None)
+                if name:
+                    self.assertEqual(request.unredirected_hdrs[name.capitalize()], value)
+                self.assertIn(b"Referrer-Policy: no-referrer", handler.wfile.getvalue())
+                self.assertNotIn("fixture", " ".join(handler.logs))
+
+
     def test_payment_start_wrong_methods_and_oversize_proofs_are_not_forwarded(self):
         with patch("login_proxy.LOCAL_LOGIN_OPENER.open") as upstream:
             for line, status in [

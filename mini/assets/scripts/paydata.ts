@@ -115,10 +115,34 @@ export function payOrderUrl(raw: unknown, page: string): string | undefined {
   try {
     const base = new URL(page), url = new URL(raw, base);
     if (url.protocol !== "https:" && url.protocol !== "http:" || base.protocol === "https:" && url.protocol !== "https:") return;
+    if (raw.includes("#") && !/^#(?:proof=[A-Za-z0-9_-]{43}|[A-Z2-7]{26})$/.test(url.hash)) return;
     if (url.username || url.password || url.search || !/^\/(?:loginapi\/)?pay\/order\/[a-zA-Z0-9_-]{1,96}$/.test(url.pathname)) return;
-    if (url.hash && !/^#proof=[A-Za-z0-9_-]{43}$/.test(url.hash)) return;
+    // The fixed login-service proxy also serves deployments where the gateway
+    // advertises an absolute checkout URL on a separate public host.
+    if (url.origin !== base.origin) return new URL("/loginapi" + url.pathname.replace(/^\/loginapi/, "") + url.hash, base).href;
     return url.href;
   } catch { return; }
+}
+
+export async function reopenManualOrder(orderNo: string, token: string, page: string): Promise<string> {
+  if (!/^[A-Za-z0-9_-]{1,96}$/.test(orderNo)) throw new PayReplyError("订单号格式有误");
+  const response = await fetch("/loginapi/pay/reopen", {
+    method: "POST", redirect: "error", cache: "no-store",
+    headers: { Authorization: "Bearer " + token },
+    body: new URLSearchParams({ order_no: orderNo }),
+  });
+  if (!response.ok) throw new PayReplyError(response.status === 401 ? "登录已过期，请重新登录" : "未能找回此账号的订单");
+  const raw = (await response.json()).url;
+  if (typeof raw !== "string" || new URL(raw, page).origin !== new URL(page).origin) {
+    throw new PayReplyError("服务器订单地址不可用");
+  }
+  const result = payOrderUrl(raw, page);
+  if (!result) throw new PayReplyError("服务器订单地址不可用");
+  const url = new URL(result);
+  if (url.origin !== new URL(page).origin || !url.hash || url.pathname.split("/").pop() !== orderNo) {
+    throw new PayReplyError("服务器订单地址不可用");
+  }
+  return url.href;
 }
 
 export async function createManualOrder(session: PayWire, productId: number, page: string, current: () => boolean) {

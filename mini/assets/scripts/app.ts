@@ -12,6 +12,7 @@ export interface App {
   log: OperationLog;
   query: URLSearchParams; // the page's own ?key=value, for the dev conveniences
   openFeedback?(): void;
+  reopenOrder?(orderNo: string): Promise<string>;
   toast(text: string): void;
   ensureConnected(): Promise<void>;
 }

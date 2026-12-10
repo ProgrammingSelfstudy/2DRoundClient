@@ -42,7 +42,7 @@ function paySocket() {
           case 21016: this.push(command, { charge_id: payload.charge_id, status: 1 }); break;
           case 10947:
             assert.equal(payload.notify_url, "h5-proof-v1");
-            this.push(command, this.rejectOrder ? { code: 0, url: "" } : { code: 1, url: "/pay/order/P0001" });
+            this.push(command, this.rejectOrder ? { code: 0, url: "" } : { code: 1, url: "/pay/order/P0001#ABCDEFGHIJKLMNOPQRSTUVWXYZ" });
             break;
           case 10906: this.push(command, { open_day: 2 }); break;
           case 21010: this.push(command, { status: dayClaimed ? 2 : 1, num: 180 }); break;
@@ -99,7 +99,11 @@ test("original pay screens align their card columns, create pending QR orders, a
   const socket = paySocket(), wire = new Session(socket as never);
   const session = wire.gameplay(() => true), store = new Store(session), windows = new Windows(canvas);
   const toasts: string[] = [], opened: string[] = [];
-  const app = { session, store, windows, toast: (text: string) => toasts.push(text), log: { record() {} }, ensureConnected: async () => {} };
+  const recovered: string[] = [];
+  const app = { session, store, windows, reopenOrder: async (no: string) => {
+    recovered.push(no); return "https://h5.example.test/pay/order/" + no + "#ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  }, toast: (text: string) => toasts.push(text), log: { record() {} }, ensureConnected: async () => {} };
+  const originalPrompt = window.prompt;
   const originalOpen = window.open, originalLocation = globalThis.location;
   globalThis.location = new URL("https://h5.example.test/game/") as unknown as Location;
   window.open = (url, target, features) => { assert.equal(target, "_blank"); assert.equal(features, "noopener,noreferrer"); opened.push(String(url)); return null; };
@@ -153,7 +157,7 @@ test("original pay screens align their card columns, create pending QR orders, a
     assert.equal(store.assets.klb, 100);
     assert.equal(opened.length, 0);
     await click("ok_btn");
-    assert.match(opened[0], /\/pay\/order\/P0001$/);
+    assert.match(opened[0], /\/pay\/order\/P0001#ABCDEFGHIJKLMNOPQRSTUVWXYZ$/);
     assert.equal(orderCount(), 2);
     await click("cancel_btn");
     socket.rejectOrder = true;
@@ -238,7 +242,17 @@ test("original pay screens align their card columns, create pending QR orders, a
     assert.match(text("empty"), /未开放/);
     assert.equal(findActive(canvas, "action_mysterious_store_item"), undefined);
     assert.equal(orderCount(), 3);
+    pay.close();
+    await pay.open("recharge");
+    window.prompt = () => "P0001";
+    await click("reopen_order");
+    assert.equal(text("title_label"), "已找回订单");
+    await click("ok_btn");
+    assert.deepEqual(recovered, ["P0001"]);
+    assert.equal(opened.at(-1), "https://h5.example.test/pay/order/P0001#ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    assert.equal(orderCount(), 3);
   } finally {
+    window.prompt = originalPrompt;
     window.open = originalOpen;
     globalThis.location = originalLocation;
     windows.destroy();

@@ -7,6 +7,7 @@ import { buildLoginPage, type LoginPage } from "./loginpage";
 import { mountNetworkPrompt } from "./networkprompt";
 import { retryStartup } from "./startupretry";
 import { H5_OPERATION_LOG_PREFIX, OperationLog } from "./operationlog";
+import { reopenManualOrder } from "./paydata";
 import { canRememberPassword, forgetPassword, readPassword, rememberPassword } from "./rememberedpassword";
 import { h5Timing } from "./polishtiming";
 import { loadH5City } from "./shared/city";
@@ -248,6 +249,7 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, se
       windows = new Windows(canvas);
       const tips = windows.layer("tip");
       const app: App = { session: gameplay, store, windows, log, query, ensureConnected: connection.ensureConnected,
+        reopenOrder: orderNo => reopenManualOrder(orderNo, role.token, location.href),
         openFeedback: () => feedback?.open(), toast: text => toast(tips, text) };
       await enterCity(app, social);
       log.record("city");
