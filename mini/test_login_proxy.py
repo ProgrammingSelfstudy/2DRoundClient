@@ -67,13 +67,17 @@ class LoginProxyTest(unittest.TestCase):
             with self.subTest(path=path), patch("login_proxy.LOCAL_LOGIN_OPENER.open") as upstream:
                 upstream.return_value.__enter__.return_value = SimpleNamespace(code=200, read=lambda: b"reply", headers={})
                 body = proof if method == "POST" else b""
-                request = f"{method} {path}/Order_1 HTTP/1.1\r\nContent-Type: image/png\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+                request = f"{method} {path}/Order_1 HTTP/1.1\r\nAuthorization: PaymentProof sample\r\nContent-Type: image/png\r\nContent-Length: {len(body)}\r\n\r\n".encode()
                 handler = BufferedHandler(request + body)
                 outgoing = upstream.call_args.args[0]
                 self.assertEqual(outgoing.full_url, f"http://127.0.0.1:8081{path.removeprefix('/loginapi')}/Order_1")
                 self.assertEqual(outgoing.method, method)
                 self.assertEqual(outgoing.data, body or None)
                 self.assertIn(b"Cache-Control: no-store\r\n", handler.wfile.getvalue())
+                self.assertIn(b"Referrer-Policy: no-referrer\r\n", handler.wfile.getvalue())
+                self.assertEqual(outgoing.get_header("Authorization"), "PaymentProof sample" if method == "POST" else None)
+                self.assertNotIn("Authorization", outgoing.headers)
+                self.assertNotIn("sample", " ".join(handler.logs))
                 self.assertNotIn("Order_1", " ".join(handler.logs))
 
     def test_payment_start_wrong_methods_and_oversize_proofs_are_not_forwarded(self):

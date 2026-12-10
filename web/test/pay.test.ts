@@ -55,7 +55,7 @@ test("manual checkout preflights the exact product and never replays an uncertai
   } satisfies PayWire;
   const order = () => createManualOrder(client, 30001, ORIGIN, () => current);
   assert.equal(await order(), "https://play.example.test/loginapi/pay/order/P123");
-  assert.deepEqual(commands.splice(0), [[21016, { charge_id: 30001 }], [10947, { charge_id: 30001, notify_url: "" }]]);
+  assert.deepEqual(commands.splice(0), [[21016, { charge_id: 30001 }], [10947, { charge_id: 30001, notify_url: "h5-proof-v1" }]]);
   allowed = false;
   await assert.rejects(order, /暂不能/);
   assert.deepEqual(commands.splice(0).map(([cmd]) => cmd), [21016]);
@@ -75,5 +75,8 @@ test("payment links must be genuine-shaped HTTP(S) order pages, not an arbitrary
     assert.equal(payOrderUrl(url, ORIGIN), undefined, url);
   }
   assert.equal(payOrderUrl("/pay/order/P1", ORIGIN), "https://play.example.test/pay/order/P1");
+  const proof = "a".repeat(43);
+  assert.equal(payOrderUrl("/pay/order/P1#proof=" + proof, ORIGIN), "https://play.example.test/pay/order/P1#proof=" + proof);
+  assert.equal(payOrderUrl("/pay/order/P1#proof=invalid", ORIGIN), undefined);
   assert.equal(payOrderUrl("https://login.example.test/pay/order/P1", ORIGIN), "https://login.example.test/pay/order/P1");
 });

@@ -115,7 +115,8 @@ export function payOrderUrl(raw: unknown, page: string): string | undefined {
   try {
     const base = new URL(page), url = new URL(raw, base);
     if (url.protocol !== "https:" && url.protocol !== "http:" || base.protocol === "https:" && url.protocol !== "https:") return;
-    if (url.username || url.password || url.search || url.hash || !/^\/(?:loginapi\/)?pay\/order\/[a-zA-Z0-9_-]{1,96}$/.test(url.pathname)) return;
+    if (url.username || url.password || url.search || !/^\/(?:loginapi\/)?pay\/order\/[a-zA-Z0-9_-]{1,96}$/.test(url.pathname)) return;
+    if (url.hash && !/^#proof=[A-Za-z0-9_-]{43}$/.test(url.hash)) return;
     return url.href;
   } catch { return; }
 }
@@ -126,7 +127,7 @@ export async function createManualOrder(session: PayWire, productId: number, pag
   if (!current()) return;
   if (value(check.msg.status) !== 1) throw new PayReplyError("该商品暂不能创建扫码订单");
   let reply: Msg;
-  try { reply = await session.request(10947, { charge_id: productId, notify_url: "" }, 10947); }
+  try { reply = await session.request(10947, { charge_id: productId, notify_url: "h5-proof-v1" }, 10947); }
   catch { throw new UnconfirmedOrderError("订单结果未确认，请联系客服核对，勿重复下单"); }
   if (reply.code === 0) throw new PayReplyError("未创建订单，请检查商品资格或未付款订单");
   if (reply.code !== 1) throw new UnconfirmedOrderError("服务器未确认订单，请联系客服核对，勿重复下单");

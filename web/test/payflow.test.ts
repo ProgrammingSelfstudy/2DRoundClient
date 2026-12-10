@@ -41,7 +41,7 @@ function paySocket() {
           case 24502: this.push(command, { list: [{ id: 101, status: 0, expire_time: 0 }] }); break;
           case 21016: this.push(command, { charge_id: payload.charge_id, status: 1 }); break;
           case 10947:
-            assert.equal(payload.notify_url, "");
+            assert.equal(payload.notify_url, "h5-proof-v1");
             this.push(command, this.rejectOrder ? { code: 0, url: "" } : { code: 1, url: "/pay/order/P0001" });
             break;
           case 10906: this.push(command, { open_day: 2 }); break;
@@ -136,7 +136,7 @@ test("original pay screens align their card columns, create pending QR orders, a
     assert.equal(orderCount(), 0);
     await click("ok_btn");
     assert.deepEqual(socket.requests.slice(-2), [{ command: 21016, payload: { charge_id: 3 } },
-      { command: 10947, payload: { charge_id: 3, notify_url: "" } }]);
+      { command: 10947, payload: { charge_id: 3, notify_url: "h5-proof-v1" } }]);
     assert.equal(text("title_label"), "待付款");
     assert.equal(orderCount(), 1);
     await click("cancel_btn");
@@ -148,7 +148,7 @@ test("original pay screens align their card columns, create pending QR orders, a
     assert.equal(orderCount(), 1);
     await click("ok_btn");
     assert.deepEqual(socket.requests.slice(-2), [{ command: 21016, payload: { charge_id: 30001 } },
-      { command: 10947, payload: { charge_id: 30001, notify_url: "" } }]);
+      { command: 10947, payload: { charge_id: 30001, notify_url: "h5-proof-v1" } }]);
     assert.equal(text("title_label"), "待付款");
     assert.equal(store.assets.klb, 100);
     assert.equal(opened.length, 0);

@@ -53,6 +53,8 @@ def login_response(handler, base):
         cache = "no-store" if auth or payment else headers.get("Cache-Control")
         if cache:
             handler.send_header("Cache-Control", cache)
+        if payment:
+            handler.send_header("Referrer-Policy", "no-referrer")
         if headers.get("Allow"):
             handler.send_header("Allow", headers["Allow"])
         handler.end_headers()
@@ -76,6 +78,8 @@ def login_response(handler, base):
             headers["Content-Type"] = content_type
 
     req = Request(base + target, data=form, headers=headers, method=handler.command)
+    if payment and route.group(1) == "proof" and handler.headers.get("Authorization"):
+        req.add_unredirected_header("Authorization", handler.headers["Authorization"])
     hostname = urlsplit(base).hostname
     open_upstream = LOCAL_LOGIN_OPENER.open if hostname in ("127.0.0.1", "::1", "localhost") else urlopen
     try:
