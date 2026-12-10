@@ -97,8 +97,10 @@ test("original profile settings, decoration and space panels use the live role p
   };
   const session = new (load("shared/session").Session)(socket), store = new (load("store").Store)(session);
   const social = new (load("shared/social").SocialSession)(session);
+  let feedbackOpened = 0;
   socket.push(10301, { ...board, name: "冒险者", lev: 34, sex: 1, face_id: 10501, avatar_base_id: 1000, room_bbs_set: 1, gid: 7 });
   await load("game").enterCity({ session, store, windows, query: new URLSearchParams(), ensureConnected: async () => {},
+    openFeedback: () => { feedbackOpened++; },
     toast: (text: string) => toasts.push(text), log: { record() {} } }, social);
   await settle();
 
@@ -132,6 +134,8 @@ test("original profile settings, decoration and space panels use the live role p
   await click("set_btn_4", profile);
   const settings = node("role_system_set_panel");
   assert.equal(label("win_title", settings), "系统设置");
+  await click("contact_btn", settings);
+  assert.equal(feedbackOpened, 1);
   assert.equal(audio[0].paused, false);
   await click("music_btn", settings);
   assert.equal(audio[0].paused, true);

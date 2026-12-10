@@ -6,14 +6,18 @@ immutable, so they get a long cache lifetime; the manifest does not.
 
   python3 mini/serve.py <host> <port> [login-base] [cdn-root]     (login-base defaults to http://127.0.0.1:8081)
 """
+import gzip
 import http.server
 import ipaddress
+import io
 import json
 import mimetypes
 import os
 import sys
 import shutil
 import tempfile
+from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from urllib.parse import urlsplit
 from login_proxy import is_account_post, is_pay_request, logged_path, login_response
 
@@ -22,6 +26,46 @@ CDN = None
 TUNE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../pipeline/skill_tune.json")  # the hand corrections of skill playing, saved by ?skilltune=
 TUNE_MAX = 1 << 20
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build/web-mobile")
+COMPRESSIBLE = frozenset((".css", ".html", ".js", ".json", ".svg", ".txt", ".wasm"))
+
+
+class PreviewServer(http.server.ThreadingHTTPServer):
+    request_queue_size = 64
+
+
+def accepts_gzip(header):
+    preferences = {}
+    for item in header.lower().split(","):
+        name, *parameters = item.split(";")
+        quality = 1.0
+        for parameter in parameters:
+            key, _, value = parameter.partition("=")
+            if key.strip() == "q":
+                try:
+                    quality = float(value)
+                except ValueError:
+                    quality = 0.0
+        preferences[name.strip()] = quality
+    return 0 < preferences.get("gzip", preferences.get("*", 0.0)) <= 1
+
+
+def revision(stat):
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+@lru_cache(maxsize=16)
+def compressed_file(path, expected):
+    try:
+        with open(path, "rb") as source:
+            if revision(os.fstat(source.fileno())) != expected:
+                return None
+            body = source.read()
+            if revision(os.fstat(source.fileno())) != expected:
+                return None
+    except OSError:
+        return None
+    compressed = gzip.compress(body, compresslevel=5, mtime=0)
+    return compressed if len(compressed) < len(body) else None
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -31,24 +75,78 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_request(self, code="-", size="-"):
         self.log_message("%s %s %s %s", self.command, logged_path(getattr(self, "path", "")), code, size)
 
-    def cdn(self):
+    def cdn(self, head=False):
         rel = self.path[len("/cdn/"):].split("?")[0]
         root = os.path.realpath(CDN) if CDN else ""
         full = os.path.realpath(os.path.join(root, rel))
         if not root or not full.startswith(root + os.sep):
             return self.send_error(404)
+        cache = "public, max-age=31536000, immutable" if rel.startswith("f/") else "no-cache"
+        source = self.file_response(full, cache, cors=True)
+        if source is None:
+            return
+        with source:
+            if not head:
+                shutil.copyfileobj(source, self.wfile, 64 * 1024)
+
+    def file_response(self, full, cache, cors=False):
         try:
             source = open(full, "rb")
         except OSError:
-            return self.send_error(404)
-        with source:
-            self.send_response(200)
-            self.send_header("Content-Type", mimetypes.guess_type(full)[0] or "application/octet-stream")
-            self.send_header("Content-Length", str(os.fstat(source.fileno()).st_size))
+            self.send_error(404)
+            return None
+        stat = os.fstat(source.fileno())
+        eligible = self.can_compress(full) and 1024 <= stat.st_size <= (12 << 20)
+        data = None
+        if eligible and accepts_gzip(self.headers.get("Accept-Encoding", "")):
+            data = compressed_file(full, revision(stat))
+        variant = "gzip" if data is not None else "identity"
+        tag = '"%x-%x-%x-%s"' % (*revision(stat), variant)
+        validators = self.headers.get("If-None-Match")
+        unchanged = False
+        if validators is not None:
+            unchanged = any(value.strip().removeprefix("W/") in (tag, "*") for value in validators.split(","))
+        elif self.headers.get("If-Modified-Since"):
+            try:
+                since = parsedate_to_datetime(self.headers["If-Modified-Since"])
+                unchanged = since.utcoffset() is not None and int(stat.st_mtime) <= since.timestamp()
+            except (TypeError, ValueError, OverflowError):
+                pass
+        self.send_response(304 if unchanged else 200)
+        self.send_header("ETag", tag)
+        self.send_header("Last-Modified", self.date_time_string(stat.st_mtime))
+        self.send_header("Cache-Control", cache)
+        if eligible:
+            self.send_header("Vary", "Accept-Encoding")
+        if cors:
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Cache-Control", "public, max-age=31536000, immutable" if rel.startswith("f/") else "no-cache")
+        if unchanged:
             self.end_headers()
-            shutil.copyfileobj(source, self.wfile, 64 * 1024)
+            source.close()
+            return None
+        self.send_header("Content-Type", mimetypes.guess_type(full)[0] or "application/octet-stream")
+        if data is not None:
+            self.send_header("Content-Encoding", "gzip")
+            source.close()
+            source = io.BytesIO(data)
+        self.send_header("Content-Length", str(len(data) if data is not None else stat.st_size))
+        self.end_headers()
+        return source
+
+    @staticmethod
+    def can_compress(path):
+        return os.path.splitext(path)[1].lower() in COMPRESSIBLE
+
+    def send_head(self):
+        path = self.translate_path(self.path)
+        if self.can_compress(path) and os.path.isfile(path):
+            return self.file_response(os.path.realpath(path), "no-cache")
+        return super().send_head()
+
+    def do_HEAD(self):
+        if self.path.startswith("/cdn/"):
+            return self.cdn(head=True)
+        super().do_HEAD()
 
     def end_headers(self):
         # The build's own files (index.js, the game bundle) keep the same names between builds, so without this a browser decides by itself
@@ -120,14 +218,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.split("?")[0] == "/tune/skill_tune.json":
             return self.tune_get()
-        if self.path.split("?")[0] == "/heroes":  # the hero picker for the skill preview pages; lives beside serve.py so a Creator build does not wipe it
-            body = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "heroes.html"), "rb").read()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-cache")
+        if self.path.split("?")[0] == "/heroes":
+            self.send_response(302)
+            self.send_header("Location", "/?heroPicker=1")
+            self.send_header("Content-Length", "0")
             self.end_headers()
-            self.wfile.write(body)
             return
         if self.path.startswith("/cdn/"):
             return self.cdn()
@@ -140,4 +235,4 @@ if __name__ == "__main__":
     host, port = sys.argv[1], int(sys.argv[2])
     LOGIN = sys.argv[3].rstrip("/") if len(sys.argv) > 3 else LOGIN
     CDN = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else CDN
-    http.server.ThreadingHTTPServer((host, port), Handler).serve_forever()
+    PreviewServer((host, port), Handler).serve_forever()

@@ -12,7 +12,7 @@ import { buildGuildSkills } from "./guildskillview";
 import { guildConfirm, guildHost, type GuildDialog } from "./guildwidgets";
 import type { Msg } from "./shared/proto/codec";
 
-export function guildFeature(app: App, formation: FormationFeature) {
+export function guildFeature(app: App, formation: FormationFeature, redbags: () => void) {
   const { session, windows, store } = app;
   let identity = guildIdentity(session.last.get(10301));
   let section: GuildSection = identity.guildId ? "home" : "browse";
@@ -53,6 +53,7 @@ export function guildFeature(app: App, formation: FormationFeature) {
   }
 
   const api: GuildPageApi = {
+    redbags,
     open: next => { void switchTo(next); },
     act: action => { void mutate(action); },
     dialog(draw) {

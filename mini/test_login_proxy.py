@@ -25,7 +25,7 @@ class LoginProxyTest(unittest.TestCase):
         headers = Message()
         headers["Content-Type"] = "text/plain; charset=utf-8"
         for endpoint in ("userLogins2", "userRegs"):
-            with self.subTest(endpoint=endpoint), patch("login_proxy.urlopen") as upstream:
+            with self.subTest(endpoint=endpoint), patch("login_proxy.LOCAL_LOGIN_OPENER.open") as upstream:
                 upstream.side_effect = HTTPError("unused", 400, "Bad Request", headers, io.BytesIO(b"invalid form"))
                 handler = BufferedHandler(
                     f"POST /loginapi/index.php/userlogin/{endpoint} HTTP/1.1\r\n"
@@ -43,7 +43,7 @@ class LoginProxyTest(unittest.TestCase):
 
     def test_legacy_query_is_forwarded_without_logging_it(self):
         query = "?username=player&password=nativepass"
-        with patch("login_proxy.urlopen") as upstream:
+        with patch("login_proxy.LOCAL_LOGIN_OPENER.open") as upstream:
             upstream.return_value.__enter__.return_value = SimpleNamespace(
                 code=200, read=lambda: b'{"ok":true}', headers={"Content-Type": "application/json"},
             )
@@ -56,7 +56,7 @@ class LoginProxyTest(unittest.TestCase):
             self.assertNotIn("nativepass", " ".join(handler.logs))
 
     def test_unrelated_post_is_not_forwarded(self):
-        with patch("login_proxy.urlopen") as upstream:
+        with patch("login_proxy.LOCAL_LOGIN_OPENER.open") as upstream:
             handler = BufferedHandler(b"POST /loginapi/api/serverlist HTTP/1.1\r\n\r\n")
             upstream.assert_not_called()
             self.assertIn(b" 404 ", handler.wfile.getvalue().split(b"\r\n", 1)[0])
@@ -64,7 +64,7 @@ class LoginProxyTest(unittest.TestCase):
     def test_order_page_status_and_raw_proof_are_proxied_without_caching_or_logging_order_number(self):
         proof = b"\x89PNG\r\n\x1a\n" + b"x" * (9 << 10)
         for method, path in [("GET", "/loginapi/pay/order"), ("GET", "/pay/status"), ("POST", "/pay/proof")]:
-            with self.subTest(path=path), patch("login_proxy.urlopen") as upstream:
+            with self.subTest(path=path), patch("login_proxy.LOCAL_LOGIN_OPENER.open") as upstream:
                 upstream.return_value.__enter__.return_value = SimpleNamespace(code=200, read=lambda: b"reply", headers={})
                 body = proof if method == "POST" else b""
                 request = f"{method} {path}/Order_1 HTTP/1.1\r\nContent-Type: image/png\r\nContent-Length: {len(body)}\r\n\r\n".encode()
@@ -77,7 +77,7 @@ class LoginProxyTest(unittest.TestCase):
                 self.assertNotIn("Order_1", " ".join(handler.logs))
 
     def test_payment_start_wrong_methods_and_oversize_proofs_are_not_forwarded(self):
-        with patch("login_proxy.urlopen") as upstream:
+        with patch("login_proxy.LOCAL_LOGIN_OPENER.open") as upstream:
             for line, status in [
                 ("GET /loginapi/pay/start?account=a", 404), ("POST /pay/start", 404),
                 ("GET /pay/proof/Order_1", 405), ("POST /pay/status/Order_1", 405),

@@ -159,7 +159,7 @@ export async function buildSkillPreview(parent: Node, log?: OperationLog, onBack
     }
     const opacity = grid.addComponent(UIOpacity);
     const active = () => generation === token && root.activeInHierarchy;
-    trainer = skillTrainer(skills, skills.find(s => !s.passive)?.id ?? skills[0].id, {
+    trainer = skillTrainer(root, skills, skills.find(s => !s.passive)?.id ?? skills[0].id, {
       openTeam() { location.assign("/?skillpreview=team&hero=" + bid + "&star=" + star); },
       openReport: damage.open,
       estimate: (id, options) => heroReport(bid, star, id, options),

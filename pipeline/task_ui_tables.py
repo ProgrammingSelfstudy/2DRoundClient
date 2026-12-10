@@ -7,6 +7,8 @@ import json
 import re
 from pathlib import Path
 
+from lua_ui_data import Literal, table
+
 
 def pairs(source):
     return [[int(a), int(b)] for a, b in re.findall(r"\{\s*(\d+),\s*(\d+),?\s*\}", source)]
@@ -47,12 +49,8 @@ def tables(lua_root):
     for b, ident in zip(boxes, (109, 108, 108, 110)):
         b["model"] = effects[ident - 1]
     dungeon = read("dungeon_data.lua")
-    floor_rows = dungeon.split("data_drama_dungeon_info_table = {", 1)[1].split("\n}", 1)[0]
-    floors = {}
-    for ident, row in re.findall(r'\[(\d+)\] = "(.*)",', floor_rows):
-        decoded = row.replace('\\"', '"')
-        decoded = re.sub(r",\s*}", "}", decoded).replace("{", "[").replace("}", "]")
-        floors[ident] = json.loads(decoded)[19]
+    floor_rows = table(root / "dungeon_data.lua", "Config.DungeonData.data_drama_dungeon_info_table")
+    floors = {ident: Literal(row).value()[19] for ident, row in floor_rows.items()}
     milestones = {}
     block = dungeon.split("Config.DungeonData.data_drama_reward = {", 1)[1].split("\n}", 1)[0]
     for body in re.findall(r"\n\t\{\n(.*?)\n\t\},?", block, re.S):

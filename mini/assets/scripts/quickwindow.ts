@@ -1,5 +1,5 @@
 // The quick battle window: the original `battledrama/battle_drama_quick_battle_windows`, opened by the stage page's quick button. It lists what the
-// newest passed stage drops (data_drama_dungeon_info quick_show_items), says how many quick battles are left today (13006) and sends 13004.
+// newest passed stage's per-minute income for the quick battle duration, shows today's remaining attempts (13006) and sends 13004.
 // Left out for now: the privilege count and the paid confirmation, the explain tip, and the energy-overflow alert.
 import { Color, HorizontalTextAlignment, Label, Mask, Node, Sprite, UITransform, VerticalTextAlignment } from "cc";
 import { atlasFrame, loadJson, spriteFrame } from "./cdn";
@@ -10,7 +10,14 @@ import type { Msg } from "./shared/proto/codec";
 
 type StageTable = { [id: string]: [string, number, number[][], number[][], number, number, number[][]] };
 type ItemTable = { [id: string]: [string, number, number, number] };
-export interface QuickWindow { root: Node; open(maxDunId: number, quick: Msg): void; setQuick(quick: Msg): void; onQuick(f: () => void): void; close(): void }
+export interface QuickWindow {
+  root: Node;
+  open(maxDunId: number, quick: Msg): void;
+  setStage(maxDunId: number): void;
+  setQuick(quick: Msg): void;
+  onQuick(f: () => void): void;
+  close(): void;
+}
 
 const HOOK_MINUTES = 120; // BattleDramaModel.hook_max_time when the server has not said otherwise
 const CELL = 119, GAP = 30, START_X = 22, ROW_H = 129; // CommonScrollViewLayout: 4 columns, item 119, space_x 30, space_y 10
@@ -55,7 +62,7 @@ export async function buildQuickWindow(canvas: Node): Promise<QuickWindow> {
   by.get("close_btn")!.on(Node.EventType.TOUCH_END, () => close());
   by.get("explain_btn")!.active = false; // its tip text (data_drama_const game_rule) is not in the release yet
 
-  text(main,`快速作战可获得${HOOK_MINUTES}分钟挂机收益。`, 236 + OX, 870 + OY, 24, dark, 0, 1, 410, 60, true);
+  const description = text(main, "", 236 + OX, 870 + OY, 24, dark, 0, 1, 410, 60, true);
   const count = text(main, "", 566 + OX, 426 + OY, 24, green, 0.5, 0.5, 175);
 
   // the quick battle button: createButton(... common_1017, 220x64) in the middle at y 426
@@ -83,10 +90,10 @@ export async function buildQuickWindow(canvas: Node): Promise<QuickWindow> {
   strip.addComponent(UITransform).setContentSize(0, 0);
   list.addChild(strip);
   const scroll = dragScroll(list, strip, "y");
-  const fillDrops = (maxDunId: number, addMinutes: number) => {
-    strip.removeAllChildren();
+  const fillDrops = (maxDunId: number, minutes: number) => {
+    for (const child of strip.children.slice()) child.destroy();
     const st = stages[String(maxDunId)];
-    const shown = st?.[6] ?? [];
+    const shown = st?.[3] ?? [];
     shown.forEach(([id, n], i) => {
       const cell = new Node(`item_${id}`);
       cell.layer = list.layer;
@@ -97,8 +104,7 @@ export async function buildQuickWindow(canvas: Node): Promise<QuickWindow> {
       if (row) spriteFrame(`icons/item/${row[1]}.webp`).then(sf => { if (cell.isValid) sp.spriteFrame = sf; }, () => {});
       const col = i % 4, line = Math.floor(i / 4);
       cell.setPosition(START_X + CELL / 2 + col * (CELL + GAP) - list.getComponent(UITransform)!.width / 2, lh / 2 - 10 - CELL / 2 - line * ROW_H, 0);
-      const num = n + Math.floor(n * addMinutes / HOOK_MINUTES); // the holiday bonus adds a share of the hook minutes
-      text(cell, String(num), CELL / 2 - 8, -CELL / 2 + 16, 22, white, 1, 0.5, 100).enableOutline = true;
+      text(cell, String(n * minutes), CELL / 2 - 8, -CELL / 2 + 16, 22, white, 1, 0.5, 100).enableOutline = true;
       strip.addChild(cell);
     });
     scroll.range(0, Math.max(0, Math.ceil(shown.length / 4) * ROW_H - lh));
@@ -106,16 +112,24 @@ export async function buildQuickWindow(canvas: Node): Promise<QuickWindow> {
   };
 
   let maxDun = 0;
+  let minutes = HOOK_MINUTES;
   const setQuick = (q: Msg) => {
     const free = Number(q.fast_combat_free_num ?? 0), max = Number(q.fast_combat_max ?? 0), used = Number(q.fast_combat_num ?? 0);
     // 本次免费 while the day's free quick battle is unused (fast_combat_free_num > 0), else what is left of the day's count
     count.string = free > 0 ? "本次免费" : `今日剩余:${Math.max(0, max - used)}次`;
-    fillDrops(maxDun, Number(q.fast_combat_add_time ?? 0));
+    minutes = HOOK_MINUTES + Number(q.fast_combat_add_time ?? 0);
+    description.string = `快速作战可获得${minutes}分钟挂机收益。`;
+    fillDrops(maxDun, minutes);
   };
   close = () => { root.active = false; };
   return {
     root,
     open(maxDunId, q) { maxDun = maxDunId; setQuick(q); root.active = true; },
+    setStage(maxDunId) {
+      if (!root.activeInHierarchy || maxDunId === maxDun) return;
+      maxDun = maxDunId;
+      fillDrops(maxDun, minutes);
+    },
     setQuick,
     onQuick(f) { handler = f; },
     close,

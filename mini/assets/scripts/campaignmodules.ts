@@ -37,16 +37,16 @@ export function campaignModules(app: App, navigate: (target: string) => void) {
     }).finally(() => { refreshing = undefined; });
     return refreshing;
   };
-  const open = async (entry: CampaignEntry, guideTab = 1) => {
+  const open = async (entry: CampaignEntry, tab = 1) => {
     const mine = ++opening, current = () => mine === opening;
-    if (entry === "tasks") await tasks.open(1, current);
+    if (entry === "tasks") await tasks.open(tab, current);
     else if (entry === "milestones") await milestones.open(current);
     else if (entry === "online") await online.open(current);
     else if (entry === "hallows") await hallows.open(current);
     else if (entry === "voyage") await voyage.open(current);
     else if (entry === "map") await extras.openMap(current);
     else if (entry === "world") await extras.openWorld(current);
-    else if (entry === "stronger") await extras.openStronger(current, guideTab);
+    else if (entry === "stronger") await extras.openStronger(current, tab);
   };
   return {
     open, refresh, readHud, cancel() { opening++; },

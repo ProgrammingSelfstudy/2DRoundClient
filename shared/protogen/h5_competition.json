@@ -1,0 +1,165 @@
+{
+  "send": {
+    "60722": [
+      {
+        "name": "view",
+        "type": "uint8"
+      },
+      {
+        "name": "before",
+        "type": "uint64"
+      }
+    ],
+    "60723": [
+      {
+        "name": "action",
+        "type": "uint8"
+      },
+      {
+        "name": "subject",
+        "type": "uint64"
+      },
+      {
+        "name": "quantity",
+        "type": "uint16"
+      },
+      {
+        "name": "price",
+        "type": "uint32"
+      },
+      {
+        "name": "request_id",
+        "type": "string"
+      }
+    ],
+    "60724": [],
+    "60725": [
+      {
+        "name": "action",
+        "type": "uint8"
+      },
+      {
+        "name": "season",
+        "type": "uint32"
+      },
+      {
+        "name": "opponent",
+        "type": "uint32"
+      }
+    ],
+    "60726": [
+      {
+        "name": "kind",
+        "type": "uint8"
+      },
+      {
+        "name": "argument",
+        "type": "uint32"
+      }
+    ],
+    "60727": [
+      {
+        "name": "kind",
+        "type": "uint8"
+      },
+      {
+        "name": "season",
+        "type": "uint32"
+      },
+      {
+        "name": "target",
+        "type": "uint32"
+      },
+      {
+        "name": "choice",
+        "type": "uint8"
+      }
+    ]
+  },
+  "recv": {
+    "60722": [
+      {
+        "name": "code",
+        "type": "uint8"
+      },
+      {
+        "name": "msg",
+        "type": "string"
+      },
+      {
+        "name": "data",
+        "type": "string"
+      }
+    ],
+    "60723": [
+      {
+        "name": "code",
+        "type": "uint8"
+      },
+      {
+        "name": "msg",
+        "type": "string"
+      },
+      {
+        "name": "data",
+        "type": "string"
+      }
+    ],
+    "60724": [
+      {
+        "name": "code",
+        "type": "uint8"
+      },
+      {
+        "name": "msg",
+        "type": "string"
+      },
+      {
+        "name": "data",
+        "type": "string"
+      }
+    ],
+    "60725": [
+      {
+        "name": "code",
+        "type": "uint8"
+      },
+      {
+        "name": "msg",
+        "type": "string"
+      },
+      {
+        "name": "data",
+        "type": "string"
+      }
+    ],
+    "60726": [
+      {
+        "name": "code",
+        "type": "uint8"
+      },
+      {
+        "name": "msg",
+        "type": "string"
+      },
+      {
+        "name": "data",
+        "type": "string"
+      }
+    ],
+    "60727": [
+      {
+        "name": "code",
+        "type": "uint8"
+      },
+      {
+        "name": "msg",
+        "type": "string"
+      },
+      {
+        "name": "data",
+        "type": "string"
+      }
+    ]
+  }
+}

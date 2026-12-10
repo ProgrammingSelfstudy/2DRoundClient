@@ -8,6 +8,25 @@ import unittest
 
 
 class ReleaseOverlayVersion(unittest.TestCase):
+    def test_retired_art_cannot_be_kept_from_the_base_or_added_back_by_an_overlay(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, fragment, tables, output = (root / name for name in ("base", "fragment", "tables", "release"))
+            for source in (base, fragment, tables):
+                source.mkdir()
+            art = {
+                base: ("ui/startower/exterior.webp", "ui/startower/depths.webp", "bg/battle/10008/campaign_ground.webp"),
+                fragment: ("ui/startower/submarine.webp", "bg/battle/10008/campaign_ground.webp"),
+            }
+            for source, paths in art.items():
+                (source / "manifest.web.json").write_text(json.dumps({"files": dict.fromkeys(paths, {})}))
+            script = Path(__file__).resolve().parents[1] / "apply_release_overlay.py"
+            subprocess.run(
+                [sys.executable, str(script), str(base), str(fragment), str(tables), str(output), "--preserve-existing"],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertEqual(json.loads((output / "manifest.web.json").read_text())["files"], {})
+
     def test_version_can_match_server_config_without_renaming_the_output(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

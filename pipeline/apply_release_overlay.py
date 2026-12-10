@@ -11,13 +11,23 @@ import os
 from pathlib import Path
 
 
+RETIRED_FILES = (
+    "icons/function/icon_108.webp",
+    "ui/startower/exterior.webp",
+    "ui/startower/depths.webp",
+    "ui/startower/submarine.webp",
+    "bg/battle/10008/campaign_ground.webp",
+)
+
+
 def build(base, fragment, tables, output, *, version=None, preserve_existing=False):
     assert not output.exists(), f"Release already exists: {output}"
     manifest = json.loads((base / "manifest.web.json").read_text())
     overlay = json.loads((fragment / "manifest.web.json").read_text())
-    # A base or fragment may predate the retirement of the H5 city scanner.
+    # Older releases can still contain the retired scanner and replacement artwork.
     for package in (manifest, overlay):
-        package["files"].pop("icons/function/icon_108.webp", None)
+        for logical in RETIRED_FILES:
+            package["files"].pop(logical, None)
     output.mkdir(parents=True)
 
     def install(source, entry):

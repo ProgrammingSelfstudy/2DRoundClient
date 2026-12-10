@@ -44,6 +44,7 @@ const entries = [
   ["firstCharge", "超值首充", "首充"], ["fund", "超值基金"], ["limitedGift", "限时礼包"],
   ["dimeGift", "0.1元礼包"], ["yuanGift", "1元礼包", "一元礼包"], ["dealGift", "钜惠礼包", "巨惠礼包"], ["stoneShop", "海楼石商城"],
   ["recordings", "录像馆"], ["ladder", "天梯争霸", "跨服天梯"], ["champion", "冠军赛"], ["weekly-champion", "周冠军赛"],
+  ["peak", "巅峰赛", "巅峰冠军赛"], ["market", "交易行"], ["advanced-trials", "进阶历练", "进阶试炼"],
   ...festivalEntries.map(({ target, title }) => [target, title] as const),
 ] as const;
 const names = new Map<string, string>(entries.map(([id, title]) => [id, title]));
@@ -53,12 +54,13 @@ aliases.set("七天登录", "sevenLogin");
 export const WORLD_LEVEL = 60;
 export const ESCORT_LEVEL = 32, CAMP_LEVEL = 20, EGG_LEVEL = 10;
 
-type CompetitiveEntry = "recordings" | "ladder" | "champion" | "weekly-champion";
-const competitiveIcons: Partial<Record<number, CompetitiveEntry>> = { 6: "recordings", 24: "ladder", 14: "champion", 16: "weekly-champion" };
+type CompetitiveEntry = "recordings" | "ladder" | "champion" | "weekly-champion" | "peak";
+const competitiveIcons: Partial<Record<number, CompetitiveEntry>> = { 6: "recordings", 24: "ladder", 14: "champion", 16: "weekly-champion", 26: "peak" };
 export const competitiveIconEntry = (id: number) => competitiveIcons[id];
 export function competitiveIconOpen(id: number, playerLevel: number, originalLevel: number, originalOpen: boolean, recovered: boolean) {
   const entry = competitiveIconEntry(id);
-  const level = recovered && entry === "ladder" ? 55 : originalLevel;
+  const level = entry === "peak" || (recovered && entry === "ladder") ? 55 : originalLevel;
+  if (entry === "peak") return playerLevel >= level;
   return playerLevel >= level && (originalOpen || !!entry && recovered);
 }
 
@@ -78,6 +80,7 @@ const rules = new Map<string, EntryRequirement>([
   ["treasure", { level: 10 }],
   ["daysrank", { level: DAYSRANK_LEVEL }],
   ["recordings", { level: 20 }], ["ladder", { level: 55 }], ["champion", { level: 8 }], ["weekly-champion", { level: 55 }],
+  ["peak", { level: 55 }], ["advanced-trials", { level: 55 }],
   ...festivalEntries.map(({ target, level }) => [target, { level }] as const),
 ]);
 

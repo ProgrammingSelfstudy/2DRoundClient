@@ -1,9 +1,8 @@
 import { Node } from "cc";
 import { attempt, type App } from "./app";
 import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
+import { defineBattleWindow } from "./battlewindow";
 import { hasFile, loadJson } from "./cdn";
-import { H, W } from "./design";
 import { dungeonPartners } from "./dungeondata";
 import { buildDungeonConfirm, buildDungeonRuleTip, buildDungeonSettlement } from "./dungeonresults";
 import { dungeonHero, dungeonRewards, dungeonRows, isDungeonHero, supportKey } from "./dungeonrules";
@@ -16,7 +15,6 @@ import { buildFormPanel, type Formation } from "./formpanel";
 import type { Hero } from "./herocell";
 import { loadInventoryArt } from "./inventorydialog";
 import type { Msg } from "./shared/proto/codec";
-import { blockInput } from "./ui";
 
 type Current = () => boolean;
 const TEAM_SLOTS = 6;
@@ -57,11 +55,7 @@ export function endlessFeature(app: App) {
   const confirm = windows.define("popup", buildDungeonConfirm, view => view.close());
   const rule = windows.define("tip", buildDungeonRuleTip, view => { view.root.active = false; });
   const form = windows.define("popup", parent => buildFormPanel(parent, app.toast, () => store.role.lev), view => view.close());
-  const battle = windows.define("popup", async parent => {
-    const scene = await buildBattleScene(parent, "battle", undefined, true);
-    blockInput(scene.root, W, H);
-    return scene;
-  }, scene => { scene.stop(); scene.show(false); });
+  const battle = defineBattleWindow(windows, { originalOnly: true });
   const buffs = windows.define("popup", async parent => buildEndlessBuffs(parent, await data(), await dungeonPartners(),
     id => resolveChoice?.(id), () => tap(async () => {
       if (!resolveChoice) return;
@@ -257,7 +251,7 @@ export function endlessFeature(app: App) {
   async function run(current: Current, start?: Msg) {
     const config = await data();
     if (!current()) return;
-    const frames = new Feed(session, [23900, 23910, 20027, 20002, 20004, 20006]);
+    const frames = Feed.forFight(session, 20006, 23900, 23910);
     const disconnect = session.onDisconnect(() => { resolveChoice?.(-1); confirm.hide(); });
     const destroyed = () => frames.close();
     windows.layer("popup").once(Node.EventType.NODE_DESTROYED, destroyed);

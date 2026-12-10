@@ -1,7 +1,7 @@
 """Regression probes against the supplied APK's real Spine fixtures.
 
 Run: python3 -m unittest discover -s pipeline/tests -p 'test_spine_recovery.py'
-ROUND_ASSETS can point at another copy of the sibling 2DRoundAssets directory.
+Set ROUND_ORIGINAL to base_decompiled, or ROUND_ASSETS to the legacy 2DRoundAssets directory.
 """
 import hashlib
 import json
@@ -13,13 +13,19 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from recover_skill_assets import TARGETS, FOLLOWUP_TARGETS, atlas_inventory, verify_skeleton
 from build_release import group_of, SPINE_BASE
+from original_assets import recovered_root
 from skel_to_json import convert, convert_json
 
 ASSETS = Path(os.environ.get("ROUND_ASSETS", Path(__file__).resolve().parents[2].parent / "2DRoundAssets"))
 PKG = ASSETS / "source/restored-source/outputs/apk-extracted/assets/HASH"
+if os.environ.get("ROUND_ORIGINAL"):
+    source = recovered_root(Path(os.environ["ROUND_ORIGINAL"]))
+    if source is None:
+        raise ValueError("ROUND_ORIGINAL must point to a recovered APK output directory")
+    PKG = source / "resources/by-hash/HASH"
 
 
-@unittest.skipUnless(PKG.is_dir(), "Original APK fixtures are external; set ROUND_ASSETS")
+@unittest.skipUnless(PKG.is_dir(), "Original APK fixtures are external; set ROUND_ORIGINAL or ROUND_ASSETS")
 class OriginalSpineRecovery(unittest.TestCase):
     def target(self, model):
         _, _, ext, filename, digest = next(row for row in TARGETS + FOLLOWUP_TARGETS if row[0] == model)

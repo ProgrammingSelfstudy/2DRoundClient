@@ -6,11 +6,11 @@ import type { Msg } from "../../mini/assets/scripts/shared/proto/codec.ts";
 import { hookOpening } from "../../mini/assets/scripts/hookplan.ts";
 import { cocosFixture, findActive } from "./fixtures/cocos.mjs";
 
-test("campaign consumes status ticks and removals in wire order before acknowledging the round", async () => {
+test("shared battle playback consumes status ticks and removals before acknowledging the round", async () => {
   const events: string[] = [];
   const listeners = new Map<number, (m: Msg) => void>();
   const result = { result: 1 };
-  const feed = new Feed({
+  const feed = Feed.forFight({
     on(cmd, fn) { listeners.set(cmd, fn); return () => listeners.delete(cmd); },
     onDisconnect: () => () => {},
     send(cmd) {
@@ -19,7 +19,7 @@ test("campaign consumes status ticks and removals in wire order before acknowled
       if (cmd === 20019) listeners.get(20004)!({ skill_plays: [{ order: 2 }], round_buff: [{ action_type: 2 }] });
       if (cmd === 20005) listeners.get(13016)!(result);
     },
-  }, [20002, 20004, 13016]);
+  }, 13016);
   const scene = {
     async start() {}, show() {}, round() {},
     async playRoundStart(plays: Msg[]) { events.push("start " + plays[0].order); },
@@ -33,6 +33,44 @@ test("campaign consumes status ticks and removals in wire order before acknowled
 });
 
 const releaseDir = process.env.BATTLE_BUFF_RELEASE || process.env.DUNGEON_RELEASE;
+test("embedded battles and replay windows share combatant positions and HP bars through a resize", {
+  skip: !releaseDir && "requires a local battle release and Creator",
+}, async context => {
+  const { cc, canvas, load, setVisibleHeight, settle } = await cocosFixture({ releaseDir, engineDir: process.env.COCOS_JS_DIR,
+    typescriptPath: process.env.COCOS_TYPESCRIPT });
+  const live = await load("battlescene").buildBattleScene(canvas) as BattleScene;
+  const windows = new (load("windows").Windows)(canvas);
+  const replay = await load("battlewindow").defineBattleWindow(windows, { originalOnly: true }).front() as BattleScene;
+  context.after(async () => { live.root.destroy(); windows.destroy(); await settle(); });
+  const opening = hookOpening({ partner_list: [{ pos: 9, bid: 70501, star: 5, hp: 200 }],
+    wave_list: [{ unit_list: [{ pos: 9, bid: 101011, hp: 200 }] }] });
+  await live.start({ ...opening, combat_type: 3 }, 10008);
+  await replay.start({ ...opening, combat_type: 7 }, 10009);
+  for (const scene of [live, replay]) scene.show(true);
+
+  const layout = (scene: BattleScene) => {
+    const field = scene.root.getChildByName("formation")!;
+    return [field.position.x, field.position.y, field.scale.x, ...[9, 18].map(pos => {
+      const fighter = findActive(scene.root, `fighter_${pos}`)!;
+      return [fighter.position.x, fighter.position.y];
+    })];
+  };
+  assert.deepEqual(layout(live), layout(replay));
+  const initial = layout(live);
+  setVisibleHeight(1420);
+  assert.notDeepEqual(layout(live), initial);
+  assert.deepEqual(layout(live), layout(replay));
+
+  for (const scene of [live, replay]) {
+    const enemy = findActive(scene.root, "fighter_18")!;
+    const fill = enemy.getChildByPath("bar/hp_fill")!.getComponent(cc.UITransform);
+    assert.equal(fill.width, 59);
+    await scene.playRoundStart([{ effect_play: [{ target: 18, hp: 70, hp_changed: 0, is_hit: 1 }] }]);
+    assert.equal(scene.health()[18], 70);
+    assert.ok(Math.abs(fill.width - 59 * 70 / 200) < .001);
+  }
+});
+
 test("poison follows the target's HP bar, groups matching icons and disappears on expiry or cleanse", {
   skip: !releaseDir && "requires a local battle release and Creator",
 }, async context => {
@@ -44,7 +82,7 @@ test("poison follows the target's HP bar, groups matching icons and disappears o
     return this.node.name.startsWith("fx_") ? { name } : findAnimation.call(this, name);
   };
   skeleton.setCompleteListener = function(listener: () => void) { this.complete = listener; };
-  const scene = await load("battlescene").buildBattleScene(canvas, "campaign", undefined, true);
+  const scene = await load("battlescene").buildBattleScene(canvas, "battle", undefined, true);
   context.after(async () => { scene.root.destroy(); await settle(); });
   const opening = hookOpening({ partner_list: [{ pos: 9, bid: 70501, star: 10, hp: 200, lev: 550, camp_type: 7 }],
     wave_list: [{ unit_list: [{ pos: 9, bid: 101011, hp: 200, lev: 20, camp_type: 1 }] }] });

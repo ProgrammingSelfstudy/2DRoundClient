@@ -11,6 +11,7 @@ export interface App {
   windows: Windows;
   log: OperationLog;
   query: URLSearchParams; // the page's own ?key=value, for the dev conveniences
+  openFeedback?(): void;
   toast(text: string): void;
   ensureConnected(): Promise<void>;
 }

@@ -179,6 +179,11 @@ export function socialFeature(app: App, main: MainPage, social: SocialSession, s
     }
     if (text && !chat.ready()?.root.activeInHierarchy) toast(text);
   });
+  // The other realm writes to the shared friend list through its own gateway.
+  const friendRefresh = setInterval(() => {
+    if (!document.hidden && friends.ready()?.root.activeInHierarchy) void social.refreshFriends().catch(() => {});
+  }, 5000);
+  main.root.once(Node.EventType.NODE_DESTROYED, () => clearInterval(friendRefresh));
   main.root.once(Node.EventType.NODE_DESTROYED, unfollow);
   main.root.once(Node.EventType.NODE_DESTROYED, watchPreferences(updateBadges));
   attempt(app, async () => {

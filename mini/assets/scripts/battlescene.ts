@@ -1,7 +1,5 @@
-// The battle scene, from the server's 20027 (who stands where) and 20004 (the attacks of a round): the stage's two background layers and
-// every fighter's Spine animations at its grid cell. The grid is the original's (SkillAct.Pos2GridLeft / Pos2GridRight; a cell is 1/80
-// of the design width and height, the role layer sits 300 above the bottom). How a skill is played (its animation, the run to the target and back, the
-// screen shake, hurt or not) is worked out by skillplan.ts from tables/skill_fx.json; this file carries it out. Skill effects and the elf come later.
+// All battle screens render the positions and starting HP in 20027, then play the
+// combat server's round events using the same field, hit-point bars and animations.
 import { Color, Director, Graphics, HorizontalTextAlignment, Label, Node, Rect, Size, Sprite, SpriteFrame, Tween, UIOpacity, UITransform, Vec3, VerticalTextAlignment, director, sp, tween, view } from "cc";
 import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { openingSkills, type BattlePresentation } from "./publishedskills";
@@ -10,7 +8,7 @@ import { piercingScene } from "./piercingstrike";
 import { BattleBuffBar, type BuffTable } from "./battlebuffs";
 import { battleHpBar, loadBattleHpArt } from "./battlehp";
 import { playSpine, preloadSpines, setModel, spineData, spineNode } from "./spine";
-import { W, H, ROLE_LAYER_Y, FAR_Y, GROUND_Y, CAMPAIGN_RANK_GAP, campaignCellY, campaignTerrain, hookFieldSize } from "./design";
+import { W, H, FAR_Y, GROUND_Y, BATTLE_RANK_GAP, battleCellY, battleTerrain } from "./design";
 import { GUILD_BOSS_COMBAT } from "./guildmodel";
 import { hookCast } from "./hookplan";
 import type { HeroSkills, SkillInfo } from "./skillcatalog";
@@ -22,7 +20,8 @@ import { applyMove, hitShiftOf, loadTune, speedOf } from "./skilltune";
 import type { Tune } from "./skilltune";
 import type { Msg } from "./shared/proto/codec";
 
-interface Models { p: { [bidStar: string]: string }; u: { [unit: string]: [string, number] } }
+export type BattleUnitModels = Record<string, [model: string, size: number]>;
+interface Models { p: { [bidStar: string]: string }; u: BattleUnitModels }
 interface Auras { p: Record<string, string>; u: Record<string, string>; s: Record<string, string>; fx: Record<string, number>; passives?: Record<string, string> }
 
 const OBJECT_PARTNER = 2, OBJECT_UNIT = 3; // BattleObjectType; the elf (5) and the hallows come later
@@ -76,23 +75,23 @@ interface Fighter {
   files: Map<string, Promise<sp.Skeleton | null>>;
 }
 
-export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" | "heroPreview" | "hook" | "campaign" = "battle", unitModels?: Models["u"],
+export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" | "heroPreview" | "hook" = "battle", unitModels?: BattleUnitModels,
   originalOnly = false): Promise<BattleScene> {
   const preview = mode === "preview" || mode === "heroPreview";
   const hook = mode === "hook";
-  const campaign = mode === "campaign";
-  const campaignField = campaign || preview;
-  const [, models, fx, fxRes, buffTable, skillNames, hpArt, auras, catalog] = await Promise.all([
+  const [, models, fx, fxRes, baseBuffTable, skillNames, hpArt, auras, catalog] = await Promise.all([
     loadTune(() => loadJson<Tune>("tables/skill_tune.json")),
     loadJson<Models>("tables/battle_models.json"),
     loadJson<Fx>("tables/skill_fx.json"),
     loadJson<FxRes>("tables/skill_fx_res.json").catch(() => null), // a release without the effect table plays no skill effects
     loadJson<BuffTable>("tables/buffs.json"),
     loadJson<SkillInfo>("tables/hero_skill_info.json").catch(() => null),
-    campaign || (mode === "heroPreview" && hasFile("ui/battle/battle.json")) ? loadBattleHpArt() : undefined,
+    mode !== "preview" && hasFile("ui/battle/battle.json") && hasFile("ui/common/common.json")
+      ? loadBattleHpArt().catch(() => undefined) : undefined,
     !preview && hasFile("tables/battle_auras.json") ? loadJson<Auras>("tables/battle_auras.json") : undefined,
     hasFile("tables/hero_skills.json") ? loadJson<HeroSkills>("tables/hero_skills.json").catch(() => undefined) : undefined,
   ]);
+  let buffTable = baseBuffTable;
   const root = new Node("battle_scene");
   root.layer = canvas.layer;
   const rt = root.addComponent(UITransform);
@@ -116,30 +115,26 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     floor.rect(0, 0, W, 170);
     floor.fill();
   }
-  const scenery = campaignField ? layer("campaign_scenery", 0, 0) : root;
+  const scenery = layer("battle_scenery", 0, 0);
   const single = layer("single_background", 0, 0);
   const far = layer("far", 0, FAR_Y, scenery), ground = layer("ground", 0, GROUND_Y, scenery), blackLayer = layer("black", 0, 0);
-  const field = hook || campaignField ? layer("formation", 0, 0) : root;
-  if (hook || campaignField) {
-    // Fit the portrait battlefield inside the visible screen. Both teams and their
-    // effects share this transform, including when the screen resizes during a move.
-    const fit = () => {
-      const { width, height } = view.getVisibleSize();
-      const terrain = campaignField ? campaignTerrain(width, height) : undefined;
-      const { scale, ground } = terrain ?? hookFieldSize(width, height);
-      field.setScale(scale, scale, 1);
-      field.setPosition((W - W * scale) / 2, (H - height) / 2 + ground, 0);
-      if (terrain) {
-        scenery.setScale(terrain.cover, terrain.cover, 1);
-        scenery.setPosition(W * (1 - terrain.cover) / 2, (H - height) / 2 + terrain.base, 0);
-      }
-    };
-    fit();
-    view.on("design-resolution-changed", fit);
-    root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
-  }
-  const baseline = hook || campaignField ? 0 : ROLE_LAYER_Y;
-  const fxBelow = layer("fx_below", 0, baseline, field), roles = layer("roles", 0, baseline, field), fxAbove = layer("fx_above", 0, baseline, field);
+  const field = layer("formation", 0, 0);
+  // Both sides and their skill effects keep the same ground line when the viewport changes.
+  const fit = () => {
+    const { width, height } = view.getVisibleSize();
+    const terrain = battleTerrain(width, height);
+    field.setScale(terrain.scale, terrain.scale, 1);
+    field.setPosition(W * (1 - terrain.scale) / 2, (H - height) / 2 + terrain.ground, 0);
+    scenery.setScale(terrain.cover, terrain.cover, 1);
+    scenery.setPosition(W * (1 - terrain.cover) / 2, (H - height) / 2 + terrain.base, 0);
+    const cover = Math.max(1, height / H);
+    single.setPosition(W * (1 - cover) / 2, H * (1 - cover) / 2, 0);
+    single.setScale(cover, cover, 1);
+  };
+  fit();
+  view.on("design-resolution-changed", fit);
+  root.once(Node.EventType.NODE_DESTROYED, () => view.off("design-resolution-changed", fit));
+  const fxBelow = layer("fx_below", 0, 0, field), roles = layer("roles", 0, 0, field), fxAbove = layer("fx_above", 0, 0, field);
   // the effect layers sit as high as the role layer (battle_scene_view.lua: effect_layer_1 and _2 at map_init_y), so a scene effect's place is
   // counted from the fighters' ground line, not from the bottom of the screen
   // the darkening of a big skill (BattleSceneNewView.setBlack: a black layer over the map, under the fighters, fading in over 0.2 s)
@@ -158,7 +153,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
   let cinematic: AbortController | undefined;
   const fighters = new Map<number, Fighter>();
   const statusEffects = new BattleStatusEffects();
-  const layers = { above: fxAbove, below: fxBelow, rankGap: campaignField ? CAMPAIGN_RANK_GAP : undefined };
+  const layers = { above: fxAbove, below: fxBelow, rankGap: BATTLE_RANK_GAP };
   const spot = (f: Fighter): FxSpot => ({ root: f.root, above: f.above, below: f.below, side: f.side,
     height: 120 * f.body.scale.y, row: f.row, timeScale: preview ? 1.2 : 1 });
   root.once(Node.EventType.NODE_DESTROYED, () => { token++; cinematic?.abort(); statusEffects.clear(); });
@@ -386,12 +381,12 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     if (restorePose && !f.dead && f.seq === mine) await perform(f, "stand2", true); // a hurt that ends late must not cut off the attack that began after it
   };
 
-  // a fighter whose model the release does not carry stands as a disc with its name, so the fight can still be followed
+  // Older recordings can contain heroes whose full models are missing from this release.
   const placeholder = (f: Fighter, name: string) => {
-    if (originalOnly) return;
+    f.ph = true;
     const headPath = `icons/head/${f.bid}.webp`;
-    if (preview && f.type === OBJECT_PARTNER && hasFile(headPath)) {
-      const head = new Node("preview_portrait");
+    if (f.type === OBJECT_PARTNER && hasFile(headPath)) {
+      const head = new Node("fighter_portrait");
       head.layer = root.layer;
       head.addComponent(UITransform).setContentSize(104, 104);
       head.setPosition(0, 60, 0);
@@ -399,23 +394,9 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
       picture.sizeMode = Sprite.SizeMode.CUSTOM;
       f.body.addChild(head);
       void spriteFrame(headPath).then(frame => { if (head.isValid) picture.spriteFrame = frame; }, () => {});
-      f.ph = true;
       return;
     }
-    const g = new Node("placeholder");
-    g.layer = root.layer;
-    g.addComponent(UITransform);
-    const gr = g.addComponent(Graphics);
-    gr.fillColor = f.group === 1 ? new Color(70, 140, 220, 255) : new Color(200, 70, 60, 255);
-    gr.circle(0, 60, 55);
-    gr.fill();
-    gr.strokeColor = new Color(255, 255, 255, 255);
-    gr.lineWidth = 3;
-    gr.circle(0, 60, 55);
-    gr.stroke();
-    f.body.addChild(g);
-    f.ph = true;
-    text(f.root, name, 24, new Color(255, 255, 255, 255), 0, 60); // on the position node, which is not flipped
+    text(f.root, name, 24, Color.WHITE, 0, 60);
   };
 
   const float = (f: Fighter, str: string, color: Color, big: boolean) => {
@@ -488,7 +469,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     statusCaption(f, name, polarity);
   };
 
-  const cellPos = (c: Cell) => new Vec3(c[0] * W / 80, campaignField ? campaignCellY(c[1]) : c[1] * H / 80, 0);
+  const cellPos = (c: Cell) => new Vec3(c[0] * W / 80, battleCellY(c[1]), 0);
 
   // the fighter runs to a cell: the original's moveTo / moveBack, an exponential ease out that starts after a delay
   const motions = new Map<Fighter, Set<{ done: Promise<void>; cancel(): void }>>();
@@ -805,7 +786,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
       const current = publication ?? openingSkills(opening);
       if (mine !== token) return;
       overrides = current;
-      Object.assign(buffTable, current.buffs);
+      buffTable = Object.keys(current.buffs).length ? { ...baseBuffTable, ...current.buffs } : baseBuffTable;
       statusEffects.clear();
       cancelFlights();
       if (preview) clearPreview();
@@ -823,37 +804,33 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
       single.active = hasFile(backdrop);
       far.active = ground.active = !single.active;
       if (single.active) {
-        const scale = Math.max(1, view.getVisibleSize().height / H);
-        single.setPosition(W * (1 - scale) / 2, H * (1 - scale) / 2);
-        single.setScale(scale, scale, 1);
         await picture(single, backdrop);
       } else {
-        const fieldArt = `bg/battle/${mapId}/campaign_ground.webp`;
-        const authored = campaignField && hasFile(fieldArt);
-        const terrain = authored ? fieldArt : `bg/battle/${mapId}/map_bg.webp`;
-        await Promise.all([picture(far, `bg/battle/${mapId}/m_bg.webp`), picture(ground, terrain, campaignField && mapId === 10008 && !authored)]);
+        await Promise.all([
+          picture(far, `bg/battle/${mapId}/m_bg.webp`),
+          picture(ground, `bg/battle/${mapId}/map_bg.webp`, mapId === 10008),
+        ]);
       }
       if (mine !== token) return;
       guildDamage.active = false;
       if (mode === "battle" && Number(opening.combat_type) === GUILD_BOSS_COMBAT) await showGuildDamage();
       if (mine !== token) return;
       const poses: Promise<void>[] = [];
-      const objects = opening.objects as Msg[];
-      const tower = Number(opening.combat_type) === 7;
+      const objects = (opening.objects ?? []) as Msg[];
       for (const o of objects) {
         const pos = Number(o.pos);
         const type = Number(o.object_type), group = Number(o.group), bid = Number(o.object_bid);
-        if (type === 5 && (tower || !(o.skills as Msg[] | undefined)?.length) &&
+        if (type === 5 && !(o.skills as Msg[] | undefined)?.length &&
             !(o.sprites as Msg[] | undefined)?.some(sprite => Number(sprite.item_bid) > 0)) continue;
         const slot = battleCell(pos);
         if (!slot) continue;
         const outerColumn = group === 1 ? 8 : 72;
-        const home: Cell = campaignField ? [outerColumn + (slot[0] - outerColumn) * 1.2, slot[1]] : slot;
+        const home: Cell = [outerColumn + (slot[0] - outerColumn) * 1.2, slot[1]];
         const gy = home[1];
         const unit = type === OBJECT_UNIT ? unitModels?.[bid] ?? models.u[bid] : undefined;
         const model = type === OBJECT_PARTNER ? models.p[`${bid}_${o.star}`] : unit?.[0];
         const unitSize = (unit?.[1] ?? 1000) / 1000;
-        const size = unitSize * (mode !== "battle" ? (fx.ms?.[model ?? ""] ?? 1000) / 1000 : 1);
+        const size = unitSize * (fx.ms?.[model ?? ""] ?? 1000) / 1000;
         const fr = new Node(`fighter_${o.pos}`);
         fr.layer = root.layer;
         fr.addComponent(UITransform);
@@ -887,12 +864,11 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
           fr.addChild(barNode);
           if (current.trainingPreview) text(barNode, pos + "号位", 19, Color.WHITE, 0, 33);
           vitals = { hp: Number(o.hp), hpMax: Math.max(1, Number(o.hp_max)),
-            bar: hpArt || originalOnly ? undefined : barNode.addComponent(Graphics),
+            bar: hpArt ? undefined : barNode.addComponent(Graphics),
             updateHp: hpArt ? battleHpBar(barNode, o, hpArt) : undefined,
             buffs: new BattleBuffBar(barNode, buffTable) };
-          // SpineRenderer.setupUI only creates enemy HP UI in the normal (idle) battle.
-          // Keep local vitals for hits/deaths; hiding the UI must not skip combat state updates.
-          if ((hook && group === 1) || (campaign && type !== OBJECT_PARTNER && type !== OBJECT_UNIT)) barNode.active = false;
+          // Devices and other battle objects still receive events, but only combatants have a visible bar.
+          if ((hook && group === 1) || (type !== OBJECT_PARTNER && type !== OBJECT_UNIT)) barNode.active = false;
         }
         const f: Fighter = { group, type, bid, name: String(o.object_name || bid), skin, model: model ?? "", ph: false, seq: 0, zOrder: battleZOrder(pos), home, side: group === 1 ? 1 : -1, row: Math.max(1, Math.min(3, Math.round((gy - 9) / 6))), root: fr, body, above, below, vitals, dead: false, files: new Map() };
         if (vitals) drawBar(f, vitals);
@@ -900,13 +876,13 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         roles.addChild(fr);
         if (current.trainingPreview && vitals && vitals.hp === 0) { f.dead = true; markDefeated(f, pos); continue; }
         if (!model) placeholder(f, String(o.object_name || bid));
-        else if (hook || campaignField) {
+        else {
           poses.push((async () => {
             const found = await skeletonFor(f, "stand2");
             if (mine !== token) return;
             if (!found) placeholder(f, String(o.object_name || bid));
             else {
-              if (campaignField && vitals) {
+              if (vitals) {
                 const bounds = found.s.node.getComponent(UITransform)!;
                 const barY = Math.max(130, (1 - bounds.anchorY) * bounds.height * size + 10);
                 fr.getChildByName("bar")!.setPosition(0, barY, 0);
@@ -917,11 +893,6 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
               } else await perform(f, "stand2", true);
             }
           })());
-        }
-        else {
-          // a model the release does not carry (its stand file will not load) is replaced by the placeholder
-          void skeletonFor(f, "stand2").then(found => { if (!found && mine === token && !f.dead) placeholder(f, String(o.object_name || bid)); });
-          void perform(f, "stand2", true);
         }
       }
       sortRoles();
@@ -1065,7 +1036,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
             : cellPos(battleCell(actor.side === 1 ? 14 : 5)!);
           const fieldShot = piercingScene(root, roles, aim, actor.side, playback.signal);
           try {
-            await playPiercingPreview(playback.signal, fieldShot.draw, seconds => {
+            await playPiercingPreview(canvas, playback.signal, fieldShot.draw, seconds => {
               info.hits.push(seconds);
               info.landed.push(seconds);
               // Apply the original report once, including shields, healing and passive packets at the cue.

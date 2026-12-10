@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { enterGame, httpLogin, httpRegister, LoginRejectedError } from "../src/login.ts";
+import { enterGame, httpLogin, httpRegister, LoginRejectedError, serverList } from "../src/login.ts";
 import type { Msg } from "../src/proto/codec.ts";
 import type { Session } from "../src/session.ts";
 
@@ -68,6 +68,24 @@ test("rejoin authenticates on the configured gateway and enters exactly the save
   assert.equal(args.find(a => a.key === "token")?.val, "saved");
   assert.equal(args.find(a => a.key === "enter_srv_id")?.val, target.srv_id);
   assert.deepEqual(commands[1], { cmd: 10193, msg: target, response: 10193 });
+});
+
+test("a selected realm uses its advertised WebSocket and opens a role there", async t => {
+  const secondary = "ws://127.0.0.1:18804/ws";
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(
+    `{code=200,data={server_list={{srv_id="symlf_1",name="一区",ip="127.0.0.1",port=18800,is_maintain=false},
+      {srv_id="symlf_2",name="二区",ip="127.0.0.1",port=18803,ws_url="${secondary}",is_maintain=false}}}}`
+  ));
+  const [, realm] = await serverList("");
+  assert.equal(realm.ws_url, secondary);
+  const { session, urls, commands } = gateway({ code: 1, roles: [{ ...target, name: "二区玩家" }] });
+  const result = await enterGame(session, realm.ws_url!, "testh5", "", noStep, "saved", undefined, realm.srv_id);
+  assert.equal(result.srv_id, "symlf_2");
+  assert.deepEqual(urls, [secondary]);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(commands.map(m => m.cmd), [1164, 10192]);
+  const args = commands[0].msg.args as Msg[];
+  assert.equal(args.find(a => a.key === "enter_srv_id")?.val, realm.srv_id);
 });
 
 test("a missing original role cannot enter another role or create one", async () => {

@@ -52,6 +52,7 @@ export function profileSettings(app: App, alive: () => boolean) {
       const button = node(key + "_btn");
       dungeonText(button.getChildByName("label")!, ["退出游戏", "切换账号", "Bug反馈", "礼包兑换"][index], 110);
       if (key === "exchange") profileTap(button, () => attempt(app, openRedeem));
+      else if (key === "contact" && app.openFeedback) profileTap(button, app.openFeedback);
       else unavailableControl(button, app.toast);
     });
     profileTap(node("close_btn"), close);

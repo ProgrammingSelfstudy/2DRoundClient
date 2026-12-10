@@ -31,7 +31,8 @@ test("recovered competition icons use their original levels and the 55-level lad
   assert.equal(competitiveIconOpen(24, 55, 990, false, true), true);
   assert.equal(competitiveIconOpen(16, 55, 55, false, true), true);
   assert.equal(competitiveIconOpen(16, 55, 55, false, false), false);
-  assert.equal(competitiveIconOpen(26, 55, 55, false, true), false);
+  assert.equal(competitiveIconOpen(26, 54, 115, false, true), false);
+  assert.equal(competitiveIconOpen(26, 55, 115, false, true), true);
 });
 
 test("recordings send the original filters, keep reported pagination and handle public actions", async () => {

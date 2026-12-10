@@ -1,9 +1,7 @@
 import type { App } from "./app";
 import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
-import { H, W } from "./design";
+import { defineBattleWindow } from "./battlewindow";
 import { dungeonArt } from "./dungeondata";
-import { blockInput } from "./ui";
 import type { Msg } from "./shared/proto/codec";
 
 export const STONE_COMBAT = 14;
@@ -11,16 +9,12 @@ export const EXPEDITION_COMBAT = 21;
 
 export function dungeonBattle(app: App) {
   const { session, windows } = app;
-  const battle = windows.define("popup", async parent => {
-    const scene = await buildBattleScene(parent, "battle", (await dungeonArt()).units);
-    blockInput(scene.root, W, H);
-    return scene;
-  }, scene => { scene.stop(); scene.show(false); });
+  const battle = defineBattleWindow(windows, { units: async () => (await dungeonArt()).units });
 
   async function play(command: number, body: Msg, combat: number, current: () => boolean) {
     const [scene, art] = await Promise.all([battle.front(), dungeonArt()]);
     if (!current()) throw new Error("副本已关闭");
-    const feed = new Feed(session, [20027, 20002, 20004, 20006]);
+    const feed = Feed.forFight(session, 20006);
     let accepted = false;
     function verify(result: Msg) {
       if (Number(result.combat_type) !== combat) throw new Error("副本战斗结算未能读取");

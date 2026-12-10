@@ -1,9 +1,8 @@
 import { Node, type EventTouch } from "cc";
 import { attempt, type App } from "./app";
 import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
+import { defineBattleWindow } from "./battlewindow";
 import { hasFile } from "./cdn";
-import { H, W } from "./design";
 import { dungeonPartners } from "./dungeondata";
 import { buildDungeonConfirm, buildDungeonGains, buildDungeonRuleTip, buildDungeonSettlement } from "./dungeonresults";
 import { dungeonRewards, dungeonRows, type DungeonReward } from "./dungeonrules";
@@ -23,7 +22,6 @@ import {
 } from "./planesafkwindows";
 import type { Msg } from "./shared/proto/codec";
 import { buildTowerStatistics } from "./startowerstatistics";
-import { blockInput } from "./ui";
 
 type Current = () => boolean;
 type TileVisit = { floor: number; tile: PlaneTile };
@@ -86,11 +84,7 @@ export function planesAfkFeature(app: App, onClose: () => void) {
     window.root.name = "planesafk_statistics";
     return window;
   }, window => window.close());
-  const battle = windows.define("popup", async parent => {
-    const scene = await buildBattleScene(parent, "battle", undefined, true);
-    blockInput(scene.root, W, H);
-    return scene;
-  }, scene => { scene.stop(); scene.show(false); });
+  const battle = defineBattleWindow(windows, { originalOnly: true });
 
   function paint(active: Visit) {
     const view = page.ready();
@@ -424,7 +418,7 @@ export function planesAfkFeature(app: App, onClose: () => void) {
 
   async function fight(active: Visit, target: TileVisit, team: PlaneTeam, current: Current) {
     removeDialog();
-    const feed = new Feed(session, [20027, 20002, 20004, 28608]);
+    const feed = Feed.forFight(session, 28608);
     activeFeed = feed;
     fighting = true;
     try {

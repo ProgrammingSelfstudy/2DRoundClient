@@ -1,5 +1,9 @@
 // The same training controls drive a draft sent by the admin and a published hero skill in the game.
-import { fileUrl, hasFile } from "./cdn";
+import { Node, UITransform } from "cc";
+import { hasFile } from "./cdn";
+import { canvasButton, canvasChoice, canvasColors, canvasModal, canvasPanel, canvasRows, canvasScroll, canvasText } from "./canvasui";
+import { H, W } from "./design";
+import { uiImage, uiNode } from "./moduleui";
 import { castTargetsLabel } from "./skillreport";
 import type { CasterStats, PassiveTrace, SkillReport } from "./skillreport";
 
@@ -41,49 +45,41 @@ const attrs: Record<string, string> = {
 };
 const fmt = (n: number) => n.toLocaleString("zh-CN");
 
-export function skillTrainer(skills: TrainingSkill[], initial: number, actions: Actions, palette: boolean) {
-  const root = document.createElement("section");
-  root.className = "skill-training" + (palette ? " standalone" : "");
-  root.setAttribute("aria-label", "技能训练场");
-  root.innerHTML = `<style>
-.skill-training{position:fixed;z-index:5;top:20%;left:50%;transform:translateX(-50%);width:min(calc(100% - 16px),520px,55vh);font:14px/1.4 system-ui,sans-serif;color:#fff2de;pointer-events:none;font-variant-numeric:tabular-nums;text-align:left}
-.skill-training.standalone{top:max(8px,env(safe-area-inset-top));}
-.skill-training details,.skill-training .palette{pointer-events:auto;background:#34251df5;border:1px solid #bb965d;border-radius:6px;padding:7px 10px;box-sizing:border-box}
-.skill-training summary{display:list-item;cursor:pointer;color:#ffe0a1;font-weight:650;min-height:26px;line-height:26px}
-.skill-training .inputs{display:flex;flex-wrap:wrap;gap:8px;padding:6px 0;align-items:end}
-.skill-training label{display:grid;gap:2px;font-size:12px}.skill-training select,.skill-training button{color:#fff2de;background:#50392a;border:1px solid #ad8c60;border-radius:4px;min-height:36px;padding:3px 6px;font:inherit;touch-action:manipulation}
-.skill-training button:disabled,.skill-training select:disabled{opacity:.62}.skill-training output{display:block;color:#ffe6bb;font-size:13px;overflow-wrap:anywhere}
-.skill-training .palette{position:fixed;top:calc(100dvh - 90px - env(safe-area-inset-bottom,0px));left:0;right:0;display:flex;gap:5px;overflow-x:auto;padding:6px}
-.skill-training .palette button{flex:1 0 54px;max-width:130px;display:grid;justify-items:center;align-content:center;font-size:12px;line-height:1.2;min-height:59px}
-.skill-training .palette button[aria-pressed=true]{border-color:#ffe0a1;background:#765132}.skill-training img{width:28px;height:28px;object-fit:contain}
-.skill-training :focus-visible{outline:2px solid #ffe0a1;outline-offset:2px}
-.skill-training .caster{display:flex;flex-wrap:wrap;gap:2px 14px;padding:7px 10px;background:#34251df5;border:1px solid #bb965d;border-radius:6px;color:#fff2de;font-size:13px;font-weight:600}
-.skill-training .note{white-space:pre-line;max-height:15vh;overflow:auto;font-size:13px;color:#ffdb94;margin:4px 0 0}.skill-training .note:empty,.skill-training .caster:empty{display:none}
-.skill-training .caster-line{display:flex;align-items:stretch}.skill-training .caster{flex:1}.skill-training .last-report{pointer-events:auto;white-space:nowrap;font-size:13px}
-.skill-training details[open]{max-height:45dvh;overflow:auto;overscroll-behavior:contain}.skill-training .conditions{margin-top:5px}.skill-training .conditions[open]{max-height:none;overflow:visible}
-.skill-training .trace{margin-top:5px;border-top:1px solid #796045;padding:5px 0 0}.skill-training .trace:empty{display:none}.skill-training .trace p{margin:3px 0;line-height:1.4;overflow-wrap:anywhere}.skill-training .trace b{color:#ffe0a1}.skill-training .trace .entry{display:block;padding-bottom:4px}
-.skill-training .trace small{display:block;font-size:12px;color:#e0ccb1}.skill-training .trace .applied{color:#ffe8ab}.skill-training .trace .pending{color:#d8c9b9}.skill-training .trace .comparison{margin-top:4px;color:#ffe5b3}.skill-training select.history{width:100%;font-weight:600;min-height:32px}
-</style><div class="caster-line"><div class="caster" aria-label="施法者属性" aria-live="polite"></div><button class="team-entry" type="button">组队试战</button><button class="last-report" type="button" hidden>伤害统计</button></div><details><summary>训练设置</summary><div class="inputs">
-<label>攻击人数<select name="targetCount"></select></label><label>施法者属性<select name="attribute"></select></label>
-<label>属性加成<select name="bonus"></select></label><button type="button" class="reset">重置战场</button></div>
-<output aria-live="polite"></output><div class="note" role="status"></div>
-<div class="trace" aria-label="被动结算记录" aria-live="polite"></div>
-<details class="conditions"><summary>测试触发条件</summary><div class="inputs">
-<label>战斗事件<select name="event"></select></label><label>减伤前伤害<select name="strength"></select></label>
-<button type="button" class="simulate">执行事件</button></div><div class="inputs">
-<label>敌方状态<select name="condition"></select></label><label>敌方职业<select name="career"></select></label>
-<label>敌方防御<select name="armor"></select></label><label>队友阵营<select name="camp"></select></label></div></details></details>`;
-  const details = root.querySelector("details")!,
-    summary = root.querySelector("summary")!,
-    output = root.querySelector("output")!;
-  const target = root.querySelector<HTMLSelectElement>("[name=targetCount]")!,
-    attr = root.querySelector<HTMLSelectElement>("[name=attribute]")!,
-    bonus = root.querySelector<HTMLSelectElement>("[name=bonus]")!;
-  const choose = (key: string, choices: [string, string][]) => {
-    const el = root.querySelector<HTMLSelectElement>('[name="' + key + '"]')!;
-    choices.forEach(([id, label]) => el.add(new Option(label, id)));
-    return el;
+export function skillTrainer(parent: Node, skills: TrainingSkill[], initial: number, actions: Actions, palette: boolean) {
+  const root = uiNode(parent, "skill_training", 0, 0, W, H);
+  const top = canvasPanel(root, "training_header", 658, 142, 0, H / 2 - (palette ? 83 : 252));
+  const settings = canvasModal(root, "training_settings", 650, 900);
+  const { panel } = settings;
+  canvasText(panel, "heading", "训练设置", -53, 399, 478, 56, 32);
+  canvasButton(panel, "close", "返回", 247, 399, 96, 52, () => settings.show(false));
+  const summary = canvasText(top, "battle_status", "", 0, -52, 616, 36, 22, canvasColors.muted);
+  const output = canvasText(panel, "estimate", "", 0, 183, 602, 86, 25, canvasColors.muted);
+  const caster = canvasText(top, "caster", "", 0, -15, 616, 46, 23);
+  const note = canvasText(panel, "note", "", 0, 128, 602, 38, 22, canvasColors.accent);
+  const stats = canvasButton(top, "settings", "训练设置", -216, 36, 186, 52, () => settings.show(true));
+  const teamButton = canvasButton(top, "team", "组队试战", 30, 36, 158, 52, () => actions.openTeam?.());
+  const reportButton = canvasButton(top, "report", "上次战报", 230, 36, 154, 52, actions.openReport);
+  teamButton.node.active = !!actions.openTeam;
+  reportButton.node.active = false;
+  const trace = canvasScroll(panel, "passive_history", 0, -322, 602, 220);
+  const pickHistory = canvasChoice(panel, root, "history_round", "被动结算记录", 0, -164, 596, 53,
+    value => renderTrace(Number(value)));
+  pickHistory.node.active = false;
+  const positions: Record<string, [string, number, number]> = {
+    target: ["攻击人数", -152, 324], attr: ["施法者属性", 152, 324], bonus: ["属性加成", -152, 259],
+    event: ["战斗事件", -152, 70], strength: ["减伤前伤害", 152, 70],
+    condition: ["敌方状态", -152, 9], career: ["敌方职业", 152, 9],
+    camp: ["我方阵营", -152, -52], armor: ["敌方防御", 152, -52],
   };
+  const choose = (key: string, choices: [string, string][], update = true) => {
+    const [caption, x, y] = positions[key];
+    const picker = canvasChoice(panel, root, key, caption, x, y, 286, 54, () => { if (update) refresh(); });
+    picker.setChoices(choices.map(([value, label]) => ({ value, label })));
+    return picker;
+  };
+  const target = choose("target", [["0", "技能默认"], ...Array.from({ length: 9 }, (_, index): [string, string] => [String(index + 1), (index + 1) + " 人"])]);
+  const attr = choose("attr", Object.entries(attrs));
+  const bonus = choose("bonus", [0, 10, 25, 50, 100, 200, 500, 1000].map(value => [String(value), "+" + value + "%"]));
   const event = choose("event", [
     ["round", "下一回合"],
     ["incoming", "敌方攻击我"],
@@ -100,7 +96,7 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
     ["foeDot", "敌方受到出血伤害"],
     ["healAlly", "我方施放治疗"],
     ["heroCrit", "我方打出暴击"],
-  ]);
+  ], false);
   const strength = choose("strength", [
     ["30", "生命上限的 30%"],
     ["10", "10%"],
@@ -108,7 +104,7 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
     ["75", "75%"],
     ["100", "100%"],
     ["200", "200%"],
-  ]);
+  ], false);
   const condition = choose("condition", [
     ["", "无预设"],
     ...[
@@ -148,16 +144,10 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
     ["5", "五皇团"],
     ["7", "传奇"],
   ]);
-  const trace = root.querySelector<HTMLElement>(".trace")!;
   const history: { round: number; action: string; passives: PassiveTrace[] }[] = [];
   let hasActed = false;
   let snapshot = "";
   let round = 1;
-  target.add(new Option("技能默认", "0"));
-  for (let i = 1; i <= 9; i++) target.add(new Option(i + " 人", String(i)));
-  for (const [key, name] of Object.entries(attrs)) attr.add(new Option(name, key));
-  for (const value of [0, 10, 25, 50, 100, 200, 500, 1000]) bonus.add(new Option("+" + value + "%", String(value)));
-  document.body.appendChild(root);
   let selected =
     skills.find((s) => s.id === initial && !s.passive)?.id ?? skills.find((s) => !s.passive)?.id ?? initial;
   let busy = false,
@@ -165,13 +155,11 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
     version = 0,
     casterMaxHp = 0;
   let passives: number[] = [];
-  const caster = root.querySelector<HTMLElement>(".caster")!,
-    note = root.querySelector<HTMLElement>(".note")!;
-  const teamButton = root.querySelector<HTMLButtonElement>(".team-entry")!;
-  teamButton.hidden = !actions.openTeam;
-  teamButton.onclick = () => { if (!busy) actions.openTeam?.(); };
-  const reportButton = root.querySelector<HTMLButtonElement>(".last-report")!;
-  reportButton.onclick = actions.openReport;
+  const paletteButtons: { control: ReturnType<typeof canvasButton>; skill: TrainingSkill }[] = [];
+  const simulate = canvasButton(panel, "simulate", "执行事件", -152, -108, 286, 50,
+    () => { void cast(selected, event.value); });
+  const reset = canvasButton(panel, "reset", "重置战场", 152, 259, 286, 54, () => { void resetBattle(); });
+  const editable = [stats, teamButton, reportButton, target, attr, bonus, condition, career, camp, armor, event, strength, simulate, reset];
   let health: Record<number, number> = {};
   let cached: { key: string; report: Promise<SkillReport | null> } | undefined;
   const options = (eventName = "cast"): TrainingOptions => ({
@@ -211,28 +199,22 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
       "速度 " + fmt(c.speed),
     ];
     if (c.damageBonus) values.push("伤害加成 +" + c.damageBonus + "%");
-    caster.replaceChildren(
-      ...values.map((value) => {
-        const el = document.createElement("span");
-        el.textContent = value;
-        return el;
-      }),
-    );
+    caster.string = values.join("  ·  ");
   }
   function showEstimate(r: SkillReport | null) {
     showCaster(r?.caster);
     if (!r?.statistics) {
-      output.textContent = "暂无数值战报";
+      output.string = "暂无数值战报";
       return;
     }
     const stat = r.attribute,
       s = r.statistics;
     const enemies = s.rows.filter((row) => row.pos >= 10);
     if (enemies.length && enemies.every((row) => row.before === 0)) {
-      output.textContent = "敌方已全部阵亡，可重置战场。";
+      output.string = "敌方已全部阵亡，可重置战场。";
       return;
     }
-    output.textContent =
+    output.string =
       (stat && stat.before !== stat.after
         ? attrs[stat.key] + " " + fmt(stat.before) + " → " + fmt(stat.after) + " · "
         : "") +
@@ -248,28 +230,25 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
   }
   function refresh() {
     const v = ++version;
-    output.textContent = "正在试算…";
+    output.string = "正在试算…";
     void get(selected).then(
       (r) => {
         if (!disposed && v === version) showEstimate(r);
       },
       () => {
-        if (!disposed && v === version) output.textContent = "试算失败，点技能可重试";
+        if (!disposed && v === version) output.string = "试算失败，点技能可重试";
       },
     );
   }
   function setBusy(value: boolean) {
     busy = value;
-    for (const el of Array.from(root.querySelectorAll<HTMLButtonElement | HTMLSelectElement>("button,select")))
-      el.disabled = value;
+    for (const control of editable) control.button.interactable = !value;
+    for (const { control } of paletteButtons) control.button.interactable = !value;
   }
   function markSkills() {
-    for (const el of Array.from(root.querySelectorAll<HTMLButtonElement>("[data-skill]"))) {
-      const id = Number(el.dataset.skill);
-      el.setAttribute(
-        "aria-pressed",
-        String(skills.find((s) => s.id === id)?.passive ? passives.includes(id) : selected === id),
-      );
+    for (const { control, skill } of paletteButtons) {
+      const active = skill.passive ? passives.includes(skill.id) : selected === skill.id;
+      control.label.color = active ? canvasColors.accent : canvasColors.ink;
     }
   }
   const changes = (p: PassiveTrace) => {
@@ -328,48 +307,28 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
     renderTrace(0);
   }
   function renderTrace(index: number) {
-    trace.replaceChildren();
+    pickHistory.node.active = history.length > 0;
+    pickHistory.setChoices(history.map((item, i) => ({
+      value: String(i), label: (i === 0 ? "最近 · " : "") + "第 " + item.round + " 回合 · " + item.action,
+    })), String(index));
     const item = history[index];
-    if (!item) return;
-    const title = document.createElement("b");
-    if (history.length === 1) {
-      title.textContent = "第 " + item.round + " 回合 · " + item.action;
-      trace.appendChild(title);
-    } else {
-      const replay = document.createElement("select");
-      replay.className = "history";
-      replay.setAttribute("aria-label", "被动结算记录");
-      history.forEach((h, i) =>
-        replay.add(new Option((i === 0 ? "最近 · " : "") + "第 " + h.round + " 回合 · " + h.action, String(i))),
-      );
-      replay.value = String(index);
-      replay.onchange = () => renderTrace(Number(replay.value));
-      trace.appendChild(replay);
+    if (!item) {
+      trace.clear();
+      trace.resize(0);
+      return;
     }
-    for (const p of item.passives) {
-      const el = document.createElement("div");
-      el.className = "entry";
-      const title = document.createElement("p");
-      title.className = p.triggered ? "applied" : "pending";
-      title.textContent = p.name + " · " + (p.events?.length ? "已触发" : p.triggered ? "持续生效" : "未触发");
-      el.appendChild(title);
-      const events = [...(p.events ?? []), ...(p.checks ?? [])];
-      for (const e of events) {
-        const row = document.createElement("small");
-        row.textContent = e.event + " · " + e.pos + "号位 · " + e.detail;
-        el.appendChild(row);
+    const lines: { text: string; heading?: boolean }[] = [];
+    for (const passive of item.passives) {
+      lines.push({ heading: true, text: passive.name + " · " +
+        (passive.events?.length ? "已触发" : passive.triggered ? "持续生效" : "未触发") });
+      for (const event of [...(passive.events ?? []), ...(passive.checks ?? [])]) {
+        lines.push({ text: event.event + " · " + event.pos + "号位 · " + event.detail });
       }
-      if (!p.triggered) {
-        const reason = document.createElement("small");
-        reason.textContent = p.description;
-        el.appendChild(reason);
-      }
-      const delta = document.createElement("small");
-      delta.className = "comparison";
-      delta.textContent = "关闭 → 启用　" + changes(p).join(" · ");
-      el.appendChild(delta);
-      trace.appendChild(el);
+      if (!passive.triggered) lines.push({ text: passive.description });
+      const delta = changes(passive);
+      if (delta.length) lines.push({ text: "关闭 → 启用　" + delta.join(" · ") });
     }
+    canvasRows(trace, lines);
   }
   function adopt(r: SkillReport) {
     snapshot = r.snapshot ?? "";
@@ -394,9 +353,9 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
       if (disposed) return;
       adopt(r);
       markSkills();
-      details.open = true;
-      reportButton.hidden = true;
-      note.textContent = (enabled ? "已启用" : "已关闭") + "「" + skill.name + "」";
+      settings.show(true);
+      reportButton.node.active = false;
+      note.string = (enabled ? "已启用" : "已关闭") + "「" + skill.name + "」";
       if (
         enabled &&
         hasActed &&
@@ -404,9 +363,9 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
           skill.description ?? r.passives?.find((p) => p.bid === skill.id)?.description ?? "",
         )
       ) {
-        note.textContent += " · 重置战场可测试开场效果";
+        note.string += " · 重置战场可测试开场效果";
       }
-      summary.textContent = "训练设置";
+      summary.string = "训练设置";
       record(r, "切换被动");
       refresh();
     } catch (e) {
@@ -430,11 +389,11 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
       if (disposed) return;
       showEstimate(r);
       if (eventName === "cast") {
-        details.open = false;
-        summary.textContent = "正在释放「" + (r?.name ?? skill?.name ?? "") + "」";
+        settings.show(false);
+        summary.string = "正在释放「" + (r?.name ?? skill?.name ?? "") + "」";
       }
       const next = await actions.cast(id, r, hits => {
-        if (!disposed && eventName === "cast" && r?.statistics) summary.textContent = r.name + " · " + castTargetsLabel(r.statistics, hits);
+        if (!disposed && eventName === "cast" && r?.statistics) summary.string = r.name + " · " + castTargetsLabel(r.statistics, hits);
       });
       if (disposed) return;
       if (next) health = { ...health, ...next };
@@ -446,55 +405,47 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
         adopt(r);
         hasActed = true;
         record(r, r.name);
-        note.textContent = "";
+        note.string = "";
       }
       const stats = r?.statistics;
-      reportButton.hidden = !stats;
-      summary.textContent = stats
+      reportButton.node.active = !!stats;
+      summary.string = stats
         ? "训练设置 · " + (eventName === "cast" ? castTargetsLabel(stats) + " · " : "") + "本次伤害 " + fmt(stats.totalDamage) + " · 扣血 " + fmt(stats.totalHpLoss ?? stats.totalDamage)
         : "训练设置";
       cached = undefined;
       refresh();
     } catch (e) {
       if (!disposed) {
-        details.open = true;
-        output.textContent = "释放失败：" + (e instanceof Error ? e.message : String(e));
+        settings.show(true);
+        output.string = "释放失败：" + (e instanceof Error ? e.message : String(e));
       }
     } finally {
       if (!disposed) setBusy(false);
     }
   }
-  if (palette) {
-    details.open = true;
-    const bar = document.createElement("nav");
-    bar.className = "palette";
-    bar.setAttribute("aria-label", "点击释放技能");
-    for (const skill of skills) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.dataset.skill = String(skill.id);
-      b.setAttribute("aria-label", (skill.passive ? "切换被动" : "释放") + skill.name);
-      b.setAttribute("aria-pressed", String(skill.id === selected && !skill.passive));
+  if (palette && skills.length) {
+    const rows = Math.ceil(skills.length / 4);
+    const rowHeight = 66;
+    const height = Math.min(250, rows * rowHeight) + 18;
+    const bar = canvasPanel(root, "training_skills", 658, height, 0, -H / 2 + height / 2 + 20);
+    const list = canvasScroll(bar, "skills", 0, 0, 638, height - 18);
+    skills.forEach((skill, index) => {
+      const control = canvasButton(list.content, "skill_" + skill.id, skill.name, 81 + (index % 4) * 159,
+        -(Math.floor(index / 4) + 0.5) * rowHeight, 150, 60, () => { if (list.moved() < 12) void cast(skill.id); });
       const path = "icons/skill/" + skill.icon + ".webp";
       if (skill.icon && hasFile(path)) {
-        const img = document.createElement("img");
-        img.alt = "";
-        img.src = fileUrl(path);
-        b.appendChild(img);
+        void uiImage(control.node, "icon", "", path, -53, 0, 34, 34).then(icon => {
+          if (!control.node.isValid) { icon.destroy(); return; }
+          control.label.node.setPosition(17, 0, 0);
+          control.label.node.getComponent(UITransform)!.setContentSize(102, 49);
+        }).catch(() => {});
       }
-      b.appendChild(document.createTextNode(skill.name));
-      b.onclick = () => {
-        void cast(skill.id);
-      };
-      bar.appendChild(b);
-    }
-    root.appendChild(bar);
+      paletteButtons.push({ control, skill });
+    });
+    list.resize(rows * rowHeight);
+    markSkills();
   }
-  for (const el of [target, attr, bonus, condition, career, camp, armor]) el.onchange = refresh;
-  root.querySelector<HTMLButtonElement>(".simulate")!.onclick = () => {
-    void cast(selected, event.value);
-  };
-  root.querySelector<HTMLButtonElement>(".reset")!.onclick = async () => {
+  async function resetBattle() {
     if (busy) return;
     ++version;
     setBusy(true);
@@ -505,9 +456,9 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
     round = 1;
     history.length = 0;
     hasActed = false;
-    trace.replaceChildren();
-    note.textContent = "";
-    reportButton.hidden = true;
+    renderTrace(0);
+    note.string = "";
+    reportButton.node.active = false;
     markSkills();
     try {
       const r = await get(selected, "equip");
@@ -518,25 +469,29 @@ export function skillTrainer(skills: TrainingSkill[], initial: number, actions: 
           adopt(r);
           record(r, "战斗开始");
         }
-        summary.textContent = "训练设置";
+        summary.string = "训练设置";
         refresh();
       }
     } catch {
-      if (!disposed) output.textContent = "重置失败，请重试";
+      if (!disposed) output.string = "重置失败，请重试";
     } finally {
       if (!disposed) setBusy(false);
     }
+  }
+  const dispose = () => {
+    disposed = true;
+    version++;
   };
+  root.once(Node.EventType.NODE_DESTROYED, dispose);
   refresh();
   return {
     cast,
     show(visible: boolean) {
-      root.hidden = !visible;
+      root.active = visible;
     },
     destroy() {
-      disposed = true;
-      version++;
-      root.remove();
+      dispose();
+      root.destroy();
     },
   };
 }

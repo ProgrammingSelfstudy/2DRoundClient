@@ -42,7 +42,7 @@ function seen(player: SocialPlayer) {
   return days ? `${days}天前` : `${Math.max(1, Math.ceil(seconds / 3600))}小时前`;
 }
 
-function friendRows(viewport: Node, tree: LNode, actions: FriendRows, startX: number, stride: number, onError: (text: string) => void) {
+function friendRows(viewport: Node, tree: LNode, actions: FriendRows, startX: number, stride: number, onError: (text: string) => void, social: SocialSession) {
   const scroll = socialScroll(viewport);
   const [width] = tree.size!;
   let current: Node | undefined, last = "", renderVersion = 0;
@@ -57,11 +57,12 @@ function friendRows(viewport: Node, tree: LNode, actions: FriendRows, startX: nu
     const head = await playerHead(panel, "friend_avatar", 70, 57, 1, [0, 67]);
     head.show(player);
     const rowTap = (n: Node, tap: () => void) => touch(n, () => { if (scroll.moved() < 12) tap(); });
-    rowTap(head.holder, () => actions.profile(player));
+    const crossRealm = Boolean(social.role && player.srvId !== social.role.srvId);
+    if (!crossRealm) rowTap(head.holder, () => actions.profile(player));
     outline(textAt(panel, "friend_name", player.name, 145, 70, 240, 31, 24, Color.WHITE, 0, 0), new Color(70, 47, 1));
-    textAt(panel, "friend_power", player.power === undefined ? "" : `战力：${player.power}`,
-      145, 20, 182, 30, 24, FRIEND_INK, 0, 0);
-    textAt(panel, "friend_online", seen(player), 330, 20, 94, 30, 24, new Color(0, 143, 0), 0, 0);
+    const info = crossRealm ? `跨服 · ${player.srvId}` : player.power === undefined ? "" : `战力：${player.power}`;
+    textAt(panel, "friend_power", info, 145, 20, crossRealm ? 255 : 182, 30, 24, FRIEND_INK, 0, 0);
+    if (!crossRealm) textAt(panel, "friend_online", seen(player), 330, 20, 94, 30, 24, new Color(0, 143, 0), 0, 0);
     const button = async (name: string, title: string, x: number, y: number, w: number, tap: () => void) => {
       const n = await socialButton(panel, name, title, "common_1027", x, y, w, 53);
       rowTap(n, tap);
@@ -77,8 +78,9 @@ function friendRows(viewport: Node, tree: LNode, actions: FriendRows, startX: nu
       const giftSprite = gift.getComponent(Sprite)!;
       if (kind === "friends" && friend.sentGift) giftSprite.grayscale = true;
       else rowTap(gift, change(kind === "friends" ? "gift" : "claim"));
-      if (kind === "friends") await button("private_chat", "私聊", 550, 55, 96, () => actions.chat(player));
-      else {
+      if (kind === "friends") {
+        if (!crossRealm) await button("private_chat", "私聊", 550, 55, 96, () => actions.chat(player));
+      } else {
         const reply = await button("gift_back", "回礼", 550, 57, 96, () => { if (!friend.sentGift) void actions.change("gift", player); });
         reply.getComponent(Sprite)!.grayscale = friend.sentGift;
       }
@@ -166,7 +168,7 @@ export async function buildFriends(parent: Node, social: SocialSession, actions:
     place(pane.root, (sizeOf(container).width - 720) / 2, 405 - 400);
     // FriendWindow puts the list on top of the subpanel paper, at (320, 784).
     const viewport = at(pane.root, "friend_viewport", 360, 779, 624, height, .5, 1);
-    return { ...pane, list: friendRows(viewport, rowTree, actions, 6, 114, actions.notice) };
+    return { ...pane, list: friendRows(viewport, rowTree, actions, 6, 114, actions.notice, social) };
   }));
   const [friends, gifts, requests, blocked] = panels;
   const counts = [
@@ -259,7 +261,7 @@ export async function buildFriendSearch(parent: Node, social: SocialSession, act
     25 + 453 / 2, 730 + 26, 453, 52, 24, MAX_SEARCH_CHARS * 2);
   const status = label(pane.byName.get("recommend_label")!);
   const viewport = at(main, "friend_search_viewport", 322, 98, 620, 570, .5, 0);
-  const rows = friendRows(viewport, rowTree, actions, 5, 120, actions.notice);
+  const rows = friendRows(viewport, rowTree, actions, 5, 120, actions.notice, social);
   const empty = at(container, "friend_search_empty", 335, 370, 200, 200);
   picture(empty, "empty_mark", 100, 100).spriteFrame = emptyFrame;
   textAt(empty, "empty_label", "未搜索到玩家", 100, -10, 255, 30, 24, TAB_YELLOW, .5, 0);

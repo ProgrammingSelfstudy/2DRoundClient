@@ -1,23 +1,17 @@
 import type { App } from "./app";
 import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
+import { defineBattleWindow } from "./battlewindow";
 import { GUILD_BOSS_COMBAT, GUILD_FORM, int, rows, str, type GuildArt } from "./guildmodel";
 
 export function guildBattle(app: App) {
   const { session, windows } = app;
-  let sceneWindow: ReturnType<typeof makeScene>;
-  function makeScene(art: GuildArt) {
-    return windows.define("battle", parent => buildBattleScene(parent, "battle", art.units), scene => {
-      scene.stop();
-      scene.show(false);
-    });
-  }
+  let sceneWindow: ReturnType<typeof defineBattleWindow> | undefined;
   return async (bossId: number, art: GuildArt) => {
-    sceneWindow ??= makeScene(art);
+    sceneWindow ??= defineBattleWindow(windows, { layer: "battle", units: () => art.units });
     const [scene, form] = await Promise.all([
       sceneWindow.front(), session.request(11211, { type: GUILD_FORM }, 11211),
     ]);
-    const feed = new Feed(session, [20000, 20027, 20002, 20004, 21309]);
+    const feed = Feed.forFight(session, 21309, 20000);
     let accepted = false;
     try {
       const result = await session.request(21308, {

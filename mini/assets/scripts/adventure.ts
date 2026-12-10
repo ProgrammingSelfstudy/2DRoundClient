@@ -16,15 +16,13 @@ import { isMineFloor, maxMineFloor, mineArt } from "./minedata";
 import { hasFile, loadJson } from "./cdn";
 import { attempt, type App } from "./app";
 import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
-import { H, W } from "./design";
+import { defineBattleWindow } from "./battlewindow";
 import { dungeonPartners } from "./dungeondata";
 import { buildDungeonConfirm, buildDungeonGains, buildDungeonRuleTip, buildDungeonSettlement } from "./dungeonresults";
 import type { PartnerTable } from "./herocell";
 import { itemName } from "./inventorydialog";
 import type { ItemTable } from "./inventorymodel";
 import type { Msg } from "./shared/proto/codec";
-import { blockInput } from "./ui";
 
 export const ADVENTURE_LEVEL = 50; // data_adventure_const open_lev, city_data "冒险" 50级解锁
 
@@ -92,11 +90,7 @@ export function adventureFeature(app: App, onClose: () => void) {
   const confirm = windows.define("popup", buildDungeonConfirm, window => window.close());
   const won = windows.define("popup", parent => buildDungeonSettlement(parent, true), window => window.close());
   const lost = windows.define("popup", parent => buildDungeonSettlement(parent, false), window => window.close());
-  const battle = windows.define("popup", async parent => {
-    const scene = await buildBattleScene(parent, "battle", undefined, true);
-    blockInput(scene.root, W, H);
-    return scene;
-  }, scene => { scene.stop(); scene.show(false); });
+  const battle = defineBattleWindow(windows, { originalOnly: true });
   let challenge: Awaited<ReturnType<typeof buildAdventureChallenge>> | undefined;
   // the event window open now and what it does with the server's answers (controller handle20621/20623/20627/20628/20630/20631)
   let eventView: { room: number; on: Partial<Record<number, (msg: Msg) => void>> } | undefined;
@@ -407,7 +401,7 @@ export function adventureFeature(app: App, onClose: () => void) {
     if (!visit || fighting) return;
     const current = visit;
     const still: Current = () => visit === current;
-    const feed = new Feed(session, [20027, 20002, 20004, 20006]);
+    const feed = Feed.forFight(session, 20006);
     fighting = true;
     try {
       const scene = await battle.front();

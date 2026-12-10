@@ -254,6 +254,7 @@ test("Cocos plays the third training card through recovery, hire, merchant, batt
 
   await click("hero_btn", mapRoot());
   const rosterPanel = node("planes_hero_list_panel"), rosterView = node("scroll_container", rosterPanel);
+  assert.equal(node("win_title", rosterPanel).getComponent(cc.Label).string, "英雄列表");
   assert.equal(findActive(rosterView, "hero_10401"), undefined);
   const portraits = cells(rosterView, "hero_");
   assert.equal(portraits.length, 25);

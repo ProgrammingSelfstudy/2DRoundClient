@@ -1,125 +1,43 @@
-const style = `
-.round-network, .round-network-banner {
-  --network-paper: #2a1b13;
-  --network-ink: #fff0d5;
-  --network-muted: #e1c5a5;
-  --network-accent: #efbc72;
-  box-sizing: border-box;
-  color: var(--network-ink);
-  background: var(--network-paper);
-  font: 16px/1.5 "Source Sans 3", "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-.round-network {
-  width: min(23rem, calc(100% - 32px));
-  max-height: calc(100% - 32px);
-  padding: 22px;
-  border: 1px solid #8d633d;
-  border-radius: 14px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  color-scheme: dark;
-}
-.round-network::backdrop { background: rgba(16, 10, 7, 0.86); }
-.round-network h2 { margin: 0; font-size: 22px; line-height: 1.3; }
-.round-network p { margin: 8px 0 18px; overflow-wrap: anywhere; color: var(--network-muted); }
-.round-network button {
-  display: block;
-  width: 100%;
-  min-height: 44px;
-  padding: 8px 14px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--network-accent);
-  color: var(--network-paper);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.round-network button:hover:enabled { background: #ffd89c; }
-.round-network button:focus-visible { outline: 2px solid var(--network-accent); outline-offset: 3px; }
-.round-network button:disabled { background: #533620; color: var(--network-ink); cursor: default; }
-.round-network-banner[hidden] { display: none; }
-.round-network-banner {
-  position: fixed;
-  inset-inline: 0;
-  top: calc(env(safe-area-inset-top) + 8px);
-  margin: 0 auto;
-  width: max-content;
-  max-width: calc(100% - 16px);
-  padding: 3px 10px;
-  border-radius: 6px;
-  text-align: center;
-  font-size: 14px;
-  z-index: 11001;
-  pointer-events: none;
-}
-`;
+import { BlockInputEvents, HorizontalTextAlignment, Input, KeyCode, Node, input } from "cc";
+import { canvasButton, canvasColors, canvasModal, canvasPanel, canvasText } from "./canvasui";
+import { H } from "./design";
 
-// HTML controls remain available when the release has no usable game assets.
-export function mountNetworkPrompt(onAction: () => void) {
-  const dialog = document.createElement("dialog");
-  dialog.className = "round-network";
-  dialog.setAttribute("aria-labelledby", "round-network-title");
-  dialog.setAttribute("aria-describedby", "round-network-message");
-  dialog.innerHTML = `
-    <h2 id="round-network-title"></h2>
-    <p id="round-network-message" role="status"></p>
-    <button type="button"></button>`;
-  const title = dialog.querySelector("h2")!;
-  const message = dialog.querySelector("p")!;
-  const button = dialog.querySelector("button")!;
-  const banner = document.createElement("div");
-  banner.className = "round-network-banner";
-  banner.setAttribute("role", "status");
-  banner.hidden = true;
-  const sheet = document.createElement("style");
-  sheet.textContent = style;
-  dialog.append(sheet);
-  document.body.append(dialog, banner);
-  dialog.addEventListener("cancel", event => event.preventDefault());
-  button.addEventListener("click", onAction);
+export function mountNetworkPrompt(parent: Node, onAction: () => void) {
+  const dialog = canvasModal(parent, "network_prompt", 600, 320);
+  const banner = canvasPanel(parent, "network_reconnecting", 370, 58, 0, H / 2 - 54);
+  const title = canvasText(dialog.panel, "title", "", 0, 96, 524, 54, 34);
+  const detail = canvasText(dialog.panel, "message", "", 0, 11, 524, 104, 26, canvasColors.muted);
+  const action = canvasButton(dialog.panel, "action", "", 0, -96, 524, 70, onAction, true);
+  canvasText(banner, "message", "正在重新连接…", 0, 0, 344, 54, 24, canvasColors.ink, HorizontalTextAlignment.CENTER);
+  banner.getComponent(BlockInputEvents)!.enabled = false;
+  banner.active = false;
+  const accept = (event: { keyCode: KeyCode }) => {
+    if (event.keyCode === KeyCode.ENTER && dialog.root.activeInHierarchy && action.button.interactable) onAction();
+  };
+  input.on(Input.EventType.KEY_DOWN, accept);
+  dialog.root.once(Node.EventType.NODE_DESTROYED, () => input.off(Input.EventType.KEY_DOWN, accept));
   return {
-    show(heading: string, detail: string, action: string, busy = false) {
-      banner.hidden = true;
-      title.textContent = heading;
-      message.textContent = detail;
-      button.textContent = action;
-      button.disabled = busy;
-      if (!dialog.open) dialog.showModal();
-      if (!busy) button.focus();
+    show(heading: string, message: string, label: string, busy = false) {
+      banner.active = false;
+      title.string = heading;
+      detail.string = message;
+      action.label.string = label;
+      action.button.interactable = !busy;
+      dialog.show(true);
     },
     reconnecting() {
-      if (dialog.open) dialog.close();
-      banner.hidden = false;
-      banner.textContent = "正在重新连接…";
+      dialog.show(false);
+      banner.setSiblingIndex(parent.children.length - 1);
+      banner.active = true;
     },
     hide() {
-      banner.hidden = true;
-      if (dialog.open) dialog.close();
+      banner.active = false;
+      dialog.show(false);
     },
-    dispose() { dialog.remove(); banner.remove(); },
+    dispose() {
+      input.off(Input.EventType.KEY_DOWN, accept);
+      dialog.root.destroy();
+      banner.destroy();
+    },
   };
-}
-
-export function retryStartup<T>(load: () => Promise<T>, failed: () => void): Promise<T> {
-  return new Promise(resolve => {
-    let busy = false;
-    const tryLoad = async () => {
-      if (busy) return;
-      busy = true;
-      prompt.show("正在加载游戏", "正在检查游戏配置和资源。", "加载中…", true);
-      try {
-        const result = await load();
-        prompt.dispose();
-        resolve(result);
-      } catch (error) {
-        failed();
-        busy = false;
-        prompt.show("游戏加载失败", (error as Error).message, "重试");
-      }
-    };
-    const prompt = mountNetworkPrompt(() => { void tryLoad(); });
-    void tryLoad();
-  });
 }

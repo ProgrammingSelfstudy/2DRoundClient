@@ -28,6 +28,8 @@ import { buildMainPage } from "./mainpage";
 import { mailWelfareFeature } from "./mailwelfare";
 import { payFeature } from "./pay";
 import { isPayEntry, payEntryForIcon } from "./paydata";
+import { peakTournamentFeature } from "./peaktournament";
+import { peerMarketFeature } from "./peermarket";
 import { mountCityPolish } from "./polishcity";
 import { campaignEntry, competitiveIconEntry, DAYSRANK_ICON, entryId, entryLock, entryUnavailable, festivalIcon, festivalTarget } from "./polishnav";
 import { playerProfileFeature } from "./playerprofile";
@@ -42,6 +44,8 @@ import { summonFeature } from "./summon";
 import { varietyFeature } from "./varietystore";
 import { seerFeature } from "./seerpalace";
 import { altarFeature } from "./altar";
+import { trialHubFeature } from "./trialhub";
+import { isTrialSection } from "./trialpanels";
 import { trainingCampFeature } from "./trainingcamp";
 import type { Win } from "./windows";
 
@@ -56,7 +60,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
 
   const formation = formationFeature(app);
   const combat = arenaCombatFeature(app);
-  const arena = arenaFeature(app, formation, combat);
+  const arena = arenaFeature(app, formation, combat, () => attempt(app, shop.openArena));
   let navigate = (_target: string) => {};
   let arenaPlusArt: Promise<ArenaPlusArt> | undefined;
   const art = () => arenaPlusArt ??= loadJson<ArenaPlusArt>(ARENA_PLUS_UI).catch(error => { arenaPlusArt = undefined; throw error; });
@@ -64,13 +68,14 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     recordings: recordingsFeature(app, combat, art), ladder: ladderFeature(app, formation, combat, art),
     champion: championFeature(app, formation, combat, art, "local", () => navigate("arena")),
     "weekly-champion": championFeature(app, formation, combat, art, "weekly", () => navigate("arena")),
+    peak: peakTournamentFeature(app, formation, combat, () => navigate("advanced-trials"), () => navigate("peak-predictions")),
   };
   const closeCompetitive = (except?: string) => Object.entries(competitive).forEach(([entry, feature]) => { if (entry !== except) feature.close(); });
   const campaign = campaignFeature(app, target => navigate(target), () => cityPolish.challenge());
   const inventory = inventoryFeature(app, () => navigate("heroes"));
   const heroes = heroFeature(app, formation, inventory.gear, bid => attempt(app, () => altar.open(bid)));
   const bag = inventory.page;
-  const guild = guildFeature(app, formation);
+  const guild = guildFeature(app, formation, () => navigate("guild-redbags"));
 
   let tab = 1;
   let socialShown = false, welfareShown = false, towerShown = false, summonShown = false, growthShown = false, festivalShown = false;
@@ -99,14 +104,17 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   const camp = trainingCampFeature(app, shown => { campShown = shown; syncCity(); });
   const summon = summonFeature(app, shown => { summonShown = shown; syncCity(); },
     () => attempt(app, () => campaign.modules.open("stronger", 3)));
-  const shop = shopFeature(app);
+  const shop = shopFeature(app, () => navigate("market"));
+  const market = peerMarketFeature(app);
   const variety = varietyFeature(app);
   const altar = altarFeature(app, heroes.inspectCatalog, visible => { altarShown = visible; syncCity(); });
   // 伟大召唤处: 声望商城 opens the shop's prestige tab, 特权商店 the privilege page of the recharge window
   const seer = seerFeature(app, () => { seer.close(); attempt(app, shop.openPrestige); }, () => { seer.close(); navigate("privilege"); });
   const pay = payFeature(app, heroes.inspectRewardHero);
+  const trialHub = trialHubFeature(app, combat, formation, () => navigate("advanced-trials"), () => navigate("guild"),
+    (product, name, cents) => attempt(app, () => pay.orderProduct(product, { name, cents })));
   const profile = playerProfileFeature(app);
-  const fighting = () => tower.fighting() || arena.fighting() || guild.fighting() || dungeons.fighting() || escort.fighting() || camp.fighting();
+  const fighting = () => tower.fighting() || arena.fighting() || combat.fighting() || guild.fighting() || dungeons.fighting() || escort.fighting() || camp.fighting();
   main.onAvatar(() => { if (tab === 1 && !fighting()) attempt(app, profile.open); });
   main.onRecharge(target => navigate(target));
   city.root.once(Node.EventType.NODE_DESTROYED, mountCityMusic());
@@ -145,6 +153,8 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     cityPolish.showTab(t === 1 ? 1 : 0);
     arena.close();
     closeCompetitive();
+    market.close();
+    trialHub.close();
     guild.close();
     campaign.modules.cancel();
     socialPanel.close();
@@ -190,8 +200,10 @@ export async function enterCity(app: App, social = new SocialSession(app.session
   navigate = target => {
     if (fighting()) return;
     target = payEntryForIcon(Number(target)) ?? entryId(target);
+    if (target !== "market") market.close();
+    if (!isTrialSection(target)) trialHub.close();
     // These windows can start another combat on the same server battle channel.
-    if (tab === 4 && ["arena", "rank", "tower", "ladder", "recordings", "champion", "weekly-champion"].includes(target)) selectTab(1);
+    if (tab === 4 && ["arena", "rank", "tower", "ladder", "recordings", "champion", "weekly-champion", "peak"].includes(target)) selectTab(1);
     if (target !== "altar") altar.close();
     if (target !== "treasure") treasure.close();
     if (target === "daysrank") {
@@ -236,14 +248,32 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     }
     pay.close();
     if (target === "rank" && !hasFile(ARENA_UI)) { app.toast(entryUnavailable(target)); return; }
-    if (target === "recordings" || target === "ladder" || target === "champion" || target === "weekly-champion") {
-      if (!hasFile(ARENA_PLUS_UI)) { app.toast(entryUnavailable(target)); return; }
+    if (target === "recordings" || target === "ladder" || target === "champion" || target === "weekly-champion" || target === "peak") {
+      if (target !== "peak" && !hasFile(ARENA_PLUS_UI)) { app.toast(entryUnavailable(target)); return; }
       arena.close(); closeCompetitive(target);
       campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); variety.close(); seer.close();
       attempt(app, competitive[target].open);
       return;
     }
     closeCompetitive();
+    if (isTrialSection(target)) {
+      if (tab === 4) selectTab(1);
+      arena.close();
+      campaign.modules.cancel();
+      socialPanel.close();
+      attempt(app, () => trialHub.open(target));
+      return;
+    }
+    if (target === "advanced-trials") {
+      attempt(app, () => campaign.modules.open("tasks", 3));
+      return;
+    }
+    if (target === "market") {
+      arena.close();
+      campaign.modules.cancel();
+      attempt(app, market.open);
+      return;
+    }
     if (target === "arena" || target === "rank") {
       campaign.modules.cancel(); summon.close(); tower.close(); shop.close(); variety.close(); seer.close();
       attempt(app, target === "arena" ? arena.open : arena.openRank);

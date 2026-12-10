@@ -2,7 +2,6 @@ import { Label, Node, Sprite, UITransform, sp } from "cc";
 import { hasFile, spriteFrame } from "./cdn";
 import { uiNode } from "./moduleui";
 import { playSpine, setModel, spineData } from "./spine";
-export { buildTowerPage } from "./startowermap";
 
 export const TOWER_ATLAS = "ui/startower/startower.json";
 export const COMMON_ATLAS = "ui/common/common.json";

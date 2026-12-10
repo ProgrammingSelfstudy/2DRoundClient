@@ -32,7 +32,11 @@ CDN：{cdn_base}/<平台>/<版本>/manifest.<平台>.json
 
 服务器后台的 `client_release.manifest_url` 指向清单；发布和回滚只是切换清单，文件本身不动。
 
-海底监狱的布局、图集、楼层表和纵向外景通过资源叠加发布。外景图和潜艇图在 `pipeline/art/startower/`，随同一份清单打包。运行 `pipeline/build_star_tower_ui.py ORIGINAL_ROOT BASE_RELEASE FRAGMENT`，再用 `pipeline/apply_release_overlay.py BASE_RELEASE FRAGMENT TABLES OUTPUT` 生成新版本。`TABLES` 可以是空目录。任意等级的角色都可用 `?module=tower` 直接进入海底监狱。
+H5 图片使用从 APK 和热更新包中恢复的素材。发布清单的 `src` 记录原路径，可用恢复索引核对。缺项先登记，找到原素材后再打包。
+
+选服使用恢复的 `login/server_panel_view.csb`、`login/server_list_item.csb`、`login/server_cell.csb` 和 `resource/login/login2.plist`。三个布局由 `pipeline/build_release.py` 的 `boot` 分组导出。
+
+海底监狱使用恢复的 `startower/star_tower_window.csb`、`startower/star_tower_item.csb`、`resource/startower/startower.plist` 和 `resource/bigbg/bigbg_36.jpg`。运行 `pipeline/build_star_tower_ui.py ORIGINAL_ROOT BASE_RELEASE FRAGMENT`，再用 `pipeline/apply_release_overlay.py BASE_RELEASE FRAGMENT TABLES OUTPUT` 生成新版本。`TABLES` 可以是空目录。任意等级的角色都可用 `?module=tower` 直接进入海底监狱。
 
 英雄升星、选材、进阶和返还界面也走资源叠加；原版来源、打包命令和缺项见 [H5 英雄升星与进阶](HERO_GROWTH_UI.md)。
 

@@ -1,7 +1,7 @@
 // Builds a UI from a layout tree shipped in the release (layouts/**.json, made from the original .csb by pipeline/csb_tree.py).
 // Positions are the original's: in the parent's space with its bottom-left as origin. A Creator child is placed relative to the parent's
 // anchor point, so each position is moved by anchor * size of the parent. Every image comes from an atlas of the release.
-import { BlockInputEvents, Color, EditBox, Graphics, HorizontalTextAlignment, ImageAsset, Label, Node, Sprite, SpriteFrame, Texture2D, UITransform, VerticalTextAlignment, builtinResMgr } from "cc";
+import { BlockInputEvents, Color, EditBox, Graphics, HorizontalTextAlignment, Label, Node, Sprite, SpriteFrame, Texture2D, UITransform, VerticalTextAlignment, builtinResMgr } from "cc";
 import { atlasFrame, spriteFrame } from "./cdn";
 
 export interface LRes { slot: number; path: string; plist: string; atlas: string; image?: string }
@@ -127,15 +127,9 @@ export function solidSprite(node: Node, color: Color): Sprite {
     let texture = builtinResMgr.get<Texture2D>("white-texture");
     const image = texture.image, pixels = image?.data;
     if (image && pixels instanceof Uint8Array) {
-      const canvas = document.createElement("canvas");
-      canvas.width = image.width;
-      canvas.height = image.height;
-      const context = canvas.getContext("2d")!;
-      const data = context.createImageData(canvas.width, canvas.height);
-      data.data.set(pixels);
-      context.putImageData(data, 0, 0);
       texture = new Texture2D();
-      texture.image = new ImageAsset(canvas);
+      texture.reset({ width: image.width, height: image.height, format: Texture2D.PixelFormat.RGBA8888 });
+      texture.uploadData(pixels);
     }
     solidFrame = new SpriteFrame();
     solidFrame.texture = texture;

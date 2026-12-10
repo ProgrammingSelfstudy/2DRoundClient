@@ -1,9 +1,11 @@
+import { HorizontalTextAlignment } from "cc";
+import { canvasButton, canvasColors, canvasPanel, canvasScroll, canvasText } from "./canvasui";
 import { heroSkillInfo } from "./publishedskills";
 // Dev convenience: ?skilldemo=10401_4 (a hero's bid and star) plays every active skill of that hero in turn on the battle scene, against a standing
 // dummy (the first stage's pirate, H30012), with the skill's name, number and animation over the field. Several can be given, ?skilldemo=10401_4,10101_1.
 // The preview scene plays actions and effects without combat stats. Progress is kept in window.__skilldemo for scripted checks.
 import { loadJson } from "./cdn";
-import { chapterMap } from "./design";
+import { W, chapterMap } from "./design";
 import type { PartnerTable } from "./herocell";
 import { PREVIEW_ACTOR, attackOf, previewCasts, previewOpening } from "./skillplan";
 import { previewSkill, previewSkills } from "./skillcatalog";
@@ -18,7 +20,7 @@ const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 async function availablePreviews(requested: string[]): Promise<string[]> {
   const { removed = [] } = await loadJson<PartnerTable>("tables/partners.json");
   const available = requested.filter(key => !removed.includes(Number(key.split("_", 1)[0])));
-  if (requested.length && !available.length) window.location.replace("/heroes");
+  if (requested.length && !available.length) window.location.replace("/?heroPicker=1");
   return available;
 }
 
@@ -82,55 +84,47 @@ export async function runSkillButtons(scene: BattleScene, spec: string): Promise
   await startPreview(scene, hero, fx, skills.map(skill => skill.effects));
   scene.caption(skills.length ? `${hero}  纯动画预览` : `${hero}  暂无技能资料`);
 
-  const controls: HTMLButtonElement[] = [];
-  const status = document.createElement("div");
-  status.setAttribute("role", "status");
-  status.style.cssText = "padding:6px 10px;font:14px/1.5 sans-serif;color:#fff0d5;background:#2a1b13;text-align:center;border-radius:6px";
-  status.textContent = skills.length ? "点选即可播放，无血量、冷却或形态条件" : "原版未配置技能";
+  const rowCount = Math.ceil(skills.length / 4);
+  const listHeight = Math.min(rowCount * 64, 250);
+  const height = 68 + listHeight;
+  const bar = canvasPanel(scene.root, "skill_buttons", 652, height, W / 2, height / 2 + 18);
+  const list = canvasScroll(bar, "skills", 0, 29, 628, listHeight);
+  const controls: ReturnType<typeof canvasButton>[] = [];
+  const status = canvasText(bar, "status", skills.length ? "点选即可播放，无血量、冷却或形态条件" : "原版未配置技能",
+    0, -height / 2 + 31, 620, 54, 24, canvasColors.muted, HorizontalTextAlignment.CENTER);
   let busy = false;
   const cast = async (skill: PreviewSkill) => {
     if (busy) return;
     busy = true;
-    for (const button of controls) { button.disabled = true; button.style.opacity = "0.65"; }
+    for (const control of controls) control.button.interactable = false;
     const { id: sid, label, name, description, effects } = skill;
     try {
       if (effects.length) {
-        status.textContent = `${name} · 准备中`;
+        status.string = `${name} · 准备中`;
         const casts = previewCasts(fx, sid, effects);
         await scene.prepare(casts);
         scene.caption(`${label} ${name} ${sid}  ${attackOf(fx, sid, effects).anim}`);
-        status.textContent = `${name} · 播放中`;
+        status.string = `${name} · 播放中`;
         await scene.play(casts);
-        status.textContent = `${name} · 播放完成，可再次播放`;
+        status.string = `${name} · 播放完成，可再次播放`;
       } else {
         scene.caption(`${label} ${name} ${sid}  ${description.length > 16 ? description.slice(0, 16) + "…" : description}`);
-        status.textContent = `${name} · ${skill.passive ? "被动技能，无独立施法动画" : "暂无动画配置"}`;
+        status.string = `${name} · ${skill.passive ? "被动技能，无独立施法动画" : "暂无动画配置"}`;
       }
     } catch (e) {
-      status.textContent = e instanceof Error && e.message === "缺少该技能动作素材" ? `${name} · 缺少该技能动作素材` : `${name} · 加载或播放失败，请再次点选重试`;
+      status.string = e instanceof Error && e.message === "缺少该技能动作素材" ? `${name} · 缺少该技能动作素材` : `${name} · 加载或播放失败，请再次点选重试`;
       throw e;
     } finally {
       busy = false;
-      for (const button of controls) { button.disabled = false; button.style.opacity = "1"; }
+      for (const control of controls) if (control.node.isValid) control.button.interactable = true;
     }
   };
-  const bar = document.createElement("div");
-  bar.style.cssText = "position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9999;width:min(640px,calc(100vw - 24px));display:flex;flex-direction:column;gap:8px";
-  const buttons = document.createElement("div");
-  buttons.setAttribute("role", "group");
-  buttons.setAttribute("aria-label", "技能预览");
-  buttons.style.cssText = "display:flex;flex-wrap:wrap;justify-content:center;gap:8px";
-  const play = (skill: PreviewSkill) => { void cast(skill).catch(e => console.warn(`skillbtn ${skill.id}: ${(e as Error).message}`)); };
-  for (const skill of skills) {
-    const b = document.createElement("button");
-    b.textContent = skill.label;
-    b.title = skill.name;
-    b.style.cssText = "padding:10px 12px;min-height:44px;font-size:16px;border-radius:8px;border:2px solid #f8c23c;background:#4a3322;color:#fff;cursor:pointer";
-    b.onclick = () => play(skill);
-    controls.push(b);
-    buttons.appendChild(b);
-  }
-  bar.append(buttons, status);
-  document.body.appendChild(bar);
+  const play = (skill: PreviewSkill) => { void cast(skill).catch(e => console.warn("skillbtn " + skill.id + ": " + (e as Error).message)); };
+  skills.forEach((skill, index) => {
+    const button = canvasButton(list.content, "skill_" + skill.id, skill.label, 80 + index % 4 * 156,
+      -(Math.floor(index / 4) * 64 + 32), 144, 56, () => { if (list.moved() < 12) play(skill); });
+    controls.push(button);
+  });
+  list.resize(rowCount * 64);
   return sid => { const skill = skills.find(item => item.id === sid) ?? previewSkill(table, info, sid, String(sid), true); if (skill) play(skill); };
 }

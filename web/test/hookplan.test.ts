@@ -29,8 +29,10 @@ test("idle fighters mirror their numbered slots within the visible battlefield a
       close(ally.x + enemy.x, 2 * canvas.worldPosition.x);
       close(ally.y, enemy.y);
       const [x, y] = leftCells[i];
-      close(ally.x, (x / 80 - .5) * 720 * scale);
-      close(ally.y, -height / 2 + height * 300 / 1280 + y / 80 * 1280 * scale);
+      const column = 8 + (x - 8) * 1.2;
+      const front = 206 * scale + (height - 1280 * scale) * .15;
+      close(ally.x, canvas.worldPosition.x + (column / 80 - .5) * 720 * scale);
+      close(ally.y, canvas.worldPosition.y - height / 2 + front + (y - 15) * 32 * scale);
     }
   }
   const expected = foot(18).clone();
@@ -43,24 +45,21 @@ test("ten campaign fighters share the clearing with room between ranks and above
   skip: !layoutOptions.releaseDir && "requires the Cocos bundle and campaign release",
 }, async context => {
   const { cc, canvas, load, settle } = await cocosFixture(layoutOptions);
-  const scene = await load("battlescene").buildBattleScene(canvas, "campaign", undefined, true);
+  const scene = await load("battlescene").buildBattleScene(canvas, "battle", undefined, true);
   context.after(async () => { scene.root.destroy(); await settle(); });
   const slots = [9, 6, 5, 7, 4];
   const party = slots.map(pos => ({ pos, bid: 20510, star: 5 }));
   const enemies = slots.map(pos => ({ pos, bid: 101011 }));
   await scene.start(hookOpening({ partner_list: party, wave_list: [{ unit_list: enemies }] }), 10008);
   scene.show(true);
-  const ground = scene.root.getChildByPath("campaign_scenery/ground");
+  const ground = scene.root.getChildByPath("battle_scenery/ground");
   const sprite = ground.getComponent(cc.Sprite);
   const cdn = load("cdn");
-  if (cdn.hasFile("bg/battle/10008/campaign_ground.webp")) {
-    assert.equal(sprite.spriteFrame, await cdn.spriteFrame("bg/battle/10008/campaign_ground.webp"));
-  } else {
-    const original = await cdn.spriteFrame("bg/battle/10008/map_bg.webp");
-    assert.equal(original.rect.height, 1111);
-    assert.equal(sprite.spriteFrame.rect.height, 620);
-    assert.equal(sprite.type, cc.Sprite.Type.SLICED);
-  }
+  const original = await cdn.spriteFrame("bg/battle/10008/map_bg.webp");
+  assert.equal(original.rect.height, 1111);
+  assert.equal(sprite.spriteFrame.texture, original.texture);
+  assert.equal(sprite.spriteFrame.rect.height, 620);
+  assert.equal(sprite.type, cc.Sprite.Type.SLICED);
   assert.equal(ground.getComponent(cc.UITransform).height, 1111);
   const fighter = (pos: number) => findActive(scene.root, "fighter_" + pos).worldPosition;
   for (const [width, height] of [[720, 1280], [390, 844], [720, 1560], [768, 1024], [844, 390], [720, 1280]]) {

@@ -1,10 +1,11 @@
 // The reward window of a hook claim or a quick battle: the original `battledrama/battle_drama_hook_reward_windows` (BattlDramaHookRewardWindow), opened by
 // the server's 13007. It shows the role's level, the exp bar filling from the old to the new exp, the time the reward covers and the items.
 import { Color, Graphics, HorizontalTextAlignment, Label, Mask, Node, Sprite, Tween, UIOpacity, UITransform, Vec3, VerticalTextAlignment, tween } from "cc";
-import { atlasFrame, loadJson, spriteFrame } from "./cdn";
+import { atlasFrame, hasFile, loadJson, spriteFrame } from "./cdn";
 import { LNode, buildLayout, blockInput } from "./ui";
 import { dragScroll } from "./widgets";
 import { playSpine, spineNode } from "./spine";
+import { uiLabel, WHITE } from "./moduleui";
 import { W, H } from "./design";
 import type { Msg } from "./shared/proto/codec";
 
@@ -13,6 +14,7 @@ export interface HookReward { root: Node; open(m: Msg): void; close(): void }
 
 const CELL_W = 120, CELL_H = 145, START_X = 94, SPACE_X = 20, SPACE_Y = 10; // CommonScrollViewLayout: 4 columns, item 120x145
 const BAR_W = 345; // progress_container's width
+const TITLE_EFFECT = "spine/fx/E51024/action";
 
 const clock = (sec: number) => [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60].map(v => String(v).padStart(2, "0")).join(":");
 
@@ -39,9 +41,16 @@ export async function buildHookReward(canvas: Node, faceId: () => number): Promi
   by.get("background")!.getComponent(UITransform)!.setContentSize(W * 3, H * 3);
   // The shipped atlas replaced the CSB's old 241x313 picture with a 479x357 portrait.
   by.get("Sprite_11")!.getComponent(Sprite)!.sizeMode = Sprite.SizeMode.RAW;
-  const title = await spineNode("spine/fx/E51024/action", "action1", by.get("title_container")!);
-  title.node.setPosition(0, -39, 0); // centre of the 360x78 container, whose anchor is (0.5, 1)
-  title.clearTracks();
+  const titleHost = by.get("title_container")!;
+  const title = hasFile(`${TITLE_EFFECT}.json`) ? await spineNode(TITLE_EFFECT, "action1", titleHost).catch(error => {
+    console.warn("reward title effect:", error);
+    return undefined;
+  }) : undefined;
+  const staticTitle = title ? undefined : uiLabel(titleHost, "reward_title", "", 0, -39, 360, 70, 34, WHITE);
+  if (title) {
+    title.node.setPosition(0, -39, 0); // centre of the 360x78 container, whose anchor is (0.5, 1)
+    title.clearTracks();
+  }
 
   const head = new Node("player_head");
   head.layer = root.layer;
@@ -218,7 +227,7 @@ export async function buildHookReward(canvas: Node, faceId: () => number): Promi
     clearTimeout(closeDelay);
     Tween.stopAllByTarget(main);
     Tween.stopAllByTarget(mainOpacity);
-    title.clearTracks();
+    title?.clearTracks();
     root.active = false;
   };
   root.on(Node.EventType.NODE_DESTROYED, () => { clearInterval(timer); clearTimeout(closeDelay); opening++; });
@@ -237,15 +246,20 @@ export async function buildHookReward(canvas: Node, faceId: () => number): Promi
       if (face) spriteFrame(`icons/head/${face}.webp`).then(sf => {
         if (portrait.isValid && mine === opening) { portraitSprite.spriteFrame = sf; portrait.active = true; }
       }, e => console.warn("reward head:", e));
-      title.setToSetupPose();
-      playSpine(title, Number(m.type) === 2 ? "action2" : "action1", false);
+      const quickBattle = Number(m.type) === 2;
+      if (title) {
+        title.setToSetupPose();
+        playSpine(title, quickBattle ? "action2" : "action1", false);
+      } else if (staticTitle) {
+        staticTitle.string = quickBattle ? "快速作战奖励" : "挂机奖励";
+      }
       Tween.stopAllByTarget(main);
       Tween.stopAllByTarget(mainOpacity);
       main.setPosition(360, 540, 0);
       mainOpacity.opacity = 0;
       tween(main).to(7 / 60, { position: new Vec3(360, 650, 0) }).to(6 / 60, { position: new Vec3(360, 640, 0) }).start();
       tween(mainOpacity).to(7 / 60, { opacity: 200 }).to(6 / 60, { opacity: 255 }).start();
-      label("time_title").string = Number(m.type) === 2 ? "快速作战：" : "挂机收益：";
+      label("time_title").string = quickBattle ? "快速作战：" : "挂机收益：";
       label("time_value").string = clock(Number(m.time ?? 0));
       const newLev = Number(m.new_lev ?? 1), oldLev = Number(m.old_lev ?? newLev);
       label("level").string = `LV.${newLev}`;

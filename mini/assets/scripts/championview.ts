@@ -13,6 +13,7 @@ const csb = (name: string) => `arena/arena_champion_${name}`;
 const CHAMP = "ui/arenachampion/arenachampion.json", FORM = "ui/form/form.json";
 export const phaseName = { closed: "尚未开启", announced: "等待开赛", ready: "准备阶段", betting: "竞猜阶段", fight: "战斗阶段", finished: "比赛结束" };
 export const stepName = (step: number, round: number) => {
+  if (step === 4 && round === 3) return "季军赛";
   const name = step === 32 ? "32强赛" : step === 4 ? "4强赛" : step === 1 ? "积分赛" : "";
   return round && name ? `${name}第${round}回合` : name;
 };

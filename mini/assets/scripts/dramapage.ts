@@ -20,7 +20,7 @@ export async function buildDramaPage(parent: Node) {
   const stageNumbers = new Map(Object.keys(stages).map(Number).sort((a, b) => a - b).map((id, i) => [id, i + 1]));
   const root = uiNode(parent, "campaign_page", 0, 0, W, H);
   root.active = false;
-  const scene = await buildBattleScene(root, "campaign");
+  const scene = await buildBattleScene(root);
   await scene.start({ objects: [] }, chapterMap(1));
   scene.show(true);
   const hud = await buildCampaignHud(root);

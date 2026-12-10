@@ -49,7 +49,7 @@ def ts_type(fields, ind=1):
 def main(src, out):
     d = json.load(open(src))
     # The server registers these H5 commands outside the native protocols.json.
-    for name in ("h5_shop.json", "h5_guild.json"):
+    for name in ("h5_shop.json", "h5_guild.json", "h5_competition.json"):
         overlay = json.loads(Path(__file__).with_name(name).read_text())
         for direction, commands in overlay.items():
             for cmd, fields in commands.items():

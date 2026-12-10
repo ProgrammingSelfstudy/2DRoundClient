@@ -5,7 +5,7 @@ import type { Session } from "./session.ts";
 import { fetchWithTimeout } from "./http.ts";
 
 export type Step = (name: string, state: "doing" | "done" | "fail", detail?: string) => void;
-export interface Server { srv_id: string; name: string; ip: string; port: number; is_maintain: boolean; }
+export interface Server { srv_id: string; name: string; ip: string; port: number; ws_url?: string; is_maintain: boolean; }
 export interface RoleIdentity { rid: number; srv_id: string; }
 export interface Entered extends RoleIdentity { name: string; created: boolean; token: string; }
 export class LoginRejectedError extends Error {}
@@ -76,7 +76,10 @@ export async function serverList(account: string): Promise<Server[]> {
   const out: Server[] = [];
   for (const m of list.matchAll(/\{srv_id="[^}]*\}/g)) {
     const e = m[0];
-    out.push({ srv_id: luaStr(e, "srv_id") ?? "", name: luaStr(e, "name") ?? "", ip: luaStr(e, "ip") ?? "", port: luaNum(e, "port") ?? 0, is_maintain: /is_maintain=true/.test(e) });
+    out.push({
+      srv_id: luaStr(e, "srv_id") ?? "", name: luaStr(e, "name") ?? "", ip: luaStr(e, "ip") ?? "",
+      port: luaNum(e, "port") ?? 0, ws_url: luaStr(e, "ws_url"), is_maintain: /is_maintain=true/.test(e),
+    });
   }
   if (out.length === 0) throw new Error("服务器列表为空");
   return out;
@@ -104,7 +107,7 @@ function loginArgs(account: string, token: string, srvId: string): Msg[] {
 // A saved token skips password login. A rejoin targets exactly the previous
 // server/role and never takes the new-role path.
 export async function enterGame(
-  session: Session, wsUrl: string, account: string, password: string, step: Step, savedToken?: string, target?: RoleIdentity,
+  session: Session, wsUrl: string, account: string, password: string, step: Step, savedToken?: string, target?: RoleIdentity, selectedServer?: string,
 ): Promise<Entered> {
   const run = async <T>(name: string, f: () => Promise<{ value: T; detail?: string }>): Promise<T> => {
     step(name, "doing");
@@ -119,7 +122,7 @@ export async function enterGame(
   };
 
   const token = savedToken ?? await run("账号登录（HTTP）", async () => ({ value: await httpLogin(account, password), detail: "拿到 token" }));
-  const srvId = target?.srv_id ?? await run("取服务器列表（HTTP）", async () => {
+  const srvId = target?.srv_id ?? selectedServer ?? await run("取服务器列表（HTTP）", async () => {
     const list = await serverList(account);
     const srv = list.find(s => !s.is_maintain) ?? list[0];
     return { value: srv.srv_id, detail: list.map(s => `${s.name}（${s.srv_id}）`).join("、") };

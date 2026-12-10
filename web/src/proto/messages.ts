@@ -3497,6 +3497,33 @@ export interface C60721 {
   price: number;
   count: number;
 }
+export interface C60722 {
+  view: number;
+  before: bigint;
+}
+export interface C60723 {
+  action: number;
+  subject: bigint;
+  quantity: number;
+  price: number;
+  request_id: string;
+}
+export type C60724 = Record<string, never>;
+export interface C60725 {
+  action: number;
+  season: number;
+  opponent: number;
+}
+export interface C60726 {
+  kind: number;
+  argument: number;
+}
+export interface C60727 {
+  kind: number;
+  season: number;
+  target: number;
+  choice: number;
+}
 export interface S1164 {
   code: number;
   msg: string;
@@ -20019,4 +20046,34 @@ export interface S60721 {
   amount: number;
   currency_id: number;
   cost: bigint;
+}
+export interface S60722 {
+  code: number;
+  msg: string;
+  data: string;
+}
+export interface S60723 {
+  code: number;
+  msg: string;
+  data: string;
+}
+export interface S60724 {
+  code: number;
+  msg: string;
+  data: string;
+}
+export interface S60725 {
+  code: number;
+  msg: string;
+  data: string;
+}
+export interface S60726 {
+  code: number;
+  msg: string;
+  data: string;
+}
+export interface S60727 {
+  code: number;
+  msg: string;
+  data: string;
 }

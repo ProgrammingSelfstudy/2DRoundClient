@@ -2,6 +2,7 @@
 """Build a focused UI overlay from original APK resources; never mutate an existing release.
 
 Usage: build_campaign_ui.py ORIGINAL_ROOT BASE_RELEASE FRAGMENT
+ORIGINAL_ROOT can be base_decompiled, its parent, or a legacy recovery root.
 The feature resource manifests and table exporters live beside this script.
 """
 import hashlib
@@ -10,7 +11,6 @@ import io
 import json
 import re
 import sys
-import zipfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,6 +20,7 @@ from csb_tree import tree
 from build_release import atlas_json
 from skel_to_json import convert, convert_json
 from lua_ui_data import table, Literal
+from original_assets import OriginalAssets
 
 
 class ImageThumbnailFallback(NamedTuple):
@@ -60,43 +61,19 @@ def campaign_inputs(lua):
     return layouts, resources, [(name, None) for name in models], tables
 
 
-def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui", layout_styles=False, artwork=None):
+def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui", layout_styles=False):
     import plistlib
     from PIL import Image, ImageOps
-    sys.path.insert(0, str(original / "outputs/recovery-tools"))
-    from resource_hash import resource_hash
+    source_assets = OriginalAssets(original)
+    original_file = source_assets.file
+    decoded_image = source_assets.image
     assert not output.exists(), f"Output already exists: {output}"
     output.mkdir(parents=True)
-    raw = original / "outputs/apk-extracted/assets/HASH"
     old = json.loads((base / "manifest.web.json").read_text())
     known = {v["src"]: k for k, v in old["files"].items() if "src" in v and not v.get("thumbnail")}
-    decoded = {Path(r["source"]).stem: r for r in json.loads((original / "outputs/decrypted-assets/manifest.json").read_text()) if r.get("status") == "decoded"}
     files, seen, missing = {}, set(), []
-    lua = original / "outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
-    layouts, resources, models, tables = inputs(lua)
+    layouts, resources, models, tables = inputs(source_assets.lua)
     thumbnails = {entry.primary: entry for entry in resources if isinstance(entry, ImageThumbnailFallback)}
-
-    def original_file(source):
-        h = resource_hash(source)
-        return raw / h[0] / (h + Path(source).suffix)
-
-    def decoded_image(source):
-        entry = decoded.get(resource_hash(source))
-        if not entry:
-            return None
-        path = original / entry["decoded"]
-        if path.is_file():
-            return path.read_bytes(), path.suffix[1:]
-        archive = original.parent / "decrypted-images.zip"
-        if not archive.is_file():
-            return None
-        with zipfile.ZipFile(archive) as images:
-            try:
-                data = images.read("decoded/" + path.name)
-            except KeyError:
-                return None
-        assert hashlib.sha256(data).hexdigest() == entry["decoded_sha256"], source
-        return data, path.suffix[1:]
 
     def put(logical, body, ext, source, **info):
         full_digest = hashlib.sha256(body).hexdigest()
@@ -240,9 +217,6 @@ def build(original, base, output, *, inputs=campaign_inputs, group="campaign-ui"
         resource(source)
     for name, action in dict.fromkeys(models):
         model(name, action)
-    for logical, image in (artwork or {}).items():
-        with Image.open(image) as art:
-            put(logical, image.read_bytes(), "webp", image.relative_to(Path(__file__).parent).as_posix(), w=art.width, h=art.height)
     for logical, data in tables.items():
         put(logical, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode(), "json", "recovered-lua-ui-config")
     (output / "missing-original-resources.json").write_text(json.dumps(sorted(set(missing)), ensure_ascii=False, indent=2))

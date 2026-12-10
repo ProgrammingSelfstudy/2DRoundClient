@@ -27,6 +27,7 @@ interface ViewState {
 
 interface Actions {
   close(): void;
+  openMarket?(): void;
   refresh(): void;
   buy(section: ShopSection, offer: ShopOffer, count: number): void;
   notice(text: string): void;
@@ -275,16 +276,17 @@ export async function buildShopPage(parent: Node, actions: Actions) {
       else currency = target === MARKET ? MARKET : pointsCurrency;
       draw();
     };
-    const tabIds = [MARKET, ARENA, PRESTIGE];
-    const tabs = await Promise.all(["贝里市场", "积分", "声望商城"].map(async (title, i) => {
+    const tabIds = [MARKET, ARENA, PRESTIGE, 0];
+    const tabTitles = actions.openMarket ? ["贝里市场", "积分", "声望商城", "交易行"] : ["贝里市场", "积分", "声望商城"];
+    const tabs = await Promise.all(tabTitles.map(async (title, i) => {
       const tab = await buildLayout(tabTree, node("tab_container"), { hide: ["tab_tips", "red_num"] });
-      tab.root.name = `shop_tab_${tabIds[i]}`;
+      tab.root.name = i === 3 ? "shop_tab_market" : `shop_tab_${tabIds[i]}`;
       // MallWindow2 places at most four tabs with a 5 px leading inset and a 125 px step.
       place(tab.root, 5 + i * 125, 0);
       const button = tab.byName.get("tab_btn")!;
       const label = tab.byName.get("title")!;
       setText(label, title, 118);
-      touch(button, () => selectTab(tabIds[i]));
+      touch(button, () => { if (i === 3) actions.openMarket?.(); else selectTab(tabIds[i]); });
       return { label: label.getComponent(Label)!, selected: tab.byName.get("select_bg")! };
     }));
 
@@ -388,6 +390,11 @@ export async function buildShopPage(parent: Node, actions: Actions) {
     return {
       root,
       render(value: ViewState) { state = value; draw(); },
+      arenaPoints() {
+        prestigeOpen = false;
+        currency = pointsCurrency = ARENA;
+        draw();
+      },
       // 伟大召唤处's 声望商城 (openSeerpalaceShopWindow) opens the prestige shop directly
       prestige() { selectTab(PRESTIGE); },
       show(on: boolean) {

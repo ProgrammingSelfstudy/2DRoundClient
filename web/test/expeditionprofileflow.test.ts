@@ -14,7 +14,7 @@ test("city avatar and expedition map taps open their original profile and exchan
   skip: !options.releaseDir && "requires the Cocos 3.8.8 bundle and dev54 expedition/profile overlay",
 }, async t => {
   assert.ok(options.engineDir && options.typescriptPath, "Set COCOS_JS_DIR and COCOS_TYPESCRIPT");
-  const { cc, canvas, load, tapCenter, settle, wheel } = await cocosFixture({ ...options, designOrigin: true });
+  const { cc, canvas, load, tapCenter, settle, wheel } = await cocosFixture({ ...options, designOrigin: true, omitAssets: ["tables/planesafk_ui.json"] });
   const windows = new (load("windows").Windows)(canvas);
   t.after(async () => { windows.destroy(); await settle(); });
   const requests: { cmd: number; body: Msg }[] = [], toasts: string[] = [];

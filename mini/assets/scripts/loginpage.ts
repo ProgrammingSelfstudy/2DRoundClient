@@ -2,6 +2,7 @@
 // background and logo are original images of the release too. 720x1280 portrait like the original.
 import { Color, EditBox, HorizontalTextAlignment, Label, Node, Sprite, UITransform, VerticalTextAlignment, view } from "cc";
 import { loadJson, spriteFrame } from "./cdn";
+import { buildRealmPicker, type RealmChoice } from "./loginrealm";
 import { LNode, buildLayout } from "./ui";
 
 import { W, H } from "./design";
@@ -39,6 +40,7 @@ export interface LoginPage {
   password: EditBox;
   setStatus(text: string, error?: boolean): void;
   setBusy(busy: boolean): void;
+  setRealms(realms: readonly RealmChoice[], selected: string, changed: (realm: string) => void): void;
   onLogin(f: () => void): void;
   onRegister(f: () => void): void;
   readonly remember: boolean;
@@ -110,6 +112,17 @@ export async function buildLoginPage(canvas: Node, account: string, remember = t
   status.node.setPosition(0, -505, 0);
   const footer = text(root, "", 22, rgba(255, 255, 255, 210), 600, 40);
   footer.node.setPosition(0, -560, 0);
+  const setStatus = (message: string, error = false) => {
+    status.string = message;
+    status.color = error ? rgba(255, 110, 110) : rgba(255, 255, 255);
+  };
+  let realmPicker: Awaited<ReturnType<typeof buildRealmPicker>>;
+  try {
+    realmPicker = await buildRealmPicker(root, () => setStatus("区服列表加载失败，请重试。", true));
+  } catch (e) {
+    root.destroy();
+    throw e;
+  }
 
   let busy = false;
   let onLogin = () => {}, onRegister = () => {};
@@ -155,14 +168,20 @@ export async function buildLoginPage(canvas: Node, account: string, remember = t
     maskPassword,
     account: acct,
     password: pass,
-    setStatus: (t, error = false) => { status.string = t; status.color = error ? rgba(255, 110, 110) : rgba(255, 255, 255); },
-    setBusy: b => { busy = b; if (loginText) loginText.string = b ? "登陆中…" : "登陆"; for (const n of [bLogin, bRegist]) n?.getComponent(Sprite) && (n.getComponent(Sprite)!.grayscale = b); },
+    setStatus,
+    setBusy: b => {
+      busy = b;
+      realmPicker.setBusy(b);
+      if (loginText) loginText.string = b ? "登陆中…" : "登陆";
+      for (const n of [bLogin, bRegist]) n?.getComponent(Sprite) && (n.getComponent(Sprite)!.grayscale = b);
+    },
+    setRealms: realmPicker.setRealms,
     onLogin: f => { onLogin = f; },
     root,
     onRegister: f => { onRegister = f; },
     setFooter: t => { footer.string = t; },
     setNote: t => { note.string = t; },
-    hide: () => { root.active = false; },
+    hide: () => { realmPicker.close(); root.active = false; },
     relayout: cover
   };
 }

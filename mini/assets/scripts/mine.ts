@@ -8,8 +8,7 @@ import type { AdventureArt, AdventureBase } from "./adventuredata";
 import { battleMap } from "./adventuredata";
 import { attempt, type App } from "./app";
 import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
-import { H, W } from "./design";
+import { defineBattleWindow } from "./battlewindow";
 import { isDungeonHero } from "./dungeonrules";
 import { buildDungeonConfirm, buildDungeonRuleTip, buildDungeonSettlement } from "./dungeonresults";
 import { buildFormPanel } from "./formpanel";
@@ -23,7 +22,6 @@ import {
   showMineBoxTip, type MineLog, type MineShow, type MyMine,
 } from "./minewindows";
 import type { Msg } from "./shared/proto/codec";
-import { blockInput } from "./ui";
 
 export interface MineHost {
   art(): AdventureArt | undefined;
@@ -76,11 +74,7 @@ export function mineFeature(app: App, host: MineHost) {
   const confirm = windows.define("popup", buildDungeonConfirm, window => window.close());
   const lost = windows.define("popup", parent => buildDungeonSettlement(parent, false), window => window.close());
   const form = windows.define("popup", parent => buildFormPanel(parent, app.toast, () => store.role.lev), window => window.close());
-  const battle = windows.define("popup", async parent => {
-    const scene = await buildBattleScene(parent, "battle", undefined, true);
-    blockInput(scene.root, W, H);
-    return scene;
-  }, scene => { scene.stop(); scene.show(false); });
+  const battle = defineBattleWindow(windows, { originalOnly: true });
 
   const mine = (): MineArt => mineArt(host.art()!)!;
   const passId = () => host.base()?.passId ?? 0;
@@ -242,7 +236,7 @@ export function mineFeature(app: App, host: MineHost) {
   async function attack(at: number, room: number) {
     if (fighting) return;
     const current = serial, still: Current = () => current === serial;
-    const feed = new Feed(session, [20027, 20002, 20004, 20649]);
+    const feed = Feed.forFight(session, 20649);
     fighting = true;
     let result: Msg | undefined;
     try {

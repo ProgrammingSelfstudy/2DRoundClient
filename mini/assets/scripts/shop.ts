@@ -5,7 +5,7 @@ import {
   type ShopOffer, type ShopOrder, type ShopSection,
 } from "./shared/shop";
 
-export function shopFeature(app: App) {
+export function shopFeature(app: App, openMarket: () => void) {
   const role = app.session.last.get(10301);
   const storageKey = role?.rid && role.srv_id ? `h5-shop:${role.srv_id}:${role.rid}` : "";
   let sections: ShopSection[] = [];
@@ -17,6 +17,7 @@ export function shopFeature(app: App) {
 
   const page = app.windows.define("popup", async parent => buildShopPage(parent, {
     close,
+    openMarket,
     refresh: () => { if (pending) void settle(); else void refresh(); },
     buy: submit,
     notice,
@@ -105,13 +106,15 @@ export function shopFeature(app: App) {
     else paint();
   }
 
-  async function open(prestige = false) {
+  async function open(target?: "arena" | "prestige") {
     const request = ++opening;
     const w = await page.front();
     if (request !== opening || !w.root.isValid) return;
-    if (w.root.active) { if (prestige) w.prestige(); return; }
-    w.show(true);
-    if (prestige) w.prestige();
+    const alreadyOpen = w.root.active;
+    if (!alreadyOpen) w.show(true);
+    if (target === "arena") w.arenaPoints();
+    if (target === "prestige") w.prestige();
+    if (alreadyOpen) return;
     paint();
     if (pending) notice(pendingText(pending));
     await refresh();
@@ -122,5 +125,5 @@ export function shopFeature(app: App) {
     page.hide();
   }
 
-  return { open: () => open(), openPrestige: () => open(true), close };
+  return { open: () => open(), openArena: () => open("arena"), openPrestige: () => open("prestige"), close };
 }

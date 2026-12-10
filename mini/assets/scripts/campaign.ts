@@ -54,7 +54,7 @@ export function campaignFeature(app: App, navigate: (target: string) => void, on
     if (p.gate()) { attempt(app, refreshHook); return; }
     if (attemptedStage === id) return;
     attemptedStage = id;
-    const feed = new Feed(session, [20027, 20002, 20004, 13016, 13001]);
+    const feed = Feed.forFight(session, 13016, 13001);
     activeFeed = feed;
     p.beginStage(id);
     onChallenge();
@@ -117,6 +117,7 @@ export function campaignFeature(app: App, navigate: (target: string) => void, on
     p.onStronger(() => navigate("stronger"));
     const draw = () => {
       p.setDrama(store.drama, store.role.lev);
+      quick.ready()?.setStage(p.maxDunId());
       if (p.root.active) startIfReady(p);
     };
     const stopDrama = store.follow("drama", draw);

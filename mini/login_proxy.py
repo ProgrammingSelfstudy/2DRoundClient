@@ -3,13 +3,15 @@
 import re
 from http.client import HTTPException
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 PREFIX = "/loginapi"
 ACCOUNT_SUFFIXES = ("/userlogin/userLogins2", "/userlogin/userLogins", "/userlogin/userRegs")
 MAX_ACCOUNT_FORM = 8 << 10
 MAX_PAY_PROOF = 2 << 20
 PAY_PATH = re.compile(r"/pay/(order|status|proof)/[A-Za-z0-9_-]{1,96}")
+LOCAL_LOGIN_OPENER = build_opener(ProxyHandler({}))
 
 
 def request_path(target):
@@ -74,9 +76,11 @@ def login_response(handler, base):
             headers["Content-Type"] = content_type
 
     req = Request(base + target, data=form, headers=headers, method=handler.command)
+    hostname = urlsplit(base).hostname
+    open_upstream = LOCAL_LOGIN_OPENER.open if hostname in ("127.0.0.1", "::1", "localhost") else urlopen
     try:
         try:
-            response = urlopen(req, timeout=8)
+            response = open_upstream(req, timeout=8)
         except HTTPError as error:
             response = error
         with response as upstream:

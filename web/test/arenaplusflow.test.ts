@@ -29,7 +29,7 @@ test("original city icons reach recordings, ladder, local and weekly tournament 
       parent.addChild(root);
       return { root, stop() {}, show(on: boolean) { root.active = on; }, async start(msg: Msg, map: number) {
         maps.push(map);
-        assert.deepEqual((msg.objects as Msg[]).map(entry => entry.star), [5]);
+        assert.deepEqual((msg.objects as Msg[]).map(entry => [entry.pos, entry.star]), [[9, 5], [18, 4]]);
       }, round() {}, caption() {}, async play() {}, async playRoundStart() {} };
     },
   });
@@ -55,7 +55,9 @@ test("original city icons reach recordings, ladder, local and weekly tournament 
       queueMicrotask(() => {
         const answer = (message: Msg) => this.push(cmd, message);
         const ok = (extra: Msg = {}) => answer({ code: 1, ...extra });
-        const fight = () => this.push(20027, { combat_type: combat, objects: [{ object_type: 2, star: 5 }, { object_type: 2, star: 4 }] });
+        const fight = () => this.push(20027, { combat_type: combat, objects: [
+          { object_type: 2, pos: 9, star: 5 }, { object_type: 2, pos: 18, star: 4 },
+        ] });
         switch (cmd) {
           case 13300: answer({ friend_list: [] }); break;
           case 13311: answer({ friend_req_list: [] }); break;

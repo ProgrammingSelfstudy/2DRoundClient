@@ -1,9 +1,8 @@
 import { Node } from "cc";
 import { attempt, type App } from "./app";
 import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
+import { defineBattleWindow } from "./battlewindow";
 import { hasFile, loadJson } from "./cdn";
-import { H, W } from "./design";
 import { dungeonPartners } from "./dungeondata";
 import { buildDungeonConfirm } from "./dungeonresults";
 import { dungeonRows, isDungeonHero } from "./dungeonrules";
@@ -19,7 +18,6 @@ import {
 } from "./practisetowerrules";
 import type { Msg } from "./shared/proto/codec";
 import { buildTowerStatistics } from "./startowerstatistics";
-import { blockInput } from "./ui";
 
 type Current = () => boolean;
 type TowerTeam = { formation_type: number; hallows_id: number; pos_info: { pos: number; id: number }[] };
@@ -67,11 +65,7 @@ export function practiseTowerFeature(app: App) {
     window.root.name = "practise_tower_statistics";
     return window;
   }, window => window.close());
-  const battle = windows.define("popup", async parent => {
-    const scene = await buildBattleScene(parent, "battle", (await data()).units);
-    blockInput(scene.root, W, H);
-    return scene;
-  }, scene => { scene.stop(); scene.show(false); });
+  const battle = defineBattleWindow(windows, { units: async () => (await data()).units });
 
   const visible = () => !!page.ready()?.root.activeInHierarchy;
   const stopInfo = session.on(29100, msg => {
@@ -227,7 +221,7 @@ export function practiseTowerFeature(app: App) {
   async function fight(floor: PractiseFloor, team: TowerTeam, current: Current) {
     fighting = true;
     let keepBattle = false;
-    const feed = new Feed(session, [20027, 20002, 20004, 29102, 29100]);
+    const feed = Feed.forFight(session, 29102, 29100);
     try {
       const [scene, rules] = await Promise.all([battle.front(), data()]);
       if (!current()) return;

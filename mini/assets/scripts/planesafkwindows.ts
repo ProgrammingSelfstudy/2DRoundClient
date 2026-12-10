@@ -67,6 +67,7 @@ function planeHeroGrid(view: Node, heroes: PlaneHero[], table: PartnerTable, hea
 
 export async function buildPlaneRoster(parent: Node, heroes: PlaneHero[], table: PartnerTable, dismiss: () => void) {
   const [{ root, byName }, health] = await Promise.all([planePopup(parent, "planes/planes_hero_list_panel", dismiss), planeHealth()]);
+  dungeonText(byName.get("win_title")!, "英雄列表", 290);
   dungeonText(byName.get("bg_tips")!, "仅限五星及以上英雄参战", 590);
   dungeonText(byName.get("bg_tips_0")!, "雇佣的英雄只可在该玩法中被使用，副本重置后将清空所有雇佣英雄", 600);
   planeHeroGrid(byName.get("scroll_container")!, heroes, table, health, 5, 119, 142, .9);

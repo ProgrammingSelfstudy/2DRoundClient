@@ -313,5 +313,10 @@ export function payFeature(app: App, inspectHero: (bid: number, source: Node) =>
     stops.forEach(stop => stop());
     document.removeEventListener("visibilitychange", resumed);
   });
-  return { open, close };
+  async function orderProduct(product: number, known: { name: string; cents: number }) {
+    await open("recharge");
+    if (tables) await checkout(visit, tables, product, known);
+  }
+
+  return { open, close, orderProduct };
 }

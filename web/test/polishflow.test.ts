@@ -22,7 +22,7 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   const { cc, canvas, load, tapCenter, settle, bounds, assertInside, setVisibleHeight } = await cocosFixture({
     ...options,
     battleScene(engine, parent, mode) {
-      assert.equal(mode, "campaign");
+      assert.equal(mode ?? "battle", "battle");
       const root = new engine.Node("hook");
       root.layer = parent.layer;
       root.active = false;

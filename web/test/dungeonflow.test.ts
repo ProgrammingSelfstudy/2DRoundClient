@@ -28,7 +28,7 @@ test("Cocos clicks through training, dungeon battles and sweeps, then expedition
   assert.ok(options.engineDir && options.typescriptPath, "Set COCOS_JS_DIR and COCOS_TYPESCRIPT");
   const playback: { map: number; combat: number; heroes: number[] }[] = [];
   const { cc, canvas, load, tap, tapAt, tapCenter, wheel, settle, bounds, setVisibleHeight } = await cocosFixture({
-    ...options, designOrigin: true,
+    ...options, designOrigin: true, omitAssets: ["tables/planesafk_ui.json"],
     battleScene(engine, parent, mode, units) {
       assert.equal(mode, "battle");
       assert.deepEqual(Array.from(units[860011]), ["H30055", 1000]);

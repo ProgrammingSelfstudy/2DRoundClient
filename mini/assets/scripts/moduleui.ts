@@ -77,7 +77,7 @@ export async function uiItem(parent: Node, id: number, count: number, x: number,
   return n;
 }
 
-export function uiScroll(view: Node, axis: "x" | "y" = "y") {
+export function uiScroll(view: Node, axis: "x" | "y" = "y", capture = false) {
   const ut = view.getComponent(UITransform)!;
   // A Mask owns a render component in Creator. Original CSB viewports can already have a Sprite,
   // so put clipping on a separate child, preserving the CSB viewport's world rectangle.
@@ -87,7 +87,7 @@ export function uiScroll(view: Node, axis: "x" | "y" = "y") {
   const content = uiNode(clip, "content", x, y, ut.width, 0);
   // The content's origin is already at the viewport's top left. Keep layout placement on that same origin.
   content.getComponent(UITransform)!.setAnchorPoint(0, 1);
-  const scroll = dragScroll(view, content, axis);
+  const scroll = dragScroll(view, content, axis, capture);
   const offset = () => axis === "y" ? content.position.y - y : x - content.position.x;
   const scrollTo = (value: number) => {
     const moved = Math.min(maxOffset, Math.max(0, value));

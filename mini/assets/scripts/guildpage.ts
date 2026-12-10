@@ -1,4 +1,5 @@
 import { Color, Mask, Node } from "cc";
+import { canvasButton } from "./canvasui";
 import { hasFile } from "./cdn";
 import { itemIcon, place, sizeOf } from "./inventorydialog";
 import { GREEN, plainText, WHITE } from "./moduleui";
@@ -16,6 +17,7 @@ import { H, W } from "./design";
 
 export interface GuildPageApi extends GuildDialogs {
   open(section: GuildSection): void;
+  redbags(): void;
   act(action: GuildAction): void;
   notify(message: string): void;
 }
@@ -215,6 +217,7 @@ export async function buildGuildHome(parent: Node, ctx: GuildContext, api: Guild
   gauge(part(scene, "progress"), next ? int(info.exp) : 1, next || 1);
   button(part(scene, "check_member_btn"), "公会管理", () => api.open("members"));
   button(part(scene, "notice_btn"), "公会日志", () => api.open("notice"));
+  canvasButton(bottom, "guild_redbags", "公会红包", 204, 146, 148, 48, api.redbags);
   const edit = part(scene, "sign_btn"), rename = part(scene, "change_name_btn");
   edit.active = manager(ctx.identity.post);
   rename.active = ctx.identity.post === 1;

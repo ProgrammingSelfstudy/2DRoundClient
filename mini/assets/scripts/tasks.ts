@@ -27,6 +27,35 @@ const TARGETS: Record<string, string> = {
   evt_eqm_compound: "forge", evt_artifact_compose: "forge", evt_partner_decompose: "heroes", evt_expedition_fight: "expedition",
 };
 
+function trialDestination(id: number): string | undefined {
+  if (id === 40000 || id === 40010) return "tower";
+  if (id === 41000 || id === 41010) return "arena";
+  if (id >= 42000 && id < 42100) return "champion";
+  if (id >= 42100 && id < 42200) return "weekly-champion";
+  if (id >= 42200 && id < 42300) return "peak";
+  if (id >= 43000 && id < 43300 || id === 90080) return "arena";
+  if (id >= 44000 && id < 44100) return "guild";
+  if (id >= 46000 && id < 46100) return "endless";
+  if (id >= 46800 && id < 46900) return "planesafk";
+  if (id >= 51000 && id < 51200) return "ladder";
+  if (id >= 52000 && id < 53600 || id === 53710) return "heroes";
+  if (id === 48000 || id === 48010 || id === 90010 || id === 90020) return "artifacts";
+  if (id === 49000) return "friends";
+  if (id === 53610) return "champion";
+  if (id === 53620) return "weekly-champion";
+  if (id === 53630) return "peak-predictions";
+  if (id >= 75000 && id <= 75020) return "talents";
+  if (id >= 76000 && id <= 76220) return "territory";
+  if (id === 77310) return "king";
+  if (id >= 78000 && id <= 78020) return "legend";
+  if (id === 90050 || id === 90090) return "guild-redbags";
+  if (id === 90110) return "recharge";
+}
+
+function trialDescription(id: number, desc: string) {
+  return id === 43210 || id === 43220 ? desc.replace("出血", "灼烧") : desc;
+}
+
 function text(node: Node | undefined, value: string, width?: number, size = 22) {
   if (!node) return;
   const l = node.getComponent(Label);
@@ -41,7 +70,8 @@ export function taskFeature(app: App, navigate: (target: string) => void) {
   const definitions = () => tableWork ??= loadJson<Table>("tables/task_ui.json").then(t => (table = t)).catch(e => { tableWork = undefined; throw e; });
   const lists: Record<TaskTab, Map<number, Task>> = { 1: new Map(), 2: new Map(), 3: new Map() };
   let activity = Number(app.session.last.get(10302)?.activity ?? 0), claimedBoxes = new Set<number>();
-  let refreshWork: Promise<void> | undefined, pending = false, tab: TaskTab = 1, expType = 0;
+  let refreshWork: Promise<void> | undefined, tab: TaskTab = 1, expType = 0;
+  let pending: { tab: TaskTab; id: number } | "box" | undefined;
   const watchers = new Set<() => void>();
   const tabRed = (which: TaskTab) => (which !== 3 || app.store.role.lev >= (table?.expOpen ?? 55)) &&
     (Array.from(lists[which].values()).some(t => t.finish === 1 && (which !== 1 || (table?.quests[String(t.id)]?.lev ?? 0) <= app.store.role.lev)) || which === 1 && !!table?.boxes.some(b => activity >= b.activity && !claimedBoxes.has(b.activity)));
@@ -135,12 +165,12 @@ export function taskFeature(app: App, navigate: (target: string) => void) {
         if (claimedBoxes.has(b.activity) || activity < b.activity) {
           const p = await rewardPreview.front(); await p.fill(b); p.show(true); return;
         }
-        pending = true;
+        pending = "box";
         try {
           const reply = await app.session.request(20301, { activity: b.activity }, 20301);
           app.toast(String(reply.msg || (Number(reply.code) === 1 ? "领取成功" : "领取失败")));
           await refresh();
-        } finally { pending = false; changed(); }
+        } finally { pending = undefined; changed(); }
       }));
     }
     let rendering: Promise<void> | undefined, dirty = false;
@@ -182,15 +212,23 @@ export function taskFeature(app: App, navigate: (target: string) => void) {
             if (dirty || !w.root.isValid) break;
             const task = tasks[i], d = defs[String(task.id)];
             const cell = await buildLayout(selected === 1 ? taskLayout : selected === 2 ? featLayout : expItemLayout, scroll.content, { panelImages: true });
+            if (selected === 3) cell.root.name = `trial_${task.id}`;
             cell.root.setPosition((width - (selected === 1 ? 616 : 610)) / 2, -i * height - (selected === 1 ? 121 : selected === 2 ? 148 : 135), 0);
             const by = cell.byName, p = rows(task.progress)[0];
             const value = Number(p?.value ?? 0), target = Number(p?.target_val ?? d.target_val ?? 0);
             const ready = task.finish === 1, completed = task.finish >= 2;
+            const destination = selected === 3 ? (target > 0 ? trialDestination(task.id) : undefined) : TARGETS[d.cli_label];
+            const submitting = pending && pending !== "box" && pending.tab === selected && pending.id === task.id;
             let button: Node;
             if (selected === 3) {
               const parent = by.get("main_container")!;
-              text(by.get("title"), d.name, 280, 21);
-              const desc = uiLabel(parent, "description", plainText(d.desc), -145, -16, 270, 64, 19);
+              const title = by.get("title")!;
+              text(title, d.name, 146, 21);
+              const titleLabel = title.getComponent(Label)!;
+              titleLabel.horizontalAlign = HorizontalTextAlignment.LEFT;
+              titleLabel.enableWrapText = false;
+              const description = plainText(trialDescription(task.id, d.desc));
+              const desc = uiLabel(parent, "description", description, -145, -16, 270, 64, 19);
               desc.horizontalAlign = HorizontalTextAlignment.LEFT;
               by.get("pic_has")!.active = completed;
               by.get("share_btn")!.active = completed;
@@ -202,12 +240,16 @@ export function taskFeature(app: App, navigate: (target: string) => void) {
               }
               by.get("share_btn")!.on(Node.EventType.TOUCH_END, () => attempt(app, async () => {
                 if (scroll.moved()) return;
-                await navigator.clipboard.writeText(`已完成进阶历练「${d.name}」：${plainText(d.desc)}`);
+                await navigator.clipboard.writeText(`已完成进阶历练「${d.name}」：${description}`);
                 app.toast("历练记录已复制");
               }));
-              button = by.get("comfirm_btn")!; button.active = ready;
-              text(button.getChildByName("label")!, pending ? "领取中" : "领取", 100, 22);
-              if (!ready && !completed) uiLabel(parent, "progress", `${value}/${target}`, 235, -3, 120, 50, 20, GREEN);
+              button = by.get("comfirm_btn")!;
+              button.active = ready || !!destination && !completed;
+              text(button.getChildByName("label")!, ready ? (submitting ? "领取中" : "领取") : "前往", 100, 22);
+              if (!ready && !completed) {
+                uiLabel(parent, "progress", target > 0 ? `${value}/${target}` : "本服暂未开放",
+                  235, destination ? 38 : -3, 124, 40, 19, target > 0 ? GREEN : INK);
+              }
               for (let j = 0; j < Math.min(2, d.rewards.length); j++) await uiItem(by.get(`item_node_${j + 1}`)!, d.rewards[j][0], d.rewards[j][1], 0, 0, 0.6);
             } else {
               const desc = by.get("task_desc")!;
@@ -219,7 +261,7 @@ export function taskFeature(app: App, navigate: (target: string) => void) {
               text(by.get("value"), `${value}/${target}`, selected === 1 ? 195 : 120, 18);
               by.get("progress")!.getComponent(Sprite)!.fillRange = target > 0 ? Math.min(1, value / target) : 0;
               button = by.get("goto_btn")!;
-              text(button.getChildByName("label")!, pending ? "提交中" : ready ? "提交" : "前往", 100, 22);
+              text(button.getChildByName("label")!, submitting ? "提交中" : ready ? "提交" : "前往", 100, 22);
               button.getComponent(Sprite)!.spriteFrame = await atlasFrame("ui/common/common.json", ready ? "common_1027.png" : "common_1098.png");
               const rewards = d.rewards;
               const holder = selected === 1 ? by.get("goods_con")! : by.get("container")!;
@@ -228,18 +270,18 @@ export function taskFeature(app: App, navigate: (target: string) => void) {
             button.on(Node.EventType.TOUCH_END, () => {
               if (scroll.moved() || pending || Number(lists[selected].get(task.id)?.finish) >= 2) return;
               if (!ready) {
-                const target = TARGETS[d.cli_label];
-                if (!target) return app.toast(plainText(d.desc));
-                w.close(); navigate(target); return;
+                if (!destination) return app.toast(plainText(d.desc));
+                w.close(); navigate(destination); return;
               }
               attempt(app, async () => {
-                pending = true; text(button.getChildByName("label")!, "提交中", 100, 22);
+                pending = { tab: selected, id: task.id };
+                text(button.getChildByName("label")!, selected === 3 ? "领取中" : "提交中", 100, 22);
                 try {
                   const cmd = selected === 1 ? 10406 : selected === 2 ? 16402 : 25812;
                   const reply = await app.session.request(cmd, { id: task.id }, cmd);
                   app.toast(String(reply.msg || (Number(reply[selected === 1 ? "flag" : "code"]) === 1 ? "领取成功" : "领取失败")));
                   await refresh();
-                } finally { pending = false; changed(); }
+                } finally { pending = undefined; changed(); }
               });
             });
           }

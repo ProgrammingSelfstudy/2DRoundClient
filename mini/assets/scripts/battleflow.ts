@@ -1,6 +1,4 @@
-// Plays one campaign fight against the server, in the order the original does (see internal/game/fight.go of the server):
-//   13003 -> 20000, 20027 (who fights)   20001 (the scene is ready) -> 20001, 20002 (round start)
-//   20019 (start animation over) -> 20004 (the attacks)   20005 (attacks played) -> 20002 of the next round, or 13016 (the result)
+// Shared round playback for live battles and recordings. Each mode supplies its settlement command.
 import type { GameplaySession } from "./shared/session";
 import type { Msg } from "./shared/proto/codec";
 import type { BattleScene } from "./battlescene";
@@ -15,6 +13,10 @@ export class Feed {
   private stop: (() => void)[];
   private session: BattleSession;
   private failure?: Error;
+
+  static forFight(session: BattleSession, result: number, ...extra: number[]): Feed {
+    return new Feed(session, [20027, 20002, 20004, result, ...extra]);
+  }
 
   constructor(session: BattleSession, cmds: number[]) {
     this.session = session;
@@ -74,11 +76,13 @@ export async function runFight(feed: Feed, scene: BattleScene, opening: Msg, map
   onSceneShown?.();
   feed.send(20001);
   let next = await feed.take([20002, resultCmd]);
+  const balance = (opening.string_ext_args as Msg[] | undefined)?.some(row => row.param === "h5.trial.balance.8");
   for (let round = 0; round < 60; round++) { // the server's script never runs this long
     if (next.cmd === resultCmd) return next.msg;
     const roundNumber = Number(next.msg.action_count) || round + 1;
     if (showRound) {
-      if (replay) scene.caption(`录像回放 · 第${roundNumber}/${MAX_ROUNDS}回合`);
+      if (balance && roundNumber >= 8) scene.caption(`第${roundNumber}/${MAX_ROUNDS}回合 · 天平模式 受疗降低30%`);
+      else if (replay) scene.caption(`录像回放 · 第${roundNumber}/${MAX_ROUNDS}回合`);
       else scene.round(roundNumber, MAX_ROUNDS);
     }
     const startPlays = next.msg.skill_plays as Msg[] | undefined;

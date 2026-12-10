@@ -4,14 +4,16 @@ import { CLIENT_VERSION, loadRelease } from "./cdn";
 import { mountFeedback, type FeedbackResult } from "./feedback";
 import { enterCity } from "./game";
 import { buildLoginPage, type LoginPage } from "./loginpage";
-import { mountNetworkPrompt, retryStartup } from "./networkprompt";
+import { mountNetworkPrompt } from "./networkprompt";
+import { retryStartup } from "./startupretry";
 import { H5_OPERATION_LOG_PREFIX, OperationLog } from "./operationlog";
 import { canRememberPassword, forgetPassword, readPassword, rememberPassword } from "./rememberedpassword";
 import { h5Timing } from "./polishtiming";
 import { loadH5City } from "./shared/city";
-import { enterGame, httpRegister, LoginRejectedError, randomCredentials, type Entered, type RoleIdentity } from "./shared/login";
+import { enterGame, httpRegister, LoginRejectedError, randomCredentials, serverList, type Entered, type RoleIdentity, type Server } from "./shared/login";
 import { GameSocket } from "./shared/net";
 import { Reconnect, type ConnectionState } from "./shared/reconnect";
+import { gatewayURL } from "./shared/release";
 import { Session } from "./shared/session";
 import { SocialSession } from "./shared/social";
 import { Store } from "./store";
@@ -56,8 +58,8 @@ function savedRole(saved?: SavedLogin): RoleIdentity | undefined {
 export async function prepareH5(canvas: Node, preview: boolean) {
   const log = new OperationLog(CLIENT_VERSION);
   log.record("appOpened");
-  const { release, page } = await retryStartup(async () => {
-    const release = await loadRelease();
+  const { release, page, servers } = await retryStartup(async () => {
+    const [release, servers] = await Promise.all([loadRelease(), preview ? Promise.resolve([]) : serverList("")]);
     log.setRelease(release.version);
     const rememberSupported = canRememberPassword();
     let account = "";
@@ -71,9 +73,9 @@ export async function prepareH5(canvas: Node, preview: boolean) {
       !preview && remember && account ? readPassword(account) : "",
     ]);
     if (page && page.account.string === account && !page.password.string) page.password.string = password;
-    return { release, page };
-  }, () => log.record("releaseFailed"));
-  return { log, release, page };
+    return { release, page, servers };
+  }, () => log.record("releaseFailed"), retry => mountNetworkPrompt(canvas, retry));
+  return { log, release, page, servers };
 }
 
 function keepConnected(session: Session, url: string, account: string, role: Entered,
@@ -100,7 +102,7 @@ function keepConnected(session: Session, url: string, account: string, role: Ent
   };
 }
 
-export function mountH5Login(canvas: Node, page: LoginPage, release: Release, query: URLSearchParams, log: OperationLog) {
+export function mountH5Login(canvas: Node, page: LoginPage, release: Release, servers: Server[], query: URLSearchParams, log: OperationLog) {
   page.setFooter(`资源版本 ${release.version}`);
   if (release.notice) page.setStatus(release.notice);
 
@@ -108,7 +110,7 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
   const session = new Session(sock);
   let connection: ReturnType<typeof keepConnected> | undefined;
   const gameplay = session.gameplay(() => connection?.ready === true);
-  const prompt = mountNetworkPrompt(() => {
+  const prompt = mountNetworkPrompt(canvas, () => {
     const url = new URL(location.href);
     url.searchParams.set("fresh", "1");
     if (url.href === location.href) location.reload();
@@ -123,11 +125,11 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     else if (state === "error") log.record("connectionError");
     else if (state.startsWith("closed")) log.record("disconnected");
   };
-  let disposeFeedback: (() => void) | undefined;
+  let feedback: ReturnType<typeof mountFeedback> | undefined;
   canvas.once(Node.EventType.NODE_DESTROYED, () => {
     connection?.dispose();
     session.close();
-    disposeFeedback?.();
+    feedback?.dispose();
     prompt.dispose();
   });
 
@@ -148,6 +150,37 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
   };
 
   let saved = savedLogin();
+  const defaultServer = servers.find(server => !server.is_maintain);
+  const realms = servers.map(server => {
+    let gateway: string | undefined;
+    if (!server.is_maintain) {
+      try {
+        gateway = server.ws_url ? gatewayURL(server.ws_url, location) :
+          server === defaultServer ? release.wsUrl : undefined;
+      } catch { /* Unavailable on this page's connection. */ }
+    }
+    return { server, gateway };
+  });
+  const requestedRealm = query.get("srv");
+  const initialRealm = requestedRealm || saved?.srv_id;
+  let selected = realms.find(realm => realm.gateway && realm.server.srv_id === initialRealm) ??
+    realms.find(realm => realm.gateway);
+  page.setRealms(realms.map(({ server, gateway }) => ({
+    value: server.srv_id,
+    label: server.name + (server.is_maintain ? "（维护中）" : gateway ? "" : "（暂不可用）"),
+    disabled: !gateway,
+    maintenance: server.is_maintain,
+  })), selected?.server.srv_id ?? "", id => {
+    selected = realms.find(realm => realm.gateway && realm.server.srv_id === id);
+    if (!selected) return;
+    page.setStatus(release.notice);
+    const url = new URL(location.href);
+    if (!url.searchParams.has("srv")) return;
+    url.searchParams.set("srv", id);
+    try { history.replaceState(history.state, "", url); } catch { /* The selected realm remains active. */ }
+  });
+  if (requestedRealm && requestedRealm !== selected?.server.srv_id) page.setStatus("所选区服暂不可用，请选择其他区服", true);
+
   const passwordHint = () => {
     page.password.placeholder = saved && saved.account === page.account.string.trim() ? "可直接点击登陆" : "请输入密码";
   };
@@ -177,6 +210,8 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
   const setBusy = (value: boolean) => { busy = value; page.setBusy(value); };
   const run = async (resume?: SavedLogin) => {
     if (busy || connection) return;
+    const realm = selected?.server.srv_id, gateway = selected?.gateway;
+    if (!realm || !gateway) return page.setStatus("暂无可登录区服", true);
     const account = resume?.account ?? page.account.string.trim();
     const password = page.password.string;
     if (!resume && (!account || !password)) return page.setStatus("请输入账号和密码", true);
@@ -187,9 +222,9 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     let windows: Windows | undefined;
     let entered: SavedLogin | undefined;
     try {
-      const role = await enterGame(session, release.wsUrl, account, password, (name, state) => {
+      const role = await enterGame(session, gateway, account, password, (name, state) => {
         if (state === "doing") page.setStatus(resume ? "正在恢复登录…" : `${name}…`);
-      }, resume?.token, savedRole(saved?.account === account ? saved : undefined));
+      }, resume?.token, savedRole(saved?.account === account && saved.srv_id === realm ? saved : undefined), realm);
       saved = entered = { account, token: role.token, rid: role.rid, srv_id: role.srv_id, at: Date.now() };
       try {
         localStorage.setItem("account", account);
@@ -205,17 +240,18 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
       page.setNote("");
       page.setStatus(`已进入游戏：${role.name}，正在加载主城…`);
       store.load(await loadH5City(session));
-      connection = keepConnected(session, release.wsUrl, account, role, (state, message) => {
+      connection = keepConnected(session, gateway, account, role, (state, message) => {
         if (state === "connected") prompt.hide();
         else if (state === "reconnecting") prompt.reconnecting();
         else requireLogin(message ?? "请重新登录后继续游戏。", entered);
       });
       windows = new Windows(canvas);
       const tips = windows.layer("tip");
-      const app: App = { session: gameplay, store, windows, log, query, ensureConnected: connection.ensureConnected, toast: text => toast(tips, text) };
+      const app: App = { session: gameplay, store, windows, log, query, ensureConnected: connection.ensureConnected,
+        openFeedback: () => feedback?.open(), toast: text => toast(tips, text) };
       await enterCity(app, social);
       log.record("city");
-      disposeFeedback = mountFeedback({
+      feedback = mountFeedback(tips, {
         hideTrigger: () => !!(app.windows.layer("full").getChildByName("summon_page")?.activeInHierarchy ||
           app.windows.layer("full").getChildByName("star_tower_page")?.activeInHierarchy ||
           app.windows.layer("popup").getChildByName("shop_page")?.activeInHierarchy ||
@@ -279,7 +315,9 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     }
   });
   h5Timing.loginReady(() => page.root.isValid && page.root.activeInHierarchy);
-  if (saved && !query.get("fresh") && (!page.account.string || page.account.string === saved.account)) {
+  const canResume = saved && selected && (saved.srv_id ? selected.server.srv_id === saved.srv_id : !requestedRealm);
+  if (saved && canResume && (!requestedRealm || requestedRealm === saved.srv_id) &&
+      !query.get("fresh") && (!page.account.string || page.account.string === saved.account)) {
     page.account.string = saved.account;
     void run(saved);
   }

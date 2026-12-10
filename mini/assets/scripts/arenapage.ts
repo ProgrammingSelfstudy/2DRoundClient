@@ -19,6 +19,7 @@ interface ArenaActions {
   buy(): void;
   reports(): void;
   rank(): void;
+  shop(): void;
   challenge(opponent: ArenaOpponent): void;
   detail(opponent: ArenaOpponent): void;
   chest(count: number): void;
@@ -61,7 +62,7 @@ export async function buildArenaPage(parent: Node, art: ArenaArt, actions: Arena
   arenaTap(panel.node("protect_btn"), actions.defense);
   arenaTap(panel.node("addtimes_btn"), actions.buy);
   arenaTap(log, actions.reports);
-  arenaTap(panel.node("challenge_shop"), actions.unavailable);
+  arenaTap(panel.node("challenge_shop"), actions.shop);
   arenaTap(panel.node("btn_jump_fight"), actions.skip);
   arenaTap(panel.node("Text_1"), actions.skip);
   await Promise.all([

@@ -19,7 +19,7 @@ const rows = (title: string) => Array.from(
   ([, id, name, filename, detail]) => ({ id: Number(id), name, filename, detail }),
 );
 
-test("dev54 resolves original photo icons and keeps exactly the documented empty slots", {
+test("the release resolves original photo icons and keeps exactly the documented empty slots", {
   skip: !options.releaseDir && "requires the dev54 item icon overlay release (ITEM_ICONS_RELEASE)",
 }, async () => {
   assert.ok(options.engineDir && options.typescriptPath, "Set COCOS_JS_DIR and COCOS_TYPESCRIPT");
@@ -29,7 +29,7 @@ test("dev54 resolves original photo icons and keeps exactly the documented empty
   const art = await loadInventoryArt();
   const items: ItemTable = art.items;
   const { version, files } = JSON.parse(readFileSync(join(options.releaseDir!, "manifest.web.json"), "utf8"));
-  assert.equal(version, "dev54");
+  assert.ok(version, "the fixture has a published resource version");
 
   const recovered = rows("Recovered");
   assert.deepEqual(recovered.map(({ id }) => id), [100401, 100402, 100403, 100404, 100405]);

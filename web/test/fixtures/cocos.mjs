@@ -138,7 +138,7 @@ function looseArraySpread(typescript) {
   };
 }
 
-export async function cocosFixture({ engineDir, typescriptPath, releaseDir, designOrigin = false, battleScene, onSpineComplete }) {
+export async function cocosFixture({ engineDir, typescriptPath, releaseDir, designOrigin = false, battleScene, onSpineComplete, omitAssets = [] }) {
   installDOM();
   const cc = await loadEngine(resolve(engineDir, "cc.js"));
   // Web HMD input polls for Director on import. Let its real timer clear before tests install mock clocks.
@@ -154,6 +154,7 @@ export async function cocosFixture({ engineDir, typescriptPath, releaseDir, desi
   const engine = stubRendering(cc, onSpineComplete);
   const typescript = createRequire(import.meta.url)(resolve(typescriptPath));
   const manifest = JSON.parse(readFileSync(resolve(releaseDir, "manifest.web.json"), "utf8"));
+  for (const logical of omitAssets) delete manifest.files[logical];
   const files = new Map(Object.values(manifest.files).map(meta => [`/cdn/f/${meta.hash.slice(0, 2)}/${meta.hash}.${meta.ext}`, meta]));
   globalThis.fetch = async url => {
     if (url.startsWith("/loginapi/")) return Response.json({ cdn_base: "/cdn", release: { version: manifest.version, manifest_url: "/manifest.web.json" } });

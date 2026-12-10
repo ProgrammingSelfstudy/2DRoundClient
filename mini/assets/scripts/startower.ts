@@ -2,12 +2,12 @@ import { Node } from "cc";
 import { attempt, type App } from "./app";
 import { buildFailWindow } from "./battlefail";
 import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
+import { defineBattleWindow } from "./battlewindow";
 import { hasFile, loadJson } from "./cdn";
 import type { FormationFeature } from "./formation";
 import type { Msg } from "./shared/proto/codec";
-import { buildTowerPage, TOWER_DATA, type TowerConfig, type TowerMilestone, type TowerState } from "./startowerpage";
-import { STAGE_FLOORS, STAGE_STAMINA } from "./startowermap";
+import { TOWER_DATA, type TowerConfig, type TowerMilestone, type TowerState } from "./startowerpage";
+import { buildTowerPage, STAGE_FLOORS, STAGE_STAMINA } from "./startowermap";
 import { buildTowerStatistics } from "./startowerstatistics";
 import { buildTowerDetail, buildTowerMilestones, buildTowerPrompt, buildTowerRank, buildTowerReplays,
   buildTowerResult, buildTowerReward, towerAwards, towerRows } from "./startowerwindows";
@@ -41,7 +41,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
   const reward = windows.define("popup", buildTowerReward, w => w.close());
   const rank = windows.define("popup", buildTowerRank, w => w.close());
   const replays = windows.define("popup", parent => buildTowerReplays(parent, (id, sid) => tap(() => playReplay(id, sid))), w => w.close());
-  const battle = windows.define("battle", parent => buildBattleScene(parent, "battle", data.units), w => { w.stop(); w.show(false); });
+  const battle = defineBattleWindow(windows, { layer: "battle", units: () => data.units });
   const fail = windows.define("popup", buildFailWindow, w => w.close());
   const result = windows.define("popup", parent => buildTowerResult(parent, () => battle.hide(), () => {
     const next = state.cleared + 1;
@@ -168,7 +168,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
     const at = generation;
     const w = await prompt.front();
     if (isCurrent(at)) w.open("海底监狱规则",
-      `上下滑动外墙可查看各层，点舱门可查看守卫和录像。\n每次出战消耗1体力，已通关楼层可消耗1体力扫荡。\n每${STAGE_FLOORS}层为一阶段，首次通关阶段末层即获${STAGE_STAMINA}体力，自动到账。\n指定层数的道具奖励可在「奖励」中领取。`);
+      `使用左右箭头、拖动或鼠标滚轮查看各层，点击楼层可查看守卫和录像。\n每次出战消耗1体力，已通关楼层可消耗1体力扫荡。\n每${STAGE_FLOORS}层为一阶段，首次通关阶段末层即获${STAGE_STAMINA}体力，自动到账。\n指定层数的道具奖励可在「奖励」中领取。`);
   }
 
   async function mutate(action: (at: number) => Promise<void>) {
@@ -268,7 +268,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
   async function challenge(floor: number) {
     if (state.stamina < 1) { await offerPurchase(() => challenge(floor)); return; }
     await mutate(async at => {
-      const feed = new Feed(session, [20027, 20002, 20004, 11323]);
+      const feed = Feed.forFight(session, 11323);
       fighting = true;
       let showingResult = false;
       try {
@@ -309,7 +309,7 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
 
   async function playReplay(id: number, sid: string) {
     await mutate(async at => {
-      const feed = new Feed(session, [20027, 20002, 20004, 20006]);
+      const feed = Feed.forFight(session, 20006);
       fighting = true;
       let started = false, finished = false;
       const restoreList = replays.ready()?.root.active ? replays.ready() : null;

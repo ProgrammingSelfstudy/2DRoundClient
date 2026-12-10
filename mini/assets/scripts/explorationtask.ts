@@ -1,10 +1,8 @@
 import type { App } from "./app";
 import { Feed, runFight } from "./battleflow";
-import { buildBattleScene } from "./battlescene";
-import { H, W } from "./design";
-import { dungeonRows } from "./dungeonrules";
+import type { BattleUnitModels } from "./battlescene";
+import { defineBattleWindow } from "./battlewindow";
 import type { Msg } from "./shared/proto/codec";
-import { blockInput } from "./ui";
 
 export type Current = () => boolean;
 
@@ -34,13 +32,9 @@ export function requireExplorationResult(reply: Msg, field: "result" | "code" | 
   if (Number(reply[field]) !== 1) throw new Error(String(reply.msg || message));
 }
 
-export function explorationCombat(app: App, units?: () => Promise<Record<string, [string, number]>>) {
+export function explorationCombat(app: App, units?: () => Promise<BattleUnitModels>) {
   const { session, windows } = app;
-  const battle = windows.define("popup", async parent => {
-    const scene = await buildBattleScene(parent, "battle", await units?.(), true);
-    blockInput(scene.root, W, H);
-    return scene;
-  }, scene => { scene.stop(); scene.show(false); });
+  const battle = defineBattleWindow(windows, { units, originalOnly: true });
   let playing = false;
   async function play(command: number, body: Msg, ack: "result" | "code" | "flag", type: number,
     result: number, map: number, current: Current) {
@@ -50,13 +44,12 @@ export function explorationCombat(app: App, units?: () => Promise<Record<string,
     try {
       const scene = await battle.front();
       if (!current()) return;
-      frames = new Feed(session, [20027, 20002, 20004, result]);
+      frames = Feed.forFight(session, result);
       requireExplorationResult(await session.request(command, body, command), ack, "无法开始战斗");
       accepted = true;
       const opening = await frames.take([20027]);
       if (Number(opening.msg.combat_type) !== type) { accepted = false; throw new Error("收到的战斗类型不匹配"); }
-      const objects = dungeonRows(opening.msg.objects).filter(object => Number(object.object_type) !== 2 || Number(object.star) >= 5);
-      return await runFight(frames, scene, { ...opening.msg, objects }, map, result, false);
+      return await runFight(frames, scene, opening.msg, map, result, false);
     } catch (err) {
       if (!accepted || !frames || frames.closed || !current()) throw err;
       const skip = await session.request(20062, {}, 20062, 4000).catch(() => undefined);

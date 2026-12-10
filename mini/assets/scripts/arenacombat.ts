@@ -1,9 +1,10 @@
 import { Node } from "cc";
 import type { App } from "./app";
-import { ARENA_MIN_HERO_STAR } from "./arenadata";
+import { ARENA_UI, type ArenaArt } from "./arenadata";
 import { BATTLE, arenaLine, arenaTap } from "./arenawidgets";
 import { Feed, runFight } from "./battleflow";
 import { buildBattleScene } from "./battlescene";
+import { loadJson } from "./cdn";
 import { H, W } from "./design";
 import { WHITE, uiImage } from "./moduleui";
 import type { Msg } from "./shared/proto/codec";
@@ -13,11 +14,12 @@ export const REPLAY_END = 20006;
 
 interface ArenaPlayback {
   request(): Promise<Msg>;
-  map: number | ((combat: number) => number);
+  map?: number | ((combat: number) => number);
   end: number;
   isCurrent(): boolean;
   expected?: number | readonly number[];
   auto?: boolean;
+  replay?: boolean;
   skip?: () => boolean;
   originalOnly?: boolean;
   onAccepted?(): void;
@@ -45,12 +47,13 @@ export function arenaCombatFeature(app: App) {
     if (playing || !options.isCurrent()) return;
     playing = true;
     const battle = options.originalOnly ? original : regular;
-    const replay = options.end === REPLAY_END;
+    const replay = options.replay ?? options.end === REPLAY_END;
     let accepted = false, finished = false;
     try {
+      const mapSource = options.map ?? (await loadJson<ArenaArt>(ARENA_UI)).map;
       const view = await battle.front();
       if (!options.isCurrent()) return;
-      const frames = feed = new Feed(session, [20027, 20002, 20004, options.end]);
+      const frames = feed = Feed.forFight(session, options.end);
       const reply = await options.request();
       if (Number(reply.code) !== 1) { app.toast(String(reply.msg || "战斗未能开始")); return; }
       accepted = true;
@@ -63,28 +66,33 @@ export function arenaCombatFeature(app: App) {
         accepted = false;
         throw new Error("收到的战斗类型不匹配");
       }
-      const map = typeof options.map === "number" ? options.map : options.map(type);
+      const map = typeof mapSource === "function" ? mapSource(type) : mapSource;
       view.exit.active = replay;
       view.skip.active = !replay && !!options.skip;
-      exitFight = () => {
-        if (!replay && !options.skip?.()) return;
-        try {
-          frames.send(20062);
-          view.exit.active = view.skip.active = false;
-        } catch {
-          app.toast("连接已断开");
-        }
-      };
       let result: Msg;
       if (options.auto) {
         frames.send(20062);
         result = (await frames.take([options.end])).msg;
       } else {
-        const opening = options.originalOnly && Array.isArray(first.msg.objects) ? {
-          ...first.msg, objects: (first.msg.objects as Msg[]).filter(object => Number(object.object_type) !== 2 ||
-            Number(object.star) >= ARENA_MIN_HERO_STAR),
-        } : first.msg;
-        result = await runFight(frames, view.scene, opening, map, options.end, replay);
+        const skipped = new Promise<Msg>((resolve, reject) => {
+          exitFight = () => {
+            if (!replay && !options.skip?.()) return;
+            exitFight = undefined;
+            view.exit.active = view.skip.active = false;
+            // The report arrives while the current animation may still be playing.
+            const settlement = new Feed(session, [options.end]);
+            void (async () => {
+              try {
+                const reply = await session.request(20062, {}, 20062);
+                if (Number(reply.code) !== 1) throw new Error(String(reply.msg || "无法结束战斗"));
+                return (await settlement.take([options.end])).msg;
+              } finally {
+                settlement.close();
+              }
+            })().then(resolve, reject);
+          };
+        });
+        result = await Promise.race([runFight(frames, view.scene, first.msg, map, options.end, replay), skipped]);
       }
       finished = true;
       return result;

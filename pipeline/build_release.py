@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Build a release: images, atlas tables and layouts of the chosen groups, every output named by its content hash, plus the manifest.
 
-  python3 pipeline/build_release.py <assets-dir> <version> <group> [group ...]
+  python3 pipeline/build_release.py <assets-dir> <version> <group> [group ...] [--original PATH] [--out DIR]
 
-Reads <assets-dir>/source/{decrypted-images.zip,restored-source} and <assets-dir>/reports/{audit,resmap}.json (see docs/PATHS.md).
+Use --original with base_decompiled (or its parent) to pack directly from its verified resources and Lua tables.
+The legacy input uses <assets-dir>/source/{decrypted-images.zip,restored-source} and <assets-dir>/reports/{audit,resmap}.json.
 Writes <assets-dir>/build/<version>/f/<hash[:2]>/<hash>.<ext> and <assets-dir>/build/<version>/manifest.web.json.
 
 Three kinds of file, all listed in the manifest under a logical path:
@@ -14,6 +15,8 @@ Three kinds of file, all listed in the manifest under a logical path:
 Building the hero group uses ffmpeg to clear the obsolete formation card from the shared atlas before WebP encoding.
 A group with no naming rule stops the build instead of inventing names.
 """
+import argparse
+import csv
 import hashlib
 import json
 import os
@@ -23,14 +26,17 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from audit import webp_info  # noqa: E402
 from csb_tree import tree  # noqa: E402
+from lua_ui_data import table as lua_table  # noqa: E402
+from original_assets import OriginalAssets, TABLES, recovered_root  # noqa: E402
 from skel_to_json import convert, convert_json  # noqa: E402
 
-LAYOUTS = {"boot": ["login/user_panel.csb"], "mainui": ["mainui/mainui_view.csb"],
+LAYOUTS = {"boot": ["login/user_panel.csb", "login/server_panel_view.csb", "login/server_list_item.csb", "login/server_cell.csb"],
+           "mainui": ["mainui/mainui_view.csb"],
            "tips": ["tips/skill_tips.csb"],
            "backpack": ["backpack/backpack_window.csb", "backpack/goods_item.csb"],
            "hero": ["hero/hero_bag_window.csb", "hero/hero_main_info_window.csb", "hero/hero_main_tab_train_panel.csb", "hero/hero_main_tab_equip_panel.csb", "hero/hero_tips_attr_panel.csb"], "herolibrary": ["hero/hero_library_main_window.csb", "hero/hero_library_main_item.csb", "hero/hero_library_info_window.csb"], "form": ["hero/form_go_fight_panel.csb"], "battle": ["battle/battle_mvp_view.csb", "battle/battle_fail_view.csb"], "battledrama": ["battle/battle_button_list.csb", "battle/battle_resources_collect.csb", "battledrama/battle_drama_quick_battle_windows.csb", "battledrama/battle_drama_hook_reward_windows.csb"]}  # group -> csb paths (under the recovered csb directory) shipped as layouts
@@ -38,6 +44,7 @@ LAYOUTS = {"boot": ["login/user_panel.csb"], "mainui": ["mainui/mainui_view.csb"
 
 HERO_ATLAS = "resource/hero/hero.plist"
 EMPTY_FORMATION_CARD = "hero_info_21.png"
+H5_CITY_BUILDINGS = frozenset((1, 3, 4, 5, 7, 8, 10))
 MAINUI_AVATAR_RESOURCES = (
     "resource/headcircle/txt_cn_headcircle_0.png",
     "resource/num/battle_num.plist",
@@ -180,16 +187,57 @@ def atlas_json(pl, texture_logical, size):
     return {"texture": texture_logical, "size": size, "frames": frames}
 
 
-def main(assets, version, groups, out_dir=None):
-    rep = f"{assets}/reports"
-    audit = {r["name"].rsplit(".", 1)[0]: r for r in json.load(open(f"{rep}/audit.json"))["images"]}
-    found = json.load(open(f"{rep}/resmap.json"))["found"]
+def recovered_catalog(source):
+    found, audit = {}, {}
+    formats = {"png": "png", "webp": "webp", "jpeg": "jpg"}
+    with (source.recovered / "resources/restored-paths.csv").open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            digest, path = row["hash"], row["lookup_path"]
+            if row["layer"] != "game" or not path or not source.file(path).is_file():
+                continue
+            found[digest] = path
+            if row["format"] in formats and row["width"] and row["height"]:
+                audit[digest] = {"fmt": formats[row["format"]], "w": int(row["width"]), "h": int(row["height"])}
+    return found, audit
+
+
+def main(assets, version, groups, out_dir=None, original_root=None):
+    original = Path(original_root or f"{assets}/source/restored-source")
+    recovered = recovered_root(original)
+    archive = None
+    if recovered is not None:
+        source = OriginalAssets(original)
+        found, audit = recovered_catalog(source)
+        lua_root = source.lua
+
+        def original_file(digest, path):
+            return source.file(path)
+
+        def read_image(digest):
+            return source.file(found[digest]).read_bytes()
+    else:
+        legacy = original / "outputs"
+        if original_root is not None and not (legacy / "recovery-tools").is_dir():
+            raise FileNotFoundError("Supply base_decompiled, its parent, or a legacy recovery root: " + str(original))
+        rep = Path(assets) / "reports"
+        audit = {row["name"].rsplit(".", 1)[0]: row for row in json.loads((rep / "audit.json").read_text())["images"]}
+        found = json.loads((rep / "resmap.json").read_text())["found"]
+        lua_root = legacy / "readable-source/lua" / TABLES
+        pkg = legacy / "apk-extracted/assets/HASH"
+        archive = zipfile.ZipFile(Path(assets) / "source/decrypted-images.zip")
+
+        def original_file(digest, path):
+            return pkg / digest[0] / (digest + Path(path).suffix)
+
+        def read_image(digest):
+            return archive.read("decoded/" + audit[digest]["name"])
+
+    lua = os.fspath(lua_root)
     if "battle" in groups or "battle-buffs" in groups:
         from battle_models_table import table as battle_models
         from buffs_table import table as buffs
         from skill_fx_res_table import entities
         from hero_skills_table import skill_rows
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
         buff_rows, auras, effects = buffs(lua), battle_models(lua, "auras"), entities(lua)
         auras["passives"] = {bid: row[1] for bid, row in skill_rows(lua).items()
                              if row[8] == "passive_skill" and row[22] == 1}
@@ -197,54 +245,50 @@ def main(assets, version, groups, out_dir=None):
         models = {name for kind in ("p", "u", "s") for name in auras[kind].values()}
         models.update(name for id_ in effect_ids for name in effects.get(str(id_), [])[:2] if name)
         groups = set(groups) | {"fx-" + name for name in models}
-    if "mainui" in groups:
-        sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
-        from resource_hash import resource_hash
-        # PlayerHead and CommonNum select these assets at runtime, outside the mainui CSB.
-        found.update((resource_hash(path), path) for path in MAINUI_AVATAR_RESOURCES)
     if "skillicon" in groups:
         from hero_skill_info_table import table as hero_skill_info
-        sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
-        from resource_hash import resource_hash
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
         skill_info = hero_skill_info(lua)
-        # PathTool.getSkillRes builds these names from the skill table. The first hero slot is the hidden normal attack.
-        visible_icons = {skill_info["k"][str(sid)][2] for slots in skill_info["h"].values() for sid in slots[1:]}
-        for icon in visible_icons:
-            path = f"resource/skillicon/{icon}.png"
-            digest = resource_hash(path)
-            if digest in audit:
-                found[digest] = path
-    for g in groups:  # a battle background's layers have no entry in resmap (their names are built by the Lua), so look them up by hash
-        if g.startswith("battlebg-"):
-            sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
-            from resource_hash import resource_hash
-            for name in ("b_bg.jpg", "map_bg.png", "m_bg.jpg"):
-                p = f"resource/bigbg/battle_bg/{g.split('-', 1)[1]}/{name}"
-                if resource_hash(p) in audit:
-                    found[resource_hash(p)] = p
-    pkg = f"{assets}/source/restored-source/outputs/apk-extracted/assets/HASH"
-    for g in groups:  # a Spine model with no entry in resmap (the h_xxx heroes, a second atlas page): find its files by hashing the names
-        if g.startswith(("fx-", "hero-")):
-            sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
-            from resource_hash import resource_hash
-            model = g.split("-", 1)[1]
-            for name in SPINE_ACTIONS:
-                for ext in ("skel", "json", "atlas"):
-                    path = f"{SPINE_BASE}/{model}/{name}.{ext}"
-                    h = resource_hash(path)
-                    if h not in found and os.path.exists(f"{pkg}/{h[0]}/{h}.{ext}"):
-                        found[h] = path
-                atlas = resource_hash(f"{SPINE_BASE}/{model}/{name}.atlas")
-                for line in (open(f"{pkg}/{atlas[0]}/{atlas}.atlas", encoding="utf-8", errors="replace").read().splitlines() if atlas in found else []):
-                    if line.strip().lower().endswith(".png"):
-                        path = f"{SPINE_BASE}/{model}/{line.strip()}"
-                        h = resource_hash(path)
-                        if h not in found and h in audit:
-                            found[h] = path
-    inv = {p: h for h, p in found.items()}
-    z = zipfile.ZipFile(f"{assets}/source/decrypted-images.zip")
-    pkg = f"{assets}/source/restored-source/outputs/apk-extracted/assets/HASH"
+    if recovered is None:
+        sys.path.insert(0, str(legacy / "recovery-tools"))
+        from resource_hash import resource_hash
+
+        if "mainui" in groups:
+            # PlayerHead and CommonNum use these dynamically outside the mainui CSB.
+            found.update((resource_hash(path), path) for path in MAINUI_AVATAR_RESOURCES)
+        if "skillicon" in groups:
+            icons = {skill_info["k"][str(sid)][2] for skills in skill_info["h"].values() for sid in skills[1:]}
+            for icon in icons:
+                path = f"resource/skillicon/{icon}.png"
+                digest = resource_hash(path)
+                if digest in audit:
+                    found[digest] = path
+        for group in groups:
+            if group.startswith("battlebg-"):
+                for name in ("b_bg.jpg", "map_bg.png", "m_bg.jpg"):
+                    path = f"resource/bigbg/battle_bg/{group.split('-', 1)[1]}/{name}"
+                    digest = resource_hash(path)
+                    if digest in audit:
+                        found[digest] = path
+            elif group.startswith(("fx-", "hero-")):
+                model = group.split("-", 1)[1]
+                for name in SPINE_ACTIONS:
+                    for ext in ("skel", "json", "atlas"):
+                        path = f"{SPINE_BASE}/{model}/{name}.{ext}"
+                        digest = resource_hash(path)
+                        if digest not in found and original_file(digest, path).is_file():
+                            found[digest] = path
+                    path = f"{SPINE_BASE}/{model}/{name}.atlas"
+                    digest = resource_hash(path)
+                    if digest not in found:
+                        continue
+                    for line in original_file(digest, path).read_text(encoding="utf-8", errors="replace").splitlines():
+                        if line.strip().lower().endswith(".png"):
+                            page = f"{SPINE_BASE}/{model}/{line.strip()}"
+                            image_hash = resource_hash(page)
+                            if image_hash in audit:
+                                found.setdefault(image_hash, page)
+
+    inv = {path: digest for digest, path in found.items()}
     out = os.fspath(out_dir) if out_dir is not None else f"{assets}/build/{version}"
     os.makedirs(f"{out}/f", exist_ok=True)
     files, tmp = {}, tempfile.mkdtemp()
@@ -257,16 +301,6 @@ def main(assets, version, groups, out_dir=None):
         os.makedirs(f"{out}/f/{digest[:2]}", exist_ok=True)
         open(f"{out}/f/{digest[:2]}/{digest}.{ext}", "wb").write(data)
         files[logical] = {"hash": digest, "ext": ext, "bytes": len(data), "group": group, "src": src, **extra}
-
-    for group in groups:
-        if group.startswith("battlebg-"):
-            map_id = group.split("-", 1)[1]
-            source = f"scene/battle/{map_id}/campaign_ground.webp"
-            if os.path.isfile(f"{assets}/{source}"):
-                with open(f"{assets}/{source}", "rb") as artwork:
-                    data = artwork.read()
-                _, width, height, _ = webp_info(data)
-                put(f"bg/battle/{map_id}/campaign_ground.webp", data, "webp", group, source, w=width, h=height)
 
     resources = sorted(found.items(), key=lambda kv: kv[1])
     # A Spine action is usable only when its skeleton, atlas and every texture page are available.
@@ -281,7 +315,7 @@ def main(assets, version, groups, out_dir=None):
         candidates = [base + ext for ext in (".skel", ".json") if inv.get(base + ext)]
         if not candidates:
             continue
-        atlas = open(f"{pkg}/{h[0]}/{h}.atlas", "rb").read()
+        atlas = original_file(h, p).read_bytes()
         directory = p.rsplit("/", 1)[0]
         pages = {f"{directory}/{line.strip()}" for line in atlas.decode("utf-8", errors="replace").splitlines()
                  if line.strip().lower().endswith(".png")}
@@ -292,7 +326,7 @@ def main(assets, version, groups, out_dir=None):
             source_hash = inv[source]
             source_ext = source.rsplit(".", 1)[1]
             try:
-                data = open(f"{pkg}/{source_hash[0]}/{source_hash}.{source_ext}", "rb").read()
+                data = original_file(source_hash, source).read_bytes()
                 # Binary conversion verifies that every byte was consumed.
                 converted = convert(data) if source_ext == "skel" else convert_json(data)
                 break
@@ -314,7 +348,7 @@ def main(assets, version, groups, out_dir=None):
         if g.startswith(("fx-", "hero-")) and p not in spine_pages:
             continue
         if p.endswith(".plist"):  # atlas table
-            pl = plistlib.load(open(f"{pkg}/{h[0]}/{h}.plist", "rb"))
+            pl = plistlib.loads(original_file(h, p).read_bytes())
             tex = p.rsplit("/", 1)[0] + "/" + pl["metadata"]["textureFileName"]
             page = audit[inv[tex]]
             if p == HERO_ATLAS:
@@ -326,7 +360,7 @@ def main(assets, version, groups, out_dir=None):
         if h not in audit:
             continue
         r = audit[h]
-        data = z.read("decoded/" + r["name"])
+        data = read_image(h)
         if r["fmt"] == "png" or p in omitted_atlas_rects:
             src = f"{tmp}/{h}.{r['fmt']}"
             open(src, "wb").write(data)
@@ -350,7 +384,7 @@ def main(assets, version, groups, out_dir=None):
             if not cp:
                 raise SystemExit(f"layout {csb} not found")
             h = inv[cp]
-            t = tree(f"{pkg}/{h[0]}/{h}.csb")
+            t = tree(original_file(h, cp))
 
             def rewrite(n):
                 if csb == "hero/form_go_fight_panel.csb":
@@ -369,15 +403,15 @@ def main(assets, version, groups, out_dir=None):
             put("layouts/" + csb.rsplit(".", 1)[0] + ".json", json.dumps(t, ensure_ascii=False, separators=(",", ":")).encode(), "json", g, cp)
 
     if "centerscene" in groups:  # the atlas of the building plates; its plist has no name in resmap, the hash is of resource/centerscene/centerscene.plist
-        pl = plistlib.load(open(f"{pkg}/1/14DB545CBFF36DD3.plist", "rb"))
+        city_atlas = "resource/centerscene/centerscene.plist"
+        pl = plistlib.loads(original_file(inv.get(city_atlas, "14DB545CBFF36DD3"), city_atlas).read_bytes())
         assert pl["metadata"]["textureFileName"] == "centerscene.png"
-        put("ui/centerscene/centerscene.json", json.dumps(atlas_json(pl, "bg/centerscene.webp", [256, 512]), separators=(",", ":")).encode(), "json", "centerscene", "resource/centerscene/centerscene.plist")
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW/main_scene_data.lua"
-        src = open(lua, encoding="utf-8").read()
-        block = src[src.index("id = 1,") - 120:src.index("id = 2,")]  # Config.city_data[1], the main city (the next city's id comes before its own building list)
-        b = re.compile(r'bid = (\d+),\n\t+dir = (\d+),\n\t+dun_id = (\d+),\n\t+layer = (\d+),\n\t+name = "([^"]*)",\n\t+name_x = (-?\d+),\n\t+name_y = (-?\d+),\n\t+res = "([^"]*)",\n\t+type = (\d+),\n\t+x = (\d+),\n\t+y = (\d+)')
-        city = {"width": 1350, "height": 1280, "buildings": [dict(zip(("bid", "dir", "dun_id", "layer", "name", "name_x", "name_y", "res", "type", "x", "y"), [int(v) if v.lstrip("-").isdigit() else v for v in m.groups()])) for m in b.finditer(block)]}
-        assert len(city["buildings"]) == 7, len(city["buildings"])
+        put("ui/centerscene/centerscene.json", json.dumps(atlas_json(pl, "bg/centerscene.webp", [256, 512]), separators=(",", ":")).encode(), "json", "centerscene", city_atlas)
+        cities = lua_table(lua_root / "main_scene_data.lua", "Config.city_data")
+        main_city = next(row for row in cities if row["id"] == 1)
+        buildings = [entry for entry in main_city["building_list"] if entry["bid"] in H5_CITY_BUILDINGS]
+        assert {entry["bid"] for entry in buildings} == H5_CITY_BUILDINGS
+        city = {"width": main_city["width"], "height": main_city["height"], "buildings": buildings}
         put("tables/city.json", json.dumps(city, ensure_ascii=False, separators=(",", ":")).encode(), "json", "centerscene", "main_scene_data.lua")
 
     if "scene" in groups:  # the main-city scene layers named by scene_names.py (day and night are the same pictures in the package: time 1 only)
@@ -387,17 +421,14 @@ def main(assets, version, groups, out_dir=None):
 
     if "icons-item" in groups:  # the item table the icons are looked up with (name, icon number, type, quality)
         from items_table import table
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
         put("tables/items.json", json.dumps(table(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "icons-item", "item_data*.lua")
 
     if "icons-head" in groups:  # bid and star -> head picture, name, camp
         from partners_table import table as partners
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
         put("tables/partners.json", json.dumps(partners(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "icons-head", "partner_data.lua")
 
     if "hero" in groups:  # what a level costs, the level caps, the career and the position text: the train panel of the hero info window
         from hero_growth_table import table as hero_growth
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
         put("tables/hero_growth.json", json.dumps(hero_growth(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "hero", "partner_data.lua")
 
     if "skillicon" in groups:
@@ -405,20 +436,18 @@ def main(assets, version, groups, out_dir=None):
 
     if "icons-function" in groups:  # the level-opened function icons: id -> icon picture, row, order, name, level
         from functions_table import table as functions
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
         put("tables/functions.json", json.dumps(functions(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "icons-function", "function_data.lua")
 
     if "battledrama" in groups:  # the main-line stage table: id -> name, unit, shown rewards, per-minute rewards, level limit, next stage
         from dungeons_table import table as dungeons
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
         put("tables/dungeons.json", json.dumps(dungeons(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "battledrama", "dungeon_data.lua")
         from role_exp_table import table as role_exp  # the exp bar of the hook and quick battle reward window
         put("tables/role_exp.json", json.dumps(role_exp(lua), separators=(",", ":")).encode(), "json", "battledrama", "role_data.lua")
 
     if "battle" in groups:  # which Spine model a hero (bid_star) or a main-line monster (unit id) is drawn with
         from battle_models_table import table as battle_models
-        lua = f"{assets}/source/restored-source/outputs/readable-source/lua/ePoCrKQkWA3vpiOwu2oNfOh02MOeNheW"
-        put("tables/battle_models.json", json.dumps(battle_models(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "battle", "partner_data.lua, unit_data*.lua")
+        put("tables/battle_models.json", json.dumps(battle_models(lua), ensure_ascii=False, separators=(",", ":")).encode(), "json", "battle",
+            "partner_data.lua, unit_data*.lua, element_temple_data.lua")
         from skill_actions_table import table as skill_actions  # the attack animation of each skill (anime_user_atk of its effect group)
         put("tables/skill_actions.json", json.dumps(skill_actions(lua), separators=(",", ":")).encode(), "json", "battle", "skill_data*.lua")
         from skill_fx_table import table as skill_fx  # how a skill is played: effect rows, shake table, each model's run to the target and back
@@ -432,19 +461,20 @@ def main(assets, version, groups, out_dir=None):
         put("tables/skill_tune.json", json.dumps(json.loads(tune), separators=(",", ":"), sort_keys=True).encode(), "json", "battle", "skill_tune.json")
 
     if "battle" in groups or "battle-buffs" in groups:
-        sys.path.insert(0, f"{assets}/source/restored-source/outputs/recovery-tools")
-        from resource_hash import resource_hash
         put("tables/battle_auras.json", json.dumps(auras, separators=(",", ":")).encode(), "json", "battle", "partner_data.lua, unit_data*.lua, partner_skin_data.lua")
         put("tables/buffs.json", json.dumps(buff_rows, ensure_ascii=False, separators=(",", ":")).encode(), "json", "battle", "skill_data.lua")
         for icon in sorted({row[2] for row in buff_rows.values()} - {0}):
             path = f"resource/bufficon/{icon}.png"  # PathTool.getBuffRes
-            image = audit.get(resource_hash(path))
+            digest = inv.get(path) if recovered is not None else resource_hash(path)
+            image = audit.get(digest)
             if image is None:
                 unconverted.append(path)
                 continue
-            put(f"ui/bufficon/{icon}.webp", z.read("decoded/" + image["name"]), image["fmt"], "battle", path,
+            put(f"ui/bufficon/{icon}.webp", read_image(digest), image["fmt"], "battle", path,
                 w=image["w"], h=image["h"])
 
+    if archive is not None:
+        archive.close()
     manifest = {"version": version, "platform": "web", "files": files}
     json.dump(manifest, open(f"{out}/manifest.web.json", "w"), ensure_ascii=False, indent=1)
     for u in unconverted:
@@ -455,4 +485,11 @@ def main(assets, version, groups, out_dir=None):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], sys.argv[3:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("assets")
+    parser.add_argument("version")
+    parser.add_argument("groups", nargs="+")
+    parser.add_argument("--original", help="recovered APK output folder (or its parent)")
+    parser.add_argument("--out", help="write the release to this directory")
+    args = parser.parse_args()
+    main(args.assets, args.version, args.groups, args.out, args.original)

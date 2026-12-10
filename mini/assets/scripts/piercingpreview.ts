@@ -1,3 +1,9 @@
+import { Canvas, Color, Node, Sprite, SpriteFrame, Texture2D } from "cc";
+import { canvasButton, canvasColors, canvasPanel, canvasRows, canvasScroll, canvasText } from "./canvasui";
+import { H, W } from "./design";
+import { uiNode } from "./moduleui";
+import { solidSprite } from "./ui";
+
 // The hit cue belongs to the PAG's own timeline, including when the browser drops frames.
 const base = "/assets/preview/";
 const runtime = base + "libpag-4.3.51/";
@@ -86,86 +92,72 @@ async function decodeStrikeFrame(video: HTMLVideoElement, frame: number, rate: n
 }
 
 const fmt = new Intl.NumberFormat("zh-CN");
-function showImpact(panel: HTMLElement, targets: PiercingTarget[]) {
-  const heading = document.createElement("header");
-  const count = document.createElement("strong");
-  count.textContent = targets.length ? "命中 " + targets.length + " 人" : "未命中敌方";
-  const time = document.createElement("span");
-  time.textContent = "穿刺波动 · " + PIERCE_HIT.toFixed(2) + " 秒";
-  heading.append(count, time);
-  if (targets.length) {
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    const toggle = document.createElement("span");
-    toggle.className = "receipt-toggle";
-    toggle.textContent = "血量明细";
-    heading.appendChild(toggle);
-    summary.appendChild(heading);
-    details.appendChild(summary);
-    const table = document.createElement("table");
-    table.innerHTML = "<thead><tr><th>受击目标</th><th>命中前 → 命中后</th><th>扣血</th></tr></thead>";
-    const body = table.createTBody();
-    const losses = document.createElement("div");
-    losses.className = "receipt-losses";
-    for (const target of targets) {
-      const row = body.insertRow();
-      row.dataset.pos = String(target.pos);
-      row.insertCell().textContent = target.pos + "号位 · " + target.name;
-      const health = row.insertCell();
-      health.textContent = fmt.format(target.before) + " → " + fmt.format(target.after);
-      if (target.after === 0) {
-        const dead = document.createElement("small");
-        dead.textContent = "阵亡";
-        health.appendChild(dead);
-      }
-      row.insertCell().textContent = (target.loss ? "−" : "") + fmt.format(target.loss);
-      const loss = document.createElement("span");
-      if (target.hero) {
-        const name = document.createElement("b");
-        name.textContent = target.name;
-        loss.appendChild(name);
-      }
-      loss.append(target.pos + "号 " + (target.loss ? "−" : "") + fmt.format(target.loss));
-      losses.appendChild(loss);
-    }
-    details.appendChild(table);
-    panel.append(details, losses);
-  } else panel.appendChild(heading);
-  panel.hidden = false;
+function showImpact(stage: Node, targets: PiercingTarget[]) {
+  const receipt = canvasPanel(stage, "hit_receipt", 628, 122, 0, H / 2 - 91);
+  const count = targets.length ? "命中 " + targets.length + " 人" : "未命中敌方";
+  canvasText(receipt, "hit_count", count, -107, 26, 377, 48, 30, canvasColors.accent);
+  const summary = targets.length ? targets.map(target => (target.hero ? target.name + " " : "") +
+    target.pos + "号 " + (target.loss ? "−" : "") + fmt.format(target.loss)).join("  ·  ") : "穿刺波动 · " + PIERCE_HIT.toFixed(2) + " 秒";
+  canvasText(receipt, "damage", summary, 0, -28, 586, 53, 22);
+  if (!targets.length) return;
+  const expanded = canvasPanel(stage, "hit_details", 628, 306, 0, H / 2 - 319);
+  expanded.active = false;
+  const toggle = canvasButton(receipt, "details", "血量明细", 217, 25, 148, 47, () => {
+    expanded.active = !expanded.active;
+    toggle.label.string = expanded.active ? "收起明细" : "血量明细";
+  });
+  const list = canvasScroll(expanded, "targets", 0, -1, 590, 282);
+  canvasRows(list, targets.flatMap(target => [
+    { text: target.pos + "号位 · " + target.name + (target.after === 0 ? " · 阵亡" : ""), heading: true },
+    { text: "生命 " + fmt.format(target.before) + " → " + fmt.format(target.after) + "  ·  扣血 " + fmt.format(target.loss) },
+  ]));
 }
 
-export async function playPiercingPreview(signal: AbortSignal, drawField: (picture: HTMLCanvasElement, fadeOut: number) => void | Promise<void>, impact: (seconds: number) => PiercingTarget[]) {
+export async function playPiercingPreview(parent: Node, signal: AbortSignal, drawField: (picture: HTMLCanvasElement, fadeOut: number) => void | Promise<void>, impact: (seconds: number) => PiercingTarget[]) {
   const [pag, bytes] = await preloadPiercingPreview();
   if (signal.aborted) return;
   const file = await pag.PAGFile.load(bytes);
   const rate = file.frameRate(), duration = file.duration() / 1000;
   const frames = Math.round(duration * rate / 1000), cue = Math.round(PIERCE_HIT * rate);
-  const stage = document.createElement("section");
-  stage.className = "piercing-preview";
-  stage.setAttribute("aria-label", "穿刺波动技能动画");
-  stage.innerHTML = `<style>
-    .piercing-preview{position:fixed;inset:0;z-index:12;pointer-events:none;overflow:hidden}
-    .piercing-preview::before{content:"";position:absolute;inset:0;background:#100e16}
-    .piercing-preview canvas{position:absolute;left:max(0px,calc((100% - 56.25dvh)/2));bottom:max(0px,calc((100% - 177.77778vw)/2));width:min(100%,56.25dvh);height:auto;aspect-ratio:9/16}
-    .piercing-preview.on-field::before,.piercing-preview.on-field canvas{opacity:0}
-    body:has(.piercing-preview) :is(.skill-training,.team-preview){visibility:hidden}
-    .piercing-impact{position:absolute;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);box-sizing:border-box;width:min(calc(100% - 16px),530px);max-height:34%;overflow:auto;pointer-events:auto;overscroll-behavior:contain;border:1px solid #b99e72;border-radius:7px;background:#30231d;color:#fff2de;font:14px/1.35 system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:left;padding:8px 12px}
-    .piercing-impact[hidden]{display:none}.piercing-impact header{display:flex;align-items:baseline;justify-content:space-between;gap:6px;color:#ffe0a1}.piercing-impact header strong{font-size:17px}.piercing-impact header span{font-size:12px}
-    .piercing-impact table{width:100%;border-collapse:collapse;margin-top:4px}.piercing-impact th,.piercing-impact td{padding:3px 0;border:0}.piercing-impact th{font-size:12px;color:#ddc7af;font-weight:500}.piercing-impact tbody tr{border-top:1px solid #655145}.piercing-impact :is(th,td):nth-child(n+2){text-align:right;white-space:nowrap;padding-left:6px}.piercing-impact td:last-child{color:#ffb4a2;font-weight:700}.piercing-impact small{color:#ffb4a2;margin-left:4px}
-    .piercing-impact summary{list-style:none;cursor:pointer}.piercing-impact summary::-webkit-details-marker{display:none}.piercing-impact .receipt-toggle{margin-left:auto;white-space:nowrap}.receipt-toggle::after{content:" ▾"}.piercing-impact details[open] .receipt-toggle::after{content:" ▴"}.piercing-impact .receipt-losses{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:3px;color:#ffd0bc;font-size:12px}.receipt-losses span{white-space:nowrap;min-width:0}.receipt-losses b{display:block;color:#fff2de;font-weight:600;overflow:hidden;text-overflow:ellipsis}.piercing-impact details[open]+.receipt-losses{display:none}
-    @media(max-width:540px){.piercing-impact{padding:5px 9px;font-size:13px;line-height:1.25;background:rgba(35,25,38,.92)}.piercing-impact .receipt-losses{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.piercing-impact details[open]+.receipt-losses{display:none}.piercing-impact table{margin-top:2px}.piercing-impact :is(th,td){padding-top:1px;padding-bottom:1px}}
-  </style><canvas aria-hidden="true"></canvas><aside class="piercing-impact" aria-live="polite" hidden></aside>`;
-  const canvas = stage.querySelector("canvas")!;
-  const panel = stage.querySelector<HTMLElement>(".piercing-impact")!;
+  let host = parent;
+  for (let ancestor: Node | null = parent; ancestor; ancestor = ancestor.parent) {
+    if (ancestor.getComponent(Canvas)) {
+      host = ancestor;
+      break;
+    }
+  }
+  const stage = uiNode(host, "piercing_preview", 0, 0, W, H);
+  stage.active = false;
+  const backdrop = uiNode(stage, "backdrop", 0, 0, W * 3, H * 3);
+  solidSprite(backdrop, new Color(16, 14, 22));
+  const poster = uiNode(stage, "cinematic", 0, 0, W, H);
+  const texture = new Texture2D();
+  const frameTexture = new SpriteFrame();
+  frameTexture.packable = false;
+  const canvas = document.createElement("canvas"); // libpag's offscreen decoder surface
   canvas.width = file.width();
   canvas.height = file.height();
+  texture.reset({ width: canvas.width, height: canvas.height, format: Texture2D.PixelFormat.RGBA8888 });
+  frameTexture.texture = texture;
+  const sprite = poster.addComponent(Sprite);
+  sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+  sprite.spriteFrame = frameTexture;
+  const controls: Node[] = [];
+  function hideControls(node: Node) {
+    for (const child of node.children) {
+      if (!child.activeInHierarchy || child === stage) continue;
+      if (child.name === "skill_training" || child.name === "team_preview") {
+        controls.push(child);
+        child.active = false;
+      } else hideControls(child);
+    }
+  }
   let view: PagView | undefined;
   let video: HTMLVideoElement | undefined;
   let landed = false;
-  let heldFrame: HTMLCanvasElement | undefined;
   let raf = 0;
   let wake: (() => void) | undefined;
-  const cancel = () => { stage.remove(); cancelAnimationFrame(raf); wake?.(); };
+  const cancel = () => { if (stage.isValid) stage.active = false; cancelAnimationFrame(raf); wake?.(); };
   let previous = performance.now();
   const resetTick = () => { previous = performance.now(); };
   try {
@@ -185,8 +177,10 @@ export async function playPiercingPreview(signal: AbortSignal, drawField: (pictu
     await view.flush();
     if (signal.aborted) return;
     let elapsed = 0, last = view.currentFrame(), fieldVisible = false;
-    stage.dataset.frame = String(last);
-    document.body.appendChild(stage);
+    texture.uploadData(canvas);
+    hideControls(host);
+    stage.setSiblingIndex(host.children.length - 1);
+    stage.active = true;
     void video.play().catch(() => {});
     resetTick();
     document.addEventListener("visibilitychange", resetTick);
@@ -215,15 +209,9 @@ export async function playPiercingPreview(signal: AbortSignal, drawField: (pictu
       if (signal.aborted) return;
       last = frame;
       const presented = view.currentFrame();
-      stage.dataset.frame = String(presented);
       const seconds = presented / rate;
-      if (presented === FIELD_FRAME - 1) {
-        // Hold the cinematic picture while the field builds its first frame in Cocos.
-        heldFrame = canvas.cloneNode() as HTMLCanvasElement;
-        heldFrame.getContext("2d")!.drawImage(canvas, 0, 0);
-        stage.insertBefore(heldFrame, panel);
-        canvas.style.opacity = "0";
-      }
+      // Keep the last cinematic texture visible until Cocos has drawn the first field picture.
+      if (presented < FIELD_FRAME) texture.uploadData(canvas);
       if (presented >= FIELD_FRAME) {
         // The final 14 frames dissolve the registered movie back into the campaign scenery.
         const painted = drawField(canvas, Math.max(0, (presented - (frames - 15)) / 14));
@@ -231,15 +219,13 @@ export async function playPiercingPreview(signal: AbortSignal, drawField: (pictu
           await painted;
           if (signal.aborted) return;
           fieldVisible = true;
-          stage.classList.add("on-field");
-          heldFrame?.remove();
+          backdrop.active = poster.active = false;
         }
       }
       if (!landed && presented >= cue) {
         const targets = impact(seconds);
         landed = true;
-        showImpact(panel, targets);
-        stage.classList.add("landed");
+        showImpact(stage, targets);
       }
       if (presented === cue || presented === SHOCKWAVE_FRAME) void video.play().catch(() => {}); // Resume after a precise seek.
     }
@@ -251,7 +237,10 @@ export async function playPiercingPreview(signal: AbortSignal, drawField: (pictu
   } finally {
     signal.removeEventListener("abort", cancel);
     document.removeEventListener("visibilitychange", resetTick);
-    stage.remove();
+    for (const control of controls) if (control.isValid) control.active = true;
+    if (stage.isValid) stage.destroy();
+    frameTexture.destroy();
+    texture.destroy();
     video?.pause();
     view?.destroy();
     file.destroy();

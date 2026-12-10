@@ -3,7 +3,7 @@
 files' own accessors are the reliable reader):
   b: "<unit id>" -> head_icon of the stage unit's boss, the picture resource/headicon/b<head_icon>.jpg the stage page shows
   p: "<bid>_<star>" -> Spine model of a hero (Config.PartnerData.data_partner_star res_id)
-  u: "<unit id>" -> [body model, model_size in thousandths] for the monsters of the main-line stages (the stage's unit and its monster1..5, boss)
+  u: "<unit id>" -> [body model, model_size in thousandths] for the units in story and territory stages
   With selection="auras", export fight_effect by hero/star, unit and skin, plus skin overrides for buff effect entities.
 
   python3 pipeline/battle_models_table.py <lua dir ePoCrKQk.../> <out.json>
@@ -60,6 +60,15 @@ else
       local u = Config.UnitData.data_unit(d.unit_id)
       local boss = u and Config.UnitData.data_unit(u.boss_id)
       if boss and boss.head_icon then out.b[tostring(d.unit_id)] = boss.head_icon end
+    end
+  end
+  local territory_path = dir .. "/element_temple_data.lua"
+  local territory_file = io.open(territory_path, "r")
+  if territory_file then
+    territory_file:close()
+    dofile(territory_path)
+    for _, group in pairs(Config.ElementTempleData.data_customs) do
+      for _, stage in pairs(group) do unit(stage.unit_id) end
     end
   end
   for key, _ in pairs(Config.PartnerData.data_partner_star_table) do

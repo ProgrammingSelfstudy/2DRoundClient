@@ -32,7 +32,7 @@ export async function runAdminBattle(parent: Node) {
     if (m.type !== "skill-preview:play" || trainer) return;
     const initial = m.replay as SkillReport;
     const skills = (m.skills ?? [{ id: initial.sid, name: initial.name }]) as TrainingSkill[];
-    trainer = skillTrainer(skills, initial.sid, {
+    trainer = skillTrainer(parent, skills, initial.sid, {
       openTeam() {
         const actor = (initial.opening.objects as {object_type:number;object_bid:number;star:number}[]).find(o=>Number(o.object_type)===2);
         panel.hide();trainer?.show(false);

@@ -16,10 +16,11 @@ const OK = 1;
 const REFRESH_COOLDOWN = 3;
 const CHALLENGE_RESULT = 20210;
 
-export function arenaFeature(app: App, formation: FormationFeature, combat = arenaCombatFeature(app)) {
+export function arenaFeature(app: App, formation: FormationFeature, combat = arenaCombatFeature(app), openShop?: () => void) {
   const { session, store, windows } = app;
   const api = arenaApi(session);
   const tap = (f: () => Promise<unknown>) => attempt(app, f);
+  const unavailable = () => app.toast("暂未开放");
   const tickets = () => arenaTicketCount(store.items);
   let opened = false, busy = false, generation = 0, rankGeneration = 0;
   let lobby: ArenaLobby | null = null, rewardState: ArenaRewards | null = null;
@@ -35,7 +36,7 @@ export function arenaFeature(app: App, formation: FormationFeature, combat = are
     reports: () => tap(openReports), rank: () => tap(openArenaRank),
     detail: o => tap(() => openOpponent(o)), challenge: o => tap(() => selectOpponent(o)),
     chest: count => tap(() => openChest(count)), skip: () => tap(toggleSkip),
-    unavailable: () => app.toast("暂未开放"),
+    shop: openShop ?? unavailable, unavailable,
   }), w => w.show(false));
   const detail = windows.define("popup", parent => buildArenaOpponent(parent, () => detail.hide(), o => tap(() => selectOpponent(o))), w => w.show(false));
   const purchase = windows.define("popup", parent => buildArenaPurchase(parent, () => purchase.hide(), count => tap(() => buy(count))), w => w.show(false));
