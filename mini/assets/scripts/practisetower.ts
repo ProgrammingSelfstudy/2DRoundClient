@@ -221,8 +221,10 @@ export function practiseTowerFeature(app: App) {
   async function fight(floor: PractiseFloor, team: TowerTeam, current: Current) {
     fighting = true;
     let keepBattle = false;
-    const feed = Feed.forFight(session, 29102, 29100);
+    let feed: Feed | undefined;
     try {
+      feed = await Feed.foregroundFight(session, 29102, 29100);
+      if (!current()) return;
       const [scene, rules] = await Promise.all([battle.front(), data()]);
       if (!current()) return;
       feed.ensureOpen();
@@ -252,7 +254,7 @@ export function practiseTowerFeature(app: App) {
       if (current()) await window.open(scored, canRetry, hasStats, current);
       keepBattle = current() && window.root.activeInHierarchy;
     } finally {
-      feed.close();
+      feed?.close();
       fighting = false;
       if (!keepBattle) dismissResult();
     }

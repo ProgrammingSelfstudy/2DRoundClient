@@ -1,4 +1,5 @@
-import { Node } from "cc";
+import { Color, Node } from "cc";
+import { uiLabel, WHITE } from "./moduleui";
 import type { App } from "./app";
 import type { campaignModules } from "./campaignmodules";
 import { hasFile } from "./cdn";
@@ -13,6 +14,11 @@ export function mountCityPolish(app: App, main: MainPage, modules: CampaignEntri
   const role = app.session.last.get(10301);
   const guide = beginnerGuide(() => localStorage, String(role?.srv_id ?? ""), Number(role?.rid ?? 0));
   let tab = 1, challenged = false;
+  const status = uiLabel(main.tabButton(4), "campaign_auto_status", "", 0, 92, 190, 26, 18, WHITE);
+  status.enableOutline = true;
+  status.outlineWidth = 3;
+  status.outlineColor = new Color(49, 32, 20);
+  status.node.active = false;
   let view: Awaited<ReturnType<typeof buildCampaignGuide>> | undefined;
   let guideStarted = false;
   const guideAvailable = hasFile(GUIDE_HAND + ".json");
@@ -55,7 +61,16 @@ export function mountCityPolish(app: App, main: MainPage, modules: CampaignEntri
     clearInterval(timer);
   });
   return {
-    showTab(next: number) { tab = next; paintGuide(); },
+    showTab(next: number) {
+      tab = next;
+      status.node.active = tab === 1 && !!status.string;
+      paintGuide();
+    },
+    autoStatus(text: string) {
+      if (!status.node.isValid) return;
+      status.string = text;
+      status.node.active = tab === 1;
+    },
     challenge() { if (!challenged) { challenged = true; guide.skip(); paintGuide(); } },
   };
 }

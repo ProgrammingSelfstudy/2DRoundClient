@@ -44,7 +44,8 @@ export function explorationCombat(app: App, units?: () => Promise<BattleUnitMode
     try {
       const scene = await battle.front();
       if (!current()) return;
-      frames = Feed.forFight(session, result);
+      frames = await Feed.foregroundFight(session, result);
+      if (!current()) return;
       requireExplorationResult(await session.request(command, body, command), ack, "无法开始战斗");
       accepted = true;
       const opening = await frames.take([20027]);

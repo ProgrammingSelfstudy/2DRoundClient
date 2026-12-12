@@ -268,7 +268,8 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
   async function challenge(floor: number) {
     if (state.stamina < 1) { await offerPurchase(() => challenge(floor)); return; }
     await mutate(async at => {
-      const feed = Feed.forFight(session, 11323);
+      const feed = await Feed.foregroundFight(session, 11323);
+      if (!isCurrent(at)) { feed.close(); return; }
       fighting = true;
       let showingResult = false;
       try {
@@ -309,7 +310,8 @@ export function starTowerFeature(app: App, formation: FormationFeature, onShow: 
 
   async function playReplay(id: number, sid: string) {
     await mutate(async at => {
-      const feed = Feed.forFight(session, 20006);
+      const feed = await Feed.foregroundFight(session, 20006);
+      if (!isCurrent(at)) { feed.close(); return; }
       fighting = true;
       let started = false, finished = false;
       const restoreList = replays.ready()?.root.active ? replays.ready() : null;

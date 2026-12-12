@@ -12,7 +12,7 @@ import { W, H, FAR_Y, GROUND_Y, BATTLE_RANK_GAP, battleCellY, battleTerrain } fr
 import { GUILD_BOSS_COMBAT } from "./guildmodel";
 import { hookCast } from "./hookplan";
 import type { HeroSkills, SkillInfo } from "./skillcatalog";
-import { attackOf, backTarget, battleCell, battleZOrder, blackOf, effectInfo, guessAction, hitEvent, hitShare, movePlan, moveTarget, playsActor, shakeSteps, withAuthoredAction } from "./skillplan";
+import { attackOf, backTarget, battleCell, battleZOrder, fighterHideDelay, effectInfo, guessAction, hitEvent, hitShare, movePlan, moveTarget, playsActor, shakeSteps, withAuthoredAction } from "./skillplan";
 import type { Cell, Fx, MovePlan } from "./skillplan";
 import { BattleStatusEffects, FxList, effectResources, entitiesOf, flyEntity, playEntity } from "./skillfx";
 import type { Flight, FxRes, FxSpot } from "./skillfx";
@@ -117,7 +117,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
   }
   const scenery = layer("battle_scenery", 0, 0);
   const single = layer("single_background", 0, 0);
-  const far = layer("far", 0, FAR_Y, scenery), ground = layer("ground", 0, GROUND_Y, scenery), blackLayer = layer("black", 0, 0);
+  const far = layer("far", 0, FAR_Y, scenery), ground = layer("ground", 0, GROUND_Y, scenery);
   const field = layer("formation", 0, 0);
   // Both sides and their skill effects keep the same ground line when the viewport changes.
   const fit = () => {
@@ -137,10 +137,6 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
   const fxBelow = layer("fx_below", 0, 0, field), roles = layer("roles", 0, 0, field), fxAbove = layer("fx_above", 0, 0, field);
   // the effect layers sit as high as the role layer (battle_scene_view.lua: effect_layer_1 and _2 at map_init_y), so a scene effect's place is
   // counted from the fighters' ground line, not from the bottom of the screen
-  // the darkening of a big skill (BattleSceneNewView.setBlack: a black layer over the map, under the fighters, fading in over 0.2 s)
-  const blackG = originalOnly ? undefined : blackLayer.addComponent(Graphics);
-  const blackOpacity = blackLayer.addComponent(UIOpacity);
-  blackLayer.active = false;
   const top = layer("top", 0, 0); // the result banner, above the fighters
   const roundNode = layer("round", 0, 0); // the round counter, kept apart from the banner so a new fight can clear one without the other
   const guildDamage = layer("guild_damage", W / 2, H / 2 + 290);
@@ -609,26 +605,9 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     bannerTimer = setTimeout(() => { board.active = false; }, 500);
   };
 
-  let hidden: Fighter[] = []; // the fighters a black screen keeps out of sight until it ends
-  const blackOn = (alpha: number, others: Fighter[]) => {
-    if (!blackG) return;
-    blackG.clear();
-    blackG.fillColor = new Color(0, 0, 0, alpha);
-    if (preview) blackG.rect(-W / 2, -H / 2, W * 2, H * 2);
-    else blackG.rect(-100, -100, W + 200, H + 200);
-    blackG.fill();
-    blackLayer.active = true;
-    Tween.stopAllByTarget(blackOpacity);
-    blackOpacity.opacity = 0;
-    tween(blackOpacity).to(0.2, { opacity: 255 }).start();
-    hidden = others;
-    for (const o of others) o.root.getComponent(UIOpacity)?.destroy(), o.root.addComponent(UIOpacity).opacity = 0;
-  };
-  // cancleBlackScreen: the field and the fighters are as they were
-  const blackOff = () => {
-    Tween.stopAllByTarget(blackOpacity);
-    blackLayer.active = false;
-    for (const o of hidden) o.root.getComponent(UIOpacity)?.destroy();
+  let hidden: Fighter[] = [];
+  const restoreHiddenFighters = () => {
+    for (const fighter of hidden) fighter.root.getComponent(UIOpacity)?.destroy();
     hidden = [];
   };
 
@@ -643,7 +622,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     const steps = shakeSteps(fx, shakeId);
     if (shaking || !steps.length) return;
     shaking = true;
-    const mine = token, layers = [far, ground, blackLayer, fxBelow, roles, fxAbove], base = layers.map(n => n.position.clone());
+    const mine = token, layers = [far, ground, fxBelow, roles, fxAbove], base = layers.map(n => n.position.clone());
     for (const st of steps) {
       if (mine !== token) break;
       layers.forEach((n, i) => n.setPosition(base[i].x + st.x, base[i].y + st.y, 0));
@@ -729,6 +708,7 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
   };
 
   const clearPreview = () => {
+    restoreHiddenFighters();
     cancelFlights();
     resetPreviewRound();
     motions.clear();
@@ -743,7 +723,6 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
     lastBanner.clear();
     clearTimeout(bannerTimer);
     board.active = false;
-    blackOff();
   };
   let previewCastToken = 0;
 
@@ -791,12 +770,12 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
       cancelFlights();
       if (preview) clearPreview();
       else {
+        restoreHiddenFighters();
         for (const f of fighters.values()) cancelMotion(f);
         for (const n of roles.children.slice()) { n.removeFromParent(); n.destroy(); }
         top.removeAllChildren();
         roundNode.removeAllChildren();
         fighters.clear();
-        blackOff();
         board.active = false;
         lastBanner.clear();
       }
@@ -1102,14 +1081,19 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
             else playEntity(fxRes, id, list, spot(actor), victim ? spot(victim) : undefined, layers, isCurrent);
           }
         };
-        // the skill's black screen: from its delay until the attacker is done
-        const black = blackOf(fx, bids);
         const pierce = overrides.trainingPreview && Math.floor(Number(p.skill_bid) / 10) === 54530;
         let revealed = false;
-        let blackTimer: ReturnType<typeof setTimeout> | undefined;
-        if (black) {
-          const others = black.hideOthers && !pierce ? Array.from(fighters.values()).filter(o => o !== actor && !o.dead && targets.indexOf(o) < 0) : [];
-          blackTimer = setTimeout(() => { if (mine === token) blackOn(black.alpha, others); }, black.delay * 1000);
+        const hideDelay = fighterHideDelay(fx, bids);
+        let hideTimer: ReturnType<typeof setTimeout> | undefined;
+        if (!originalOnly && !pierce && hideDelay !== undefined) {
+          hideTimer = setTimeout(() => {
+            if (mine !== token) return;
+            hidden = Array.from(fighters.values()).filter(f => f !== actor && !f.dead && !targets.includes(f));
+            for (const fighter of hidden) {
+              const opacity = fighter.root.getComponent(UIOpacity) ?? fighter.root.addComponent(UIOpacity);
+              opacity.opacity = 0;
+            }
+          }, hideDelay * 1000);
         }
         const hitFx = new Set<Fighter>();
         let readyFx = false, attackFx = false;
@@ -1242,16 +1226,15 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
           }
           await Promise.all([attackFinished, ...Array.from(motions.get(actor) ?? [], m => m.done)]);
         } finally {
-          clearTimeout(blackTimer);
-          if (mine === token && black) blackOff();
+          clearTimeout(hideTimer);
+          if (mine === token) restoreHiddenFighters();
         }
-        if (mine !== token) { clearTimeout(blackTimer); return; }
+        if (mine !== token) return;
         if (projectile) await Promise.all(pending); // Arrival owns damage, even when the actor's animation ends first.
         if (mine !== token) return;
         while (parts.some(part => part.done < part.n)) land();
         await Promise.all(pending);
-        if (mine !== token) { clearTimeout(blackTimer); return; }
-        if (black) { clearTimeout(blackTimer); blackOff(); }
+        if (mine !== token) return;
         if (revealed) sortRoles();
         if (!preview) {
           await settle(actor);

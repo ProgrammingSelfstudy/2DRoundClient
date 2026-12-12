@@ -251,7 +251,8 @@ export function endlessFeature(app: App) {
   async function run(current: Current, start?: Msg) {
     const config = await data();
     if (!current()) return;
-    const frames = Feed.forFight(session, 20006, 23900, 23910);
+    const frames = await Feed.foregroundFight(session, 20006, 23900, 23910);
+    if (!current()) { frames.close(); return; }
     const disconnect = session.onDisconnect(() => { resolveChoice?.(-1); confirm.hide(); });
     const destroyed = () => frames.close();
     windows.layer("popup").once(Node.EventType.NODE_DESTROYED, destroyed);

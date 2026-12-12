@@ -120,8 +120,25 @@ export function spriteFrame(logical: string): Promise<SpriteFrame> {
   return p;
 }
 
+// These release tables are used as read-only lookup data by multiple pages. Keep
+// one parsed result per table and hash, including requests already in progress.
+const sharedTablePaths = new Set(["tables/items.json", "tables/partners.json", "tables/hero_growth.json", "tables/dungeons.json"]);
+const sharedTables = new Map<string, { url: string; result: Promise<unknown> }>();
+
 export async function loadJson<T>(logical: string): Promise<T> {
   const url = fileUrl(logical);
+  if (!sharedTablePaths.has(logical)) return readJson<T>(logical, url);
+  const previous = sharedTables.get(logical);
+  if (previous?.url === url) return previous.result as Promise<T>;
+  const result = readJson<T>(logical, url);
+  sharedTables.set(logical, { url, result });
+  void result.catch(() => {
+    if (sharedTables.get(logical)?.result === result) sharedTables.delete(logical);
+  });
+  return result;
+}
+
+async function readJson<T>(logical: string, url: string): Promise<T> {
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -135,13 +152,21 @@ const atlases = new Map<string, Promise<Atlas>>();
 
 // One frame of an atlas ("ui/common/common.json", "common_1002.png"). `cap` is the nine-slice middle rectangle (x, y, w, h, measured from the
 // top-left of the frame, as Cocos Studio writes it); with it the frame stretches without distorting its corners.
-export async function atlasFrame(atlas: string, name: string, cap?: number[]): Promise<SpriteFrame> {
+function atlasData(atlas: string): Promise<Atlas> {
   let a = atlases.get(atlas);
   if (!a) {
     atlases.set(atlas, (a = loadJson<Atlas>(atlas)));
     void a.catch(() => { if (atlases.get(atlas) === a) atlases.delete(atlas); });
   }
-  const at = await a;
+  return a;
+}
+
+export async function warmAtlas(atlas: string): Promise<void> {
+  await texture((await atlasData(atlas)).texture);
+}
+
+export async function atlasFrame(atlas: string, name: string, cap?: number[]): Promise<SpriteFrame> {
+  const at = await atlasData(atlas);
   const f = at.frames[name];
   if (!f) throw new PageAssetError(`${atlas}#${name}`);
   const sf = new SpriteFrame();

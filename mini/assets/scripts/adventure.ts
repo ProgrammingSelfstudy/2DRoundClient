@@ -401,11 +401,14 @@ export function adventureFeature(app: App, onClose: () => void) {
     if (!visit || fighting) return;
     const current = visit;
     const still: Current = () => visit === current;
-    const feed = Feed.forFight(session, 20006);
     fighting = true;
+    let feed: Feed | undefined;
     try {
+      feed = await Feed.foregroundFight(session, 20006);
+      if (!still()) return;
       const scene = await battle.front();
       feed.ensureOpen();
+      if (!still()) return;
       const reply = await act(room, 1);
       if (Number(reply.code) !== 2) return;
       challenge = undefined;
@@ -427,7 +430,7 @@ export function adventureFeature(app: App, onClose: () => void) {
       const window = await (Number(result.result) === 1 ? won : lost).front();
       if (still()) await window.open("当前战斗：空岛冒险", [], still);
     } finally {
-      feed.close();
+      feed?.close();
       fighting = false;
       battle.hide();
       paint();

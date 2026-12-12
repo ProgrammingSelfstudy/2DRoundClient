@@ -53,7 +53,8 @@ export function arenaCombatFeature(app: App) {
       const mapSource = options.map ?? (await loadJson<ArenaArt>(ARENA_UI)).map;
       const view = await battle.front();
       if (!options.isCurrent()) return;
-      const frames = feed = Feed.forFight(session, options.end);
+      const frames = feed = await Feed.foregroundFight(session, options.end);
+      if (!options.isCurrent() || !view.root.isValid) return;
       const reply = await options.request();
       if (Number(reply.code) !== 1) { app.toast(String(reply.msg || "战斗未能开始")); return; }
       accepted = true;

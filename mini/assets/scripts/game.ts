@@ -71,7 +71,7 @@ export async function enterCity(app: App, social = new SocialSession(app.session
     peak: peakTournamentFeature(app, formation, combat, () => navigate("advanced-trials"), () => navigate("peak-predictions")),
   };
   const closeCompetitive = (except?: string) => Object.entries(competitive).forEach(([entry, feature]) => { if (entry !== except) feature.close(); });
-  const campaign = campaignFeature(app, target => navigate(target), () => cityPolish.challenge());
+  const campaign = campaignFeature(app, target => navigate(target), () => cityPolish.challenge(), text => cityPolish.autoStatus(text));
   const inventory = inventoryFeature(app, () => navigate("heroes"));
   const heroes = heroFeature(app, formation, inventory.gear, bid => attempt(app, () => altar.open(bid)));
   const bag = inventory.page;

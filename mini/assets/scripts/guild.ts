@@ -327,7 +327,7 @@ export function guildFeature(app: App, formation: FormationFeature, redbags: () 
       }
       // The battle layer is below the bottom bar and popups. Hide the boss window during playback.
       detail.hide();
-      const reply = await playBoss(boss.bossId, art!);
+      const reply = await playBoss(boss.bossId, art!, () => current(at));
       if (!current(at)) return;
       await settlement(reply, false);
       if (current(at)) await refresh();

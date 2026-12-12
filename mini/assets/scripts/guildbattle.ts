@@ -6,14 +6,15 @@ import { GUILD_BOSS_COMBAT, GUILD_FORM, int, rows, str, type GuildArt } from "./
 export function guildBattle(app: App) {
   const { session, windows } = app;
   let sceneWindow: ReturnType<typeof defineBattleWindow> | undefined;
-  return async (bossId: number, art: GuildArt) => {
+  return async (bossId: number, art: GuildArt, current: () => boolean = () => true) => {
     sceneWindow ??= defineBattleWindow(windows, { layer: "battle", units: () => art.units });
     const [scene, form] = await Promise.all([
       sceneWindow.front(), session.request(11211, { type: GUILD_FORM }, 11211),
     ]);
-    const feed = Feed.forFight(session, 21309, 20000);
+    const feed = await Feed.foregroundFight(session, 21309, 20000);
     let accepted = false;
     try {
+      if (!current()) throw new Error("公会 Boss 已关闭");
       const result = await session.request(21308, {
         boss_id: bossId, formation_type: int(form.formation_type), hallows_id: int(form.hallows_id), pos_info: rows(form.pos_info),
       }, 21308);

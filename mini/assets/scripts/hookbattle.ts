@@ -1,5 +1,5 @@
 import { Node } from "cc";
-import { buildBattleScene } from "./battlescene";
+import { buildBattleScene, type BattleScene } from "./battlescene";
 import { chapterMap } from "./design";
 import { hookOpening, hookRound } from "./hookplan";
 import type { Msg } from "./shared/proto/codec";
@@ -8,6 +8,11 @@ export async function buildHookBattle(parent: Node) {
   const scene = await buildBattleScene(parent, "hook");
   scene.root.name = "hook_scene";
   await scene.start({ objects: [] }, chapterMap(1));
+  return hookBattlePlayback(scene);
+}
+
+export function hookBattlePlayback(scene: BattleScene) {
+  let mapId = chapterMap(1);
   let data: Msg | undefined;
   let shown = false, paused = false, generation = 0;
   const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -25,7 +30,7 @@ export async function buildHookBattle(parent: Node) {
       let lastAlly: number | undefined;
       while (current()) {
         const opening = hookOpening(packet, wave);
-        await scene.start(opening, chapterMap(1));
+        await scene.start(opening, mapId);
         if (!current()) return;
         scene.show(true);
         const objects = opening.objects as Msg[];
@@ -52,7 +57,11 @@ export async function buildHookBattle(parent: Node) {
   scene.root.on(Node.EventType.NODE_DESTROYED, () => { generation++; shown = false; });
   return {
     root: scene.root,
-    setData(value: Msg) { data = value; restart(); },
+    setData(value: Msg | undefined, map = chapterMap(1)) {
+      data = value;
+      mapId = map;
+      if (shown && !paused) restart();
+    },
     show(on: boolean) { if (shown === on) return; shown = on; restart(); },
     pause(on: boolean) { if (paused === on) return; paused = on; restart(); },
   };

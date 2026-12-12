@@ -14,13 +14,14 @@ export function dungeonBattle(app: App) {
   async function play(command: number, body: Msg, combat: number, current: () => boolean) {
     const [scene, art] = await Promise.all([battle.front(), dungeonArt()]);
     if (!current()) throw new Error("副本已关闭");
-    const feed = Feed.forFight(session, 20006);
+    const feed = await Feed.foregroundFight(session, 20006);
     let accepted = false;
     function verify(result: Msg) {
       if (Number(result.combat_type) !== combat) throw new Error("副本战斗结算未能读取");
       return result;
     }
     try {
+      if (!current()) throw new Error("副本已关闭");
       const response = await session.request(command, body, command);
       if (Number(response.code) !== 1) throw new Error(String(response.msg || "无法开始副本战斗"));
       accepted = true;

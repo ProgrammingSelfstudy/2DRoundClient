@@ -34,17 +34,16 @@ const ACTIONS = ["action1", "action2", "action3", "action5"];
 // a skill with no effect row or group (about one in seven of the server's skills): by its number, ...001 action1, ...101 action2, ...201 action3, ...301 action5
 export const guessAction = (skillBid: number) => ACTIONS[Math.min(ACTIONS.length - 1, Math.floor((skillBid % 1000) / 100))];
 
-// the black screen an effect brings (BattleModel.blackScreen2/3): the field darkens behind the fighters from `delay` seconds after the skill starts
-// until the attacker is done; with `hideOthers` the fighters that are neither the attacker nor a target are not shown meanwhile
-export function blackOf(fx: Fx, effectBids: number[]): { delay: number; alpha: number; hideOthers: boolean } | null {
-  let found: { delay: number; alpha: number; hideOthers: boolean } | null = null;
+// The original focus cue can hide fighters outside the action. Keep its timing while the map stays visible.
+export function fighterHideDelay(fx: Fx, effectBids: number[]): number | undefined {
+  let firstDelay: number | undefined;
   for (const bid of effectBids) {
-    const k = fx.k?.[String(bid)];
-    if (!k) continue;
-    // the layer is shown once, so the first effect's opacity counts; any effect that hides the others does
-    found = { delay: found ? found.delay : k[0] / 30, alpha: found ? found.alpha : k[1], hideOthers: (found?.hideOthers ?? false) || k[2] === 1 };
+    const cue = fx.k?.[String(bid)];
+    if (!cue) continue;
+    firstDelay ??= cue[0] / 30;
+    if (cue[2] === 1) return firstDelay;
   }
-  return found;
+  return undefined;
 }
 
 // who an effect row acts on, from the table alone: 4 is the caster itself (a skill's own hit point cost), anything else the enemy

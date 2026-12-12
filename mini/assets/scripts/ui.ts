@@ -2,7 +2,7 @@
 // Positions are the original's: in the parent's space with its bottom-left as origin. A Creator child is placed relative to the parent's
 // anchor point, so each position is moved by anchor * size of the parent. Every image comes from an atlas of the release.
 import { BlockInputEvents, Color, EditBox, Graphics, HorizontalTextAlignment, Label, Node, Sprite, SpriteFrame, Texture2D, UITransform, VerticalTextAlignment, builtinResMgr } from "cc";
-import { atlasFrame, spriteFrame } from "./cdn";
+import { atlasFrame, spriteFrame, warmAtlas } from "./cdn";
 
 export interface LRes { slot: number; path: string; plist: string; atlas: string; image?: string }
 export interface LNode {
@@ -34,6 +34,17 @@ export function setRawSprite(node: Node, frame: SpriteFrame): Sprite {
 
 export async function buildLayout(tree: LNode, parent: Node, opts: BuildOptions = {}): Promise<Built> {
   const byName = new Map<string, Node>();
+  // Discover independent images before constructing the nodes in their original
+  // order. The shared texture caches coalesce these requests with addImage below.
+  const warm = (n: LNode) => {
+    const r = n.res[0];
+    if (r && (["ImageView", "Sprite", "Button", "LoadingBar"].includes(n.class) || (n.class === "Panel" && opts.panelImages))) {
+      if (r.atlas) void warmAtlas(r.atlas).catch(() => {});
+      else if (r.image) void spriteFrame(r.image).catch(() => {});
+    }
+    n.children.forEach(warm);
+  };
+  warm(tree);
   const root = await make(tree, null, parent.layer, byName, opts);
   parent.addChild(root);
   return { root, byName };

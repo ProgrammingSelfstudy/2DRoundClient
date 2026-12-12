@@ -52,13 +52,22 @@ export function skillTrainer(parent: Node, skills: TrainingSkill[], initial: num
   const { panel } = settings;
   canvasText(panel, "heading", "训练设置", -53, 399, 478, 56, 32);
   canvasButton(panel, "close", "返回", 247, 399, 96, 52, () => settings.show(false));
-  const summary = canvasText(top, "battle_status", "", 0, -52, 616, 36, 22, canvasColors.muted);
+  const summary = canvasText(top, "battle_status", "", -222, -51, 186, 38, 24, canvasColors.accent);
+  const damage = canvasText(top, "damage_total", "", -8, -51, 225, 38, 24);
+  const hpLoss = canvasText(top, "hp_loss", "", 208, -51, 210, 38, 24);
+  for (const label of [summary, damage, hpLoss]) label.enableWrapText = false;
+  function showResult(result?: SkillReport["statistics"]) {
+    summary.string = result ? castTargetsLabel(result) || (result.damagedTargets + " 人受伤") : "";
+    damage.string = result ? "伤害 " + fmt(result.totalDamage) : "";
+    hpLoss.string = result ? "扣血 " + fmt(result.totalHpLoss ?? result.totalDamage) : "";
+    reportButton.node.active = !!result;
+  }
   const output = canvasText(panel, "estimate", "", 0, 183, 602, 86, 25, canvasColors.muted);
   const caster = canvasText(top, "caster", "", 0, -15, 616, 46, 23);
   const note = canvasText(panel, "note", "", 0, 128, 602, 38, 22, canvasColors.accent);
   const stats = canvasButton(top, "settings", "训练设置", -216, 36, 186, 52, () => settings.show(true));
   const teamButton = canvasButton(top, "team", "组队试战", 30, 36, 158, 52, () => actions.openTeam?.());
-  const reportButton = canvasButton(top, "report", "上次战报", 230, 36, 154, 52, actions.openReport);
+  const reportButton = canvasButton(top, "report", "伤害统计", 230, 36, 154, 52, actions.openReport);
   teamButton.node.active = !!actions.openTeam;
   reportButton.node.active = false;
   const trace = canvasScroll(panel, "passive_history", 0, -322, 602, 220);
@@ -348,13 +357,14 @@ export function skillTrainer(parent: Node, skills: TrainingSkill[], initial: num
       const r = await get(selected, "equip");
       if (disposed) return;
       if (!r?.casterAfter) throw new Error("未取得被动结算，请重试");
-      if ((r.actions.skill_plays as unknown[])?.length) await actions.cast(selected, r);
+      const played = !!(r.actions.skill_plays as unknown[])?.length;
+      if (played) await actions.cast(selected, r);
       else await actions.reset(r);
       if (disposed) return;
       adopt(r);
       markSkills();
       settings.show(true);
-      reportButton.node.active = false;
+      showResult(played ? r.statistics : undefined);
       note.string = (enabled ? "已启用" : "已关闭") + "「" + skill.name + "」";
       if (
         enabled &&
@@ -365,7 +375,6 @@ export function skillTrainer(parent: Node, skills: TrainingSkill[], initial: num
       ) {
         note.string += " · 重置战场可测试开场效果";
       }
-      summary.string = "训练设置";
       record(r, "切换被动");
       refresh();
     } catch (e) {
@@ -390,10 +399,11 @@ export function skillTrainer(parent: Node, skills: TrainingSkill[], initial: num
       showEstimate(r);
       if (eventName === "cast") {
         settings.show(false);
-        summary.string = "正在释放「" + (r?.name ?? skill?.name ?? "") + "」";
+        showResult();
+        summary.string = "释放中";
       }
       const next = await actions.cast(id, r, hits => {
-        if (!disposed && eventName === "cast" && r?.statistics) summary.string = r.name + " · " + castTargetsLabel(r.statistics, hits);
+        if (!disposed && eventName === "cast" && r?.statistics) summary.string = castTargetsLabel(r.statistics, hits);
       });
       if (disposed) return;
       if (next) health = { ...health, ...next };
@@ -407,11 +417,7 @@ export function skillTrainer(parent: Node, skills: TrainingSkill[], initial: num
         record(r, r.name);
         note.string = "";
       }
-      const stats = r?.statistics;
-      reportButton.node.active = !!stats;
-      summary.string = stats
-        ? "训练设置 · " + (eventName === "cast" ? castTargetsLabel(stats) + " · " : "") + "本次伤害 " + fmt(stats.totalDamage) + " · 扣血 " + fmt(stats.totalHpLoss ?? stats.totalDamage)
-        : "训练设置";
+      showResult(r?.statistics);
       cached = undefined;
       refresh();
     } catch (e) {
@@ -458,18 +464,19 @@ export function skillTrainer(parent: Node, skills: TrainingSkill[], initial: num
     hasActed = false;
     renderTrace(0);
     note.string = "";
-    reportButton.node.active = false;
+    showResult();
     markSkills();
     try {
       const r = await get(selected, "equip");
       if (!disposed) {
-        if (r && (r.actions.skill_plays as unknown[])?.length) await actions.cast(selected, r);
+        const played = !!(r?.actions.skill_plays as unknown[])?.length;
+        if (played) await actions.cast(selected, r);
         else await actions.reset(r);
         if (r) {
           adopt(r);
           record(r, "战斗开始");
         }
-        summary.string = "训练设置";
+        showResult(played ? r?.statistics : undefined);
         refresh();
       }
     } catch {

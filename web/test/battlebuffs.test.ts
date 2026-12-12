@@ -179,3 +179,72 @@ test("poison follows the target's HP bar, groups matching icons and disappears o
   assert.equal(findActive(scene.root, "buff_3101"), undefined);
   assert.equal(findActive(scene.root, "fx_E25106"), undefined);
 });
+
+function fightTransport() {
+  const frames = new Map<number, Set<(msg: Msg) => void>>();
+  const disconnect = new Set<(err: Error) => void>();
+  const sent: number[] = [];
+  return {
+    frames, sent,
+    emit(cmd: number, msg: Msg) { frames.get(cmd)?.forEach(listener => listener(msg)); },
+    end() { for (const listener of [...disconnect]) listener(new Error("disconnected")); },
+    on(cmd: number, listener: (msg: Msg) => void) {
+      const listeners = frames.get(cmd) ?? new Set<(msg: Msg) => void>();
+      frames.set(cmd, listeners);
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    onDisconnect(listener: (err: Error) => void) { disconnect.add(listener); return () => { disconnect.delete(listener); }; },
+    send(cmd: number) { sent.push(cmd); },
+  };
+}
+
+test("background rounds and progress complete before a waiting foreground can consume battle frames", async () => {
+  const session = fightTransport();
+  assert.equal(Feed.fightBusy(session), false);
+  const ordinary = Feed.forFight(session, 20006);
+  const cleanup = new Feed(session, [20006]);
+  assert.equal(Feed.tryBackgroundFight(session, 13016), undefined);
+  ordinary.close();
+  ordinary.close();
+  assert.equal(Feed.tryBackgroundFight(session, 13016), undefined);
+  cleanup.close();
+  const auto = Feed.tryBackgroundFight(session, 13016, 13001)!;
+  const waiting = Feed.foregroundFight(session, 20006);
+  assert.equal(session.frames.get(20027)?.size, 1);
+  const result = runFight(auto, null, {}, 0);
+  for (const msg of [{ action_count: 1 }, { action_count: 2 }]) {
+    session.emit(20002, msg);
+    session.emit(20004, { skill_plays: [{}] });
+  }
+  session.emit(13016, { result: 1 });
+  assert.equal((await result).result, 1);
+  assert.deepEqual(session.sent, [20001, 20019, 20005, 20019, 20005]);
+  session.emit(13001, { dun_id: 10020 });
+  assert.equal((await auto.take([13001])).msg.dun_id, 10020);
+  auto.close();
+  assert.equal(Feed.fightBusy(session), true);
+  assert.equal(Feed.tryBackgroundFight(session, 13016), undefined);
+  const foreground = await waiting;
+  session.emit(20027, { combat_type: 6 });
+  assert.equal((await foreground.take([20027])).msg.combat_type, 6);
+  assert.equal(Feed.tryBackgroundFight(session, 13016), undefined);
+  foreground.close();
+  const next = Feed.tryBackgroundFight(session, 13016);
+  assert.ok(next);
+  next.close();
+});
+
+test("disconnect rejects foreground waits and releases subscriptions separately for each session", async () => {
+  const first = fightTransport(), other = fightTransport();
+  const running = Feed.tryBackgroundFight(first, 13016)!;
+  const pending = Feed.foregroundFight(first, 20006);
+  const independent = Feed.tryBackgroundFight(other, 13016)!;
+  assert.ok(independent);
+  first.end();
+  await assert.rejects(pending, /disconnected/);
+  assert.equal(running.closed, true);
+  assert.equal(first.frames.get(20027)?.size, 0);
+  assert.equal(independent.closed, false);
+  independent.close();
+});

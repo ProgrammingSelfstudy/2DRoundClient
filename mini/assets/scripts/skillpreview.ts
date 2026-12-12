@@ -2,7 +2,7 @@ import { heroSkillInfo } from "./publishedskills";
 // Skill playback from the hero bag or compendium. The preview has its own scene and uses skill rows directly.
 import { Color, Graphics, HorizontalTextAlignment, Label, Mask, Node, UIOpacity, UITransform, VerticalTextAlignment, view } from "cc";
 import { buildBattleScene } from "./battlescene";
-import { buildSkillDamagePanel, playSkillReport, castTargetsLabel, type SkillReport } from "./skillreport";
+import { buildSkillDamagePanel, playSkillReport, type SkillReport } from "./skillreport";
 import { skillTrainer, type TrainingOptions } from "./skilltrainer";
 import { preloadPiercingPreview, usesPiercingPreview } from "./piercingpreview";
 import { loadJson } from "./cdn";
@@ -96,6 +96,8 @@ export async function buildSkillPreview(parent: Node, log?: OperationLog, onBack
   const header = box(controls, "preview_header", W / 2, H - 64, W - 44, 100, PAPER);
   const title = label(header, "", 27, 460, 86, -79);
   const status = label(controls, "", 27, W - 40, 44, W / 2, H - 141);
+  status.overflow = Label.Overflow.SHRINK;
+  status.enableWrapText = false;
   status.enableOutline = true;
   status.outlineColor = PAPER;
   status.outlineWidth = 3;
@@ -176,7 +178,7 @@ export async function buildSkillPreview(parent: Node, log?: OperationLog, onBack
           if (report) {
             const final = await playSkillReport(scene, report, active, onHits);
             if (!active() || !final) return;
-            damage.show(report.statistics); status.string = report.name + " · " + castTargetsLabel(report.statistics);
+            damage.show(report.statistics); status.string = report.name;
             if (!skill.effects.length && !(report.actions.skill_plays as Msg[] | null)?.length) showDescription(skill, grid);
             log?.record("skillPlayed", id);
             return final.hp;

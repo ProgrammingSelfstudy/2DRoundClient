@@ -418,7 +418,8 @@ export function planesAfkFeature(app: App, onClose: () => void) {
 
   async function fight(active: Visit, target: TileVisit, team: PlaneTeam, current: Current) {
     removeDialog();
-    const feed = Feed.forFight(session, 28608);
+    const feed = await Feed.foregroundFight(session, 28608);
+    if (!freshTile(active, target, current)) { feed.close(); return; }
     activeFeed = feed;
     fighting = true;
     try {

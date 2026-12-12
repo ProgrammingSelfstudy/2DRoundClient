@@ -1,4 +1,4 @@
-import { Label, Node } from "cc";
+import { Color, Graphics, Label, Mask, Node, Sprite, type SpriteFrame } from "cc";
 import { atlasFrame, loadJson, spriteFrame } from "./cdn";
 import { H, W } from "./design";
 import {
@@ -43,6 +43,35 @@ function countdown(now: number) {
     .map(n => String(n).padStart(2, "0")).join(":");
 }
 
+function whitebeardPoster(art: Node, background: Node, portrait: SpriteFrame) {
+  const width = 576, height = 424;
+  const poster = uiNode(art.parent!, "whitebeard_poster", 0, 0, width + 16, height + 16);
+  place(poster, 360, 802);
+  poster.setSiblingIndex(art.getSiblingIndex());
+  const frame = poster.addComponent(Graphics);
+  frame.fillColor = new Color(65, 32, 31);
+  frame.roundRect(-width / 2 - 8, -height / 2 - 8, width + 16, height + 16, 8);
+  frame.fill();
+  frame.strokeColor = new Color(212, 156, 81);
+  frame.lineWidth = 2;
+  frame.roundRect(-width / 2 - 5, -height / 2 - 5, width + 10, height + 10, 5);
+  frame.stroke();
+
+  const picture = uiNode(poster, "picture", 0, 0, width, height);
+  picture.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
+  // Keep the original compass artwork aligned across the frame over an opaque backing.
+  const backdrop = uiNode(picture, "compass", background.position.x - poster.position.x,
+    background.position.y - poster.position.y, sizeOf(background).width, sizeOf(background).height);
+  const compass = backdrop.addComponent(Sprite);
+  compass.sizeMode = Sprite.SizeMode.CUSTOM;
+  compass.spriteFrame = background.getComponent(Sprite)!.spriteFrame;
+  const figure = uiNode(picture, "whitebeard", 0, 36, width, height);
+  setRawSprite(figure, portrait);
+  const scale = (width + 4) / portrait.originalSize.width;
+  figure.setScale(scale, scale, 1);
+  return poster;
+}
+
 export async function buildLoginDayView(parent: Node, actions: LoginDayActions) {
   const root = uiNode(parent, "login_day_welfare", 0, 0, W, H);
   root.active = false;
@@ -60,8 +89,10 @@ export async function buildLoginDayView(parent: Node, actions: LoginDayActions) 
     sizeOf(close).setContentSize(56, 56); // Keep the original frame and centre, with a larger target on H5.
     touch(uiNode(close, "close_hit_area", 0, 0, 64, 64), actions.close);
     const art = window.byName.get("model_icon")!;
+    const poster = whitebeardPoster(art, window.byName.get("bg")!, portraits[1]);
     const headline = window.byName.get("title_2")!, detail = window.byName.get("day_label")!;
     const description = dynamicText(detail), inspect = window.byName.get("btn")!;
+    const inspectPosition = inspect.position.clone();
     caption(inspect, "查看详情");
     let stage = 0, viewState: LoginDayViewState | undefined;
     touch(inspect, () => actions.inspectHero(stage === 2 ? 50508 : 70502, root));
@@ -119,9 +150,15 @@ export async function buildLoginDayView(parent: Node, actions: LoginDayActions) 
       const nextStage = state.selected <= 2 ? 2 : state.selected === 3 ? 1 : 3;
       if (stage !== nextStage) {
         stage = nextStage;
-        setRawSprite(art, portraits[stage - 1]);
+        poster.active = stage === 2;
+        art.active = !poster.active;
+        if (art.active) {
+          setRawSprite(art, portraits[stage - 1]);
+          place(art, 353, stage === 3 ? 783 : 774);
+        }
+        inspect.setPosition(inspectPosition.x - (poster.active ? 45 : 0),
+          inspectPosition.y + (poster.active ? 24 : 0), inspectPosition.z);
         setRawSprite(headline, headlines[stage === 1 ? 1 : stage === 2 ? 0 : 2]);
-        place(art, 353, stage === 3 ? 783 : 774);
       }
       inspect.active = stage !== 1;
       description.string = state.failed ? "加载失败，点击重试" : state.loading ? "正在加载…" : first?.description ?? "";

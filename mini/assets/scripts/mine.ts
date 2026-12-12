@@ -236,12 +236,15 @@ export function mineFeature(app: App, host: MineHost) {
   async function attack(at: number, room: number) {
     if (fighting) return;
     const current = serial, still: Current = () => current === serial;
-    const feed = Feed.forFight(session, 20649);
     fighting = true;
     let result: Msg | undefined;
+    let feed: Feed | undefined;
     try {
+      feed = await Feed.foregroundFight(session, 20649);
+      if (!still()) return;
       const scene = await battle.front();
       feed.ensureOpen();
+      if (!still()) return;
       const reply = await request(20643, { floor: at, room_id: room, is_skip: 0 });
       if (reply.msg) app.toast(String(reply.msg));
       if (Number(reply.code) !== 1) return;
@@ -259,7 +262,7 @@ export function mineFeature(app: App, host: MineHost) {
         result = (await feed.take([20649], 4000)).msg;
       }
     } finally {
-      feed.close();
+      feed?.close();
       fighting = false;
       battle.hide();
     }

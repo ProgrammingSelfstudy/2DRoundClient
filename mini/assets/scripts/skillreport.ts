@@ -49,7 +49,7 @@ export interface PassiveTrace {
 export function castTargetsLabel(s: Statistics, hits = s.hitPositions) {
   if (!hits) return "";
   if (!hits.length) return s.livingOpponents === 0 ? "敌方已全部阵亡" : "命中对方 0 人";
-  return "命中对方 " + hits.length + " 人（" + hits.join("、") + "号位）";
+  return "命中对方 " + hits.length + " 人";
 }
 
 export interface SkillReport {
@@ -137,9 +137,6 @@ function plate(parent: Node, name: string, x: number, y: number, w: number, h: n
 
 // The readout sits above the battlefield. Opening it keeps the last cast and the fighters' HP on screen.
 export function buildSkillDamagePanel(parent: Node, onOpen?: (open: boolean) => void) {
-  const toggle = plate(parent, "skill_damage_stats", 0, H / 2 - 209, 340, 66);
-  toggle.active = false;
-  const summary = uiLabel(toggle, "summary", "", 0, 0, 322, 54, 25, gold);
   const overlay = uiNode(parent, "skill_damage_details", 0, 0, W, H);
   overlay.active = false;
   overlay.addComponent(BlockInputEvents);
@@ -152,7 +149,7 @@ export function buildSkillDamagePanel(parent: Node, onOpen?: (open: boolean) => 
   function hide() {
     result = undefined;
     if (overlay.active) onOpen?.(false);
-    toggle.active = overlay.active = false;
+    overlay.active = false;
     if (sheet) {
       sheet.removeFromParent();
       sheet.destroy();
@@ -171,7 +168,9 @@ export function buildSkillDamagePanel(parent: Node, onOpen?: (open: boolean) => 
     if (sheet) return;
     const lineH = 65,
       viewH = Math.max(75, Math.min(8, result.rows.length) * lineH);
-    const height = viewH + 210,
+    const hitPositions = result.hitPositions ?? [];
+    const hitsHeight = hitPositions.length ? 33 : 0;
+    const height = viewH + 210 + hitsHeight,
       top = height / 2;
     sheet = plate(overlay, "report", 0, 0, 642, height);
     sheet.addComponent(BlockInputEvents);
@@ -190,13 +189,14 @@ export function buildSkillDamagePanel(parent: Node, onOpen?: (open: boolean) => 
       " 个目标受伤" +
       (result.totalHealing ? "  ·  治疗 " + number.format(result.totalHealing) : "");
     uiLabel(sheet, "totals", totals, 0, top - 105, 594, 60, 22, cream).horizontalAlign = HorizontalTextAlignment.LEFT;
+    if (hitPositions.length) uiLabel(sheet, "hit_positions", "命中号位  " + hitPositions.join("、"), 0, top - 151, 594, hitsHeight, 24, cream).horizontalAlign = HorizontalTextAlignment.LEFT;
     const columns = [
       { x: -196, w: 203, title: "目标" },
       { x: -10, w: 134, title: "技能伤害" },
       { x: 178, w: 225, title: "生命变化" },
     ];
-    for (const col of columns) uiLabel(sheet, "column", col.title, col.x, top - 159, col.w, 37, 22, gold);
-    const list = uiNode(sheet, "targets", 0, top - 183 - viewH / 2, 596, viewH);
+    for (const col of columns) uiLabel(sheet, "column", col.title, col.x, top - 159 - hitsHeight, col.w, 37, 22, gold);
+    const list = uiNode(sheet, "targets", 0, top - 183 - hitsHeight - viewH / 2, 596, viewH);
     list.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
     const content = uiNode(list, "rows", 0, 0, 596, viewH);
     dragScroll(list, content, "y").range(0, Math.max(0, result.rows.length * lineH - viewH));
@@ -229,7 +229,6 @@ export function buildSkillDamagePanel(parent: Node, onOpen?: (open: boolean) => 
       );
     }
   };
-  toggle.on(Node.EventType.TOUCH_END, open);
   return {
     hide,
     open,
@@ -237,8 +236,6 @@ export function buildSkillDamagePanel(parent: Node, onOpen?: (open: boolean) => 
       hide();
       if (!stats) return;
       result = stats;
-      summary.string = "伤害统计  ·  " + number.format(stats.totalDamage);
-      toggle.active = true;
     },
   };
 }

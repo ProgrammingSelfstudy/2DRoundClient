@@ -142,17 +142,20 @@ export async function buildHeroSkillTip(parent: Node) {
         if (icon.isValid && iconKey === picture) icon.spriteFrame = sf;
       }, () => {});
 
-      let timing = "";
+      const body = tip?.description ?? plain;
+      const timing: string[] = [];
       if (tip) {
-        timing = tip.cd ? `冷却<color=#14ff32>${tip.cd}</color>回合` : "无冷却时间";
-        if (tip.first) timing += `，第<color=#14ff32>${tip.first}</color>回合释放`;
+        // Asura's passive description gives its transformation cooldown; the generic cd field differs.
+        const hasAsuraCooldown = passive && Math.floor(id / 10) === 54140 && /该技能冷却\s*\d+\s*回合/.test(body.replace(/<[^>]+>/g, ""));
+        if (!hasAsuraCooldown) timing.push(tip.cd ? `冷却<color=#14ff32>${tip.cd}</color>回合` : "无冷却时间");
+        if (tip.first) timing.push(`第<color=#14ff32>${tip.first}</color>回合释放`);
       }
       const status = tip?.buffs.map(([title, text]) => `【${title}】\n<color=#a1978b>${text}</color>`).join("\n") ?? "";
       const note = tip ? (tip.unlock && (locked ? tip.unlock : tip.next)) : openNote;
 
-      const descHeight = place(description, tip?.description ?? plain, 0);
-      const timingTop = descHeight + (descHeight && timing ? 18 : 0);
-      let end = timingTop + place(cooldown, timing, timingTop);
+      const descHeight = place(description, body, 0);
+      const timingTop = descHeight + (descHeight && timing.length ? 18 : 0);
+      let end = timingTop + place(cooldown, timing.join("，"), timingTop);
       buffLine.active = !!status;
       buffLine.setPosition(0, -end - 6, 0);
       if (status) end += 14 + place(buffs, status, end + 14);
