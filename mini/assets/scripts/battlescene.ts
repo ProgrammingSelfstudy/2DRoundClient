@@ -686,7 +686,8 @@ export async function buildBattleScene(canvas: Node, mode: "battle" | "preview" 
         const unit = type === OBJECT_UNIT ? unitModels?.[bid] ?? models.u[bid] : undefined;
         const model = type === OBJECT_PARTNER ? models.p[`${bid}_${o.star}`] : unit?.[0];
         const unitSize = (unit?.[1] ?? 1000) / 1000;
-        const size = unitSize * (mode !== "battle" ? (fx.ms?.[model ?? ""] ?? 1000) / 1000 : 1);
+        // BattleRole: the root takes the unit's model_size and the spine its data_get_model_scale, in every battle (most heroes are 0.7)
+        const size = unitSize * (fx.ms?.[model ?? ""] ?? 1000) / 1000;
         const fr = new Node(`fighter_${o.pos}`);
         fr.layer = root.layer;
         fr.addComponent(UITransform);
