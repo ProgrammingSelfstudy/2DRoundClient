@@ -1,6 +1,6 @@
 import { Node } from "cc";
 import type { App } from "./app";
-import { CLIENT_VERSION, loadRelease } from "./cdn";
+import { CLIENT_VERSION, loadRelease, prefetchStartupRelease } from "./cdn";
 import { mountFeedback, type FeedbackResult } from "./feedback";
 import { enterCity } from "./game";
 import { buildLoginPage, type LoginPage } from "./loginpage";
@@ -17,6 +17,9 @@ import { Store } from "./store";
 import { toast } from "./toast";
 import { Windows } from "./windows";
 
+// main is evaluated before the splash finishes; only the first startup attempt claims this download.
+const startupRelease = prefetchStartupRelease();
+
 type Release = Awaited<ReturnType<typeof loadRelease>>;
 type SavedLogin = { account: string; token: string; at?: number } & Partial<RoleIdentity>;
 
@@ -25,7 +28,7 @@ export function startupQuery(): URLSearchParams {
   const query = url.searchParams;
   const credentials = ["acct", "pass", "autologin"];
   if (credentials.some(key => query.has(key))) {
-    // Old bookmarks can still contain credentials. Remove them before fetching configuration or assets.
+    // Remove legacy credentials before loading page assets. The earlier release requests omit the referrer.
     for (const key of credentials) query.delete(key);
     try { history.replaceState(history.state, "", url); } catch { /* The fields are still ignored. */ }
   }
@@ -56,7 +59,7 @@ export async function prepareH5(canvas: Node, preview: boolean) {
   const log = new OperationLog(CLIENT_VERSION);
   log.record("appOpened");
   const { release, page } = await retryStartup(async () => {
-    const release = await loadRelease();
+    const release = await loadRelease(startupRelease);
     log.setRelease(release.version);
     let account = "";
     try { account = localStorage.getItem("account") ?? ""; } catch { /* Storage may be blocked. */ }

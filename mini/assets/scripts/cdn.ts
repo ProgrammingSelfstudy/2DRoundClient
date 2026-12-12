@@ -1,33 +1,52 @@
 // Resources come from the CDN at run time, never from the project: the server (/client/config) says where the release manifest is, the
 // manifest maps a logical path ("boot/loading_bg.webp") to a file named by its content hash. See docs/PATHS.md.
 import { ImageAsset, Rect, Size, SpriteFrame, Texture2D, Vec2, assetManager } from "cc";
+import { assetStats } from "./assetstats";
+import { createPmaLoader } from "./pmadecode";
 import { PageAssetError } from "./polishstate";
-import { fetchRelease, type Manifest } from "./shared/release";
+import { fetchRelease, prefetchRelease } from "./shared/release";
 
 const LOGIN_API = "/loginapi"; // the page's own server forwards this to the login service
 export const PLATFORM = "h5";
 export const CLIENT_VERSION = "0.1";
+const CLIENT_CONFIG_URL = `${LOGIN_API}/client/config?platform=${PLATFORM}&ver=${CLIENT_VERSION}`;
 
-let cdnBase = "";
-let manifest: Manifest | null = null;
+let currentRelease: Awaited<ReturnType<typeof fetchRelease>>;
+let lastLoad = 0;
+let lastApplied = 0;
 const frames = new Map<string, Promise<SpriteFrame>>();
 
-export async function loadRelease(): Promise<{ version: string; notice: string; forceUpdate: boolean; wsUrl: string }> {
-  const next = await fetchRelease(`${LOGIN_API}/client/config?platform=${PLATFORM}&ver=${CLIENT_VERSION}`, location);
-  cdnBase = next.cdnBase;
-  manifest = next.manifest;
-  return { version: manifest.version, notice: next.notice, forceUpdate: next.forceUpdate, wsUrl: next.wsUrl };
+export function prefetchStartupRelease() {
+  const take = prefetchRelease(CLIENT_CONFIG_URL);
+  if (take) return { id: ++lastLoad, take };
+}
+
+export async function loadRelease(startup?: ReturnType<typeof prefetchStartupRelease>): Promise<{ version: string; notice: string; forceUpdate: boolean; wsUrl: string }> {
+  const early = startup?.take();
+  const id = early ? startup.id : ++lastLoad;
+  const next = await (early ?? fetchRelease(CLIENT_CONFIG_URL, location));
+  // A slower startup response must not roll back a release installed by a later refresh.
+  if (id > lastApplied) {
+    currentRelease = next;
+    lastApplied = id;
+  }
+  const { manifest, notice, forceUpdate, wsUrl } = currentRelease;
+  return { version: manifest.version, notice, forceUpdate, wsUrl };
 }
 
 export function fileUrl(logical: string): string {
-  const f = manifest?.files[logical];
+  const f = currentRelease?.manifest.files[logical];
   if (!f) throw new PageAssetError(logical);
-  return `${cdnBase}/f/${f.hash.slice(0, 2)}/${f.hash}.${f.ext}`;
+  return `${currentRelease.cdnBase}/f/${f.hash.slice(0, 2)}/${f.hash}.${f.ext}`;
 }
 
 // whether the release carries a file (a model's action file may be missing: its animation then lives in another file of the model)
 export function hasFile(logical: string): boolean {
-  return !!manifest?.files[logical];
+  return !!currentRelease?.manifest.files[logical];
+}
+
+export function assetGroup(logical: string): string {
+  return currentRelease?.manifest.files[logical]?.group ?? "(ungrouped)";
 }
 
 const pages = new Map<string, Promise<Texture2D>>();
@@ -37,12 +56,13 @@ export function texture(logical: string): Promise<Texture2D> {
   let p = pages.get(logical);
   if (!p) {
     p = new Promise<Texture2D>((resolve, reject) => {
-      const f = manifest?.files[logical];
+      const f = currentRelease?.manifest.files[logical];
       if (!f) return reject(new PageAssetError(logical));
       assetManager.loadRemote<ImageAsset>(fileUrl(logical), { ext: "." + f.ext }, (err, img) => {
         if (err || !img) return reject(new PageAssetError(logical, err));
         const tex = new Texture2D();
         tex.image = img;
+        assetStats?.texture(assetGroup(logical), tex.width, tex.height, false);
         resolve(tex);
       });
     });
@@ -52,6 +72,7 @@ export function texture(logical: string): Promise<Texture2D> {
   return p;
 }
 
+const premultiplied = createPmaLoader();
 const pmaPages = new Map<string, Promise<Texture2D>>();
 
 // The same image with its colours multiplied by its alpha. A Spine slot blended as "screen" or "multiply" takes the colour of a pixel whatever its
@@ -61,28 +82,14 @@ export function texturePma(logical: string): Promise<Texture2D> {
   let p = pmaPages.get(logical);
   if (!p) {
     p = (async () => {
-      const res = await fetch(fileUrl(logical));
-      if (!res.ok) throw new Error(`${logical}: ${res.status}`);
-      const bmp = await createImageBitmap(await res.blob(), { premultiplyAlpha: "none" });
-      const c = document.createElement("canvas");
-      c.width = bmp.width;
-      c.height = bmp.height;
-      const g = c.getContext("2d")!;
-      g.drawImage(bmp, 0, 0);
-      const px = g.getImageData(0, 0, c.width, c.height).data; // straight alpha
-      const out = new Uint8Array(px.length);
-      for (let i = 0; i < px.length; i += 4) {
-        const a = px[i + 3];
-        out[i] = (px[i] * a + 127) / 255;
-        out[i + 1] = (px[i + 1] * a + 127) / 255;
-        out[i + 2] = (px[i + 2] * a + 127) / 255;
-        out[i + 3] = a;
-      }
+      const { width, height, data } = await premultiplied(fileUrl(logical)).catch(e => { throw new PageAssetError(logical, e); });
       const tex = new Texture2D();
-      tex.image = new ImageAsset({ _data: out, _compressed: false, width: c.width, height: c.height, format: Texture2D.PixelFormat.RGBA8888 });
+      tex.image = new ImageAsset({ _data: data, _compressed: false, width, height, format: Texture2D.PixelFormat.RGBA8888 });
+      assetStats?.texture(assetGroup(logical), width, height, true);
       return tex;
     })();
     pmaPages.set(logical, p);
+    void p.catch(() => { if (pmaPages.get(logical) === p) pmaPages.delete(logical); });
   }
   return p;
 }
@@ -94,6 +101,7 @@ export function spriteFrame(logical: string): Promise<SpriteFrame> {
     p = texture(logical).then(tex => {
       const sf = new SpriteFrame();
       sf.texture = tex;
+      assetStats?.frame(assetGroup(logical), sf, false);
       return sf;
     });
     frames.set(logical, p);
@@ -120,7 +128,11 @@ const atlases = new Map<string, Promise<Atlas>>();
 export async function atlasFrame(atlas: string, name: string, cap?: number[]): Promise<SpriteFrame> {
   let a = atlases.get(atlas);
   if (!a) {
-    atlases.set(atlas, (a = loadJson<Atlas>(atlas)));
+    a = loadJson<Atlas>(atlas).then(data => {
+      assetStats?.atlas(assetGroup(atlas));
+      return data;
+    });
+    atlases.set(atlas, a);
     void a.catch(() => { if (atlases.get(atlas) === a) atlases.delete(atlas); });
   }
   const at = await a;
@@ -141,5 +153,6 @@ export async function atlasFrame(atlas: string, name: string, cap?: number[]): P
     sf.insetTop = stretchY ? cap[1] : 0;
     sf.insetBottom = stretchY ? f.h - cap[1] - cap[3] : 0;
   }
+  assetStats?.frame(assetGroup(atlas), sf, true);
   return sf;
 }

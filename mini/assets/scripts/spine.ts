@@ -1,7 +1,8 @@
 // Spine models from the release (spine/<fx|hero>/<model>/<action>.{json,atlas,webp}); the .json was converted from the original's Spine 3.4
 // binary by pipeline/skel_to_json.py, because Creator's runtime is 3.8 and cannot read the 3.4 binary.
 import { Director, Node, UITransform, director, sp } from "cc";
-import { fileUrl, texture, texturePma } from "./cdn";
+import { assetStats } from "./assetstats";
+import { assetGroup, fileUrl, texture, texturePma } from "./cdn";
 import { armAnimationStart, prepareSelectedResources } from "./skillpreload";
 
 const models = new Map<string, Promise<sp.SkeletonData>>();
@@ -52,6 +53,7 @@ export function spineData(base: string): Promise<sp.SkeletonData> {
       const load = blended ? texturePma : texture;
       sd.textures = await Promise.all(pageNames.map(n => load(dir + n.replace(/\.png$/i, ".webp"))));
       if (blended) pma.add(sd);
+      assetStats?.model(assetGroup(base + ".json"));
       return sd;
     })();
     models.set(base, p);

@@ -4,8 +4,8 @@ export async function fetchWithTimeout<T>(
   init: RequestInit,
   read: (response: Response) => Promise<T>,
   timeoutMs = 10000,
+  abort = new AbortController(),
 ): Promise<T> {
-  const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
     return await read(await fetch(url, { ...init, signal: abort.signal }));
