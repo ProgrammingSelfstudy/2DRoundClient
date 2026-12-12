@@ -47,10 +47,10 @@ import type { Win } from "./windows";
 
 const buildingEntries: Readonly<Record<number, string>> = { 1: "shop", 3: "arena", 4: "tower", 5: "summon", 7: "altar", 8: "seer", 10: "variety" };
 
-export async function enterCity(app: App, social = new SocialSession(app.session)): Promise<void> {
+export async function enterCity(app: App, social = new SocialSession(app.session), dataReady: Promise<void> = Promise.resolve()): Promise<void> {
   const { store, windows, query, log } = app;
 
-  const [city, main] = await Promise.all([buildCityScene(windows.layer("scene")), buildMainPage(windows.layer("bar"))]);
+  const [city, main] = await Promise.all([buildCityScene(windows.layer("scene")), buildMainPage(windows.layer("bar")), dataReady]);
   screen.on("window-resize", city.relayout);
   city.root.once(Node.EventType.NODE_DESTROYED, () => screen.off("window-resize", city.relayout));
 

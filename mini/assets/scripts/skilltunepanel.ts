@@ -61,6 +61,7 @@ export async function runSkillTune(scene: BattleScene, spec: string): Promise<vo
   const measured = document.createElement("div"); // the seconds the damage really landed at on the last cast (wall clock, so the speed counts)
   measured.style.cssText = "margin:2px 0 6px;color:#9cf";
 
+  let tuningToken = "";
   const build = (c: CastInfo) => {
     box.textContent = "";
     const key = animKey(c.model, c.anim);
@@ -71,8 +72,15 @@ export async function runSkillTune(scene: BattleScene, spec: string): Promise<vo
     box.appendChild(head);
     button(box, "重播", () => cast(c.skill));
     button(box, "保存", () => {
-      fetch("/tune/skill_tune.json", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(pruned(tune(), { move: bases })) })
-        .then(r => { status.textContent = r.ok ? "已保存到 pipeline/skill_tune.json" : `保存失败 ${r.status}`; }, e => { status.textContent = `保存失败 ${(e as Error).message}`; });
+      if (!tuningToken) tuningToken = window.prompt("请输入本机预览服务 --enable-tuning 启动时显示的调参令牌")?.trim() ?? "";
+      if (!tuningToken) return;
+      fetch("/tune/skill_tune.json", {
+        method: "POST", redirect: "error", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tuningToken}` },
+        body: JSON.stringify(pruned(tune(), { move: bases })),
+      }).then(response => {
+        if (response.status === 403) tuningToken = "";
+        status.textContent = response.ok ? "已保存到 pipeline/skill_tune.json" : `保存失败 ${response.status}`;
+      }, error => { status.textContent = `保存失败 ${(error as Error).message}`; });
     });
     button(box, "还原本技能", () => {
       delete tune().anim[key]; delete tune().move[key];

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createManualOrder, dayChargeRewards, firstChargeAction, firstChargeEntries, firstTierTitle, payEntryForIcon, payOrderUrl,
+import { createManualOrder, dayChargeRewards, firstChargeAction, firstChargeEntries, firstTierTitle, payEntryForIcon, payOrderUrl, reopenManualOrder,
   stoneRemaining, UnconfirmedOrderError, yuan, type FirstReward, type PayWire } from "../../mini/assets/scripts/paydata.ts";
 import type { Msg } from "../src/proto/codec.ts";
 
@@ -74,6 +74,27 @@ test("payment links must be genuine-shaped HTTP(S) order pages, not an arbitrary
     "/pay/order/%2F", "https://login.example.test\\@attacker.example.test/pay/order/P1"]) {
     assert.equal(payOrderUrl(url, ORIGIN), undefined, url);
   }
+  const privatePath = "/pay/order/P1#ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  assert.equal(payOrderUrl(privatePath, ORIGIN), "https://play.example.test" + privatePath);
+  assert.equal(payOrderUrl(privatePath + "A", ORIGIN), undefined);
+  assert.equal(payOrderUrl(privatePath.toLowerCase(), ORIGIN), undefined);
   assert.equal(payOrderUrl("/pay/order/P1", ORIGIN), "https://play.example.test/pay/order/P1");
-  assert.equal(payOrderUrl("https://login.example.test/pay/order/P1", ORIGIN), "https://login.example.test/pay/order/P1");
+  assert.equal(payOrderUrl("https://login.example.test/pay/order/P1", ORIGIN), "https://play.example.test/loginapi/pay/order/P1");
+});
+
+test("reopening a known order sends the player session only to the fixed login proxy", async t => {
+  const path = "/pay/order/P123#ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  let next = path;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "/loginapi/pay/reopen");
+    assert.equal(init.redirect, "error");
+    assert.equal((init.headers as Record<string,string>).Authorization, "Bearer fixture-session");
+    assert.equal(String(init.body), "order_no=P123");
+    return Response.json({ url: next });
+  });
+  assert.equal(await reopenManualOrder("P123", "fixture-session", ORIGIN), "https://play.example.test" + path);
+  for (const invalid of ["https://other.example" + path, path.replace("P123", "P124"), "/pay/order/P123"]) {
+    next = invalid;
+    await assert.rejects(reopenManualOrder("P123", "fixture-session", ORIGIN), /订单地址/);
+  }
 });

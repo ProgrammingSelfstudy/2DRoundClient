@@ -6,12 +6,14 @@ immutable, so they get a long cache lifetime; the manifest does not.
 
   python3 mini/serve.py <host> <port> [login-base] [cdn-root]     (login-base defaults to http://127.0.0.1:8081)
 """
+import argparse
+import hmac
 import http.server
 import ipaddress
 import json
 import mimetypes
 import os
-import sys
+import secrets
 import shutil
 import tempfile
 from urllib.parse import urlsplit
@@ -20,6 +22,7 @@ from login_proxy import is_account_post, is_pay_request, logged_path, login_resp
 LOGIN = "http://127.0.0.1:8081"
 CDN = None
 TUNE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../pipeline/skill_tune.json")  # the hand corrections of skill playing, saved by ?skilltune=
+TUNE_TOKEN = None
 TUNE_MAX = 1 << 20
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build/web-mobile")
 
@@ -38,17 +41,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not root or not full.startswith(root + os.sep):
             return self.send_error(404)
         try:
-            source = open(full, "rb")
+            asset = open(full, "rb")
         except OSError:
             return self.send_error(404)
-        with source:
-            self.send_response(200)
-            self.send_header("Content-Type", mimetypes.guess_type(full)[0] or "application/octet-stream")
-            self.send_header("Content-Length", str(os.fstat(source.fileno()).st_size))
+        with asset:
+            stat = os.fstat(asset.fileno())
+            etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+            tags = self.headers.get("If-None-Match", "").split(",")
+            cached = any(tag.strip().removeprefix("W/") in {etag, "*"} for tag in tags)
+            self.send_response(304 if cached else 200)
+            self.send_header("ETag", etag)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Cache-Control", "public, max-age=31536000, immutable" if rel.startswith("f/") else "no-cache")
+            if not cached:
+                self.send_header("Content-Type", mimetypes.guess_type(full)[0] or "application/octet-stream")
+                self.send_header("Content-Length", str(stat.st_size))
             self.end_headers()
-            shutil.copyfileobj(source, self.wfile, 64 * 1024)
+            if not cached:
+                shutil.copyfileobj(asset, self.wfile, 64 * 1024)
 
     def end_headers(self):
         # The build's own files (index.js, the game bundle) keep the same names between builds, so without this a browser decides by itself
@@ -82,17 +92,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return login_response(self, LOGIN)
         if self.path.split("?")[0] != "/tune/skill_tune.json":
             return self.send_error(404)
+        if not TUNE_TOKEN:
+            return self.send_error(403, "Start the local server with --enable-tuning to save edits")
         try:
-            host = self.headers.get("Host", "")
-            hostname = urlsplit("//" + host).hostname
-            local_host = hostname == "localhost" or ipaddress.ip_address(hostname).is_loopback
-            origin = self.headers.get("Origin")
-            allowed = local_host and ipaddress.ip_address(self.client_address[0]).is_loopback
-            allowed = allowed and (not origin or origin == "http://" + host)
+            origin = urlsplit(self.headers.get("Origin", ""))
+            local_origin = (origin.scheme == "http" and origin.netloc == self.headers.get("Host", "") and
+                            origin.hostname in {"localhost", "127.0.0.1", "::1"} and
+                            (origin.port or 80) == self.server.server_port and
+                            ipaddress.ip_address(self.client_address[0]).is_loopback)
         except ValueError:
-            allowed = False
-        if not allowed or self.headers.get("Sec-Fetch-Site") == "cross-site":
-            return self.send_error(403)
+            local_origin = False
+        allowed = local_origin and self.headers.get("Sec-Fetch-Site") != "cross-site"
+        if not allowed or not hmac.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + TUNE_TOKEN).encode()):
+            return self.send_error(403, "Local tuning authorization required")
         if self.headers.get_content_type() != "application/json":
             return self.send_error(415)
         try:
@@ -104,16 +116,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 raise ValueError("shape")
         except ValueError:
             return self.send_error(400)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(TUNE), delete=False) as output:
-            tmp = output.name
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=os.path.dirname(TUNE), delete=False) as tmp:
             try:
-                json.dump({k: data.get(k, {}) for k in ("anim", "move", "fx")}, output, ensure_ascii=False, indent=1, sort_keys=True)
-                output.write("\n")
-                output.flush()
-                os.replace(tmp, TUNE)
+                json.dump({k: data.get(k, {}) for k in ("anim", "move", "fx")}, tmp, ensure_ascii=False, indent=1, sort_keys=True)
+                tmp.write("\n")
+                tmp.close()
+                os.replace(tmp.name, TUNE)
             finally:
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
+                if os.path.exists(tmp.name):
+                    os.unlink(tmp.name)
         self.send_response(204)
         self.end_headers()
 
@@ -137,7 +148,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    host, port = sys.argv[1], int(sys.argv[2])
-    LOGIN = sys.argv[3].rstrip("/") if len(sys.argv) > 3 else LOGIN
-    CDN = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else CDN
-    http.server.ThreadingHTTPServer((host, port), Handler).serve_forever()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host")
+    parser.add_argument("port", type=int)
+    parser.add_argument("login", nargs="?", default=LOGIN)
+    parser.add_argument("cdn", nargs="?")
+    parser.add_argument("--enable-tuning", action="store_true", help="enable authorized tuning writes on loopback")
+    args = parser.parse_args()
+    if args.enable_tuning:
+        if args.host not in {"localhost", "127.0.0.1"}:
+            parser.error("--enable-tuning requires a loopback listener")
+        TUNE_TOKEN = secrets.token_urlsafe(32)
+        print("Local skill tuning token:", TUNE_TOKEN, flush=True)
+    LOGIN = args.login.rstrip("/")
+    CDN = os.path.abspath(args.cdn) if args.cdn else None
+    http.server.ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()

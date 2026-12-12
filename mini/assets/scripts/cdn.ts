@@ -2,20 +2,42 @@
 // manifest maps a logical path ("boot/loading_bg.webp") to a file named by its content hash. See docs/PATHS.md.
 import { ImageAsset, Rect, Size, SpriteFrame, Texture2D, Vec2, assetManager, sys } from "cc";
 import { PageAssetError } from "./polishstate";
-import { fetchRelease, type Manifest } from "./shared/release";
+import { CLIENT_VERSION, fetchRelease, type Manifest } from "./shared/release";
 
 const LOGIN_API = "/loginapi"; // the page's own server forwards this to the login service
 export const PLATFORM = "h5";
-export const CLIENT_VERSION = "0.1";
+export { CLIENT_VERSION };
 
 let cdnBase = "";
 let manifest: Manifest | null = null;
 const frames = new Map<string, Promise<SpriteFrame>>();
 
-export async function loadRelease(): Promise<{ version: string; notice: string; forceUpdate: boolean; wsUrl: string }> {
-  const next = await fetchRelease(`${LOGIN_API}/client/config?platform=${PLATFORM}&ver=${CLIENT_VERSION}`, location);
+let pendingFull: (() => Promise<Manifest>) | undefined;
+let full: Promise<Manifest> | undefined;
+
+export function prefetchFullRelease(): Promise<Manifest | null> {
+  const load = pendingFull;
+  if (!load) return Promise.resolve(manifest);
+  return full ??= load().catch(error => {
+    if (pendingFull === load) full = undefined;
+    throw error;
+  });
+}
+
+export async function completeRelease(): Promise<void> {
+  const load = pendingFull;
+  if (!load) return;
+  const value = await prefetchFullRelease();
+  if (value && pendingFull === load) { manifest = value; pendingFull = undefined; }
+}
+
+export async function loadRelease(preferBoot = false): Promise<{ version: string; notice: string; forceUpdate: boolean; wsUrl: string }> {
+  const next = await fetchRelease(`${LOGIN_API}/client/config?platform=${PLATFORM}&ver=${CLIENT_VERSION}`, location, preferBoot);
   cdnBase = next.cdnBase;
+  if (manifest) { pages.clear(); pmaPages.clear(); frames.clear(); atlases.clear(); }
   manifest = next.manifest;
+  pendingFull = next.loadFull;
+  full = undefined;
   return { version: manifest.version, notice: next.notice, forceUpdate: next.forceUpdate, wsUrl: next.wsUrl };
 }
 
@@ -86,7 +108,7 @@ export function texturePma(logical: string): Promise<Texture2D> {
       c.width = bmp.width;
       c.height = bmp.height;
       const g = c.getContext("2d")!;
-      g.drawImage(bmp, 0, 0);
+      try { g.drawImage(bmp, 0, 0); } finally { bmp.close(); }
       const px = g.getImageData(0, 0, c.width, c.height).data; // straight alpha
       const out = new Uint8Array(px.length);
       for (let i = 0; i < px.length; i += 4) {
@@ -101,6 +123,7 @@ export function texturePma(logical: string): Promise<Texture2D> {
       return tex;
     })();
     pmaPages.set(logical, p);
+    void p.catch(() => { if (pmaPages.get(logical) === p) pmaPages.delete(logical); });
   }
   return p;
 }
@@ -135,13 +158,27 @@ const atlases = new Map<string, Promise<Atlas>>();
 
 // One frame of an atlas ("ui/common/common.json", "common_1002.png"). `cap` is the nine-slice middle rectangle (x, y, w, h, measured from the
 // top-left of the frame, as Cocos Studio writes it); with it the frame stretches without distorting its corners.
-export async function atlasFrame(atlas: string, name: string, cap?: number[]): Promise<SpriteFrame> {
+function atlasData(atlas: string): Promise<Atlas> {
   let a = atlases.get(atlas);
   if (!a) {
     atlases.set(atlas, (a = loadJson<Atlas>(atlas)));
     void a.catch(() => { if (atlases.get(atlas) === a) atlases.delete(atlas); });
   }
-  const at = await a;
+  return a;
+}
+
+function cityAtlas(atlas: string): string | undefined {
+  if (atlas === "ui/common/common.json" && hasFile("boot/city-common.json")) return "boot/city-common.json";
+}
+
+export async function warmAtlas(atlas: string): Promise<void> {
+  await texture((await atlasData(cityAtlas(atlas) ?? atlas)).texture);
+}
+
+export async function atlasFrame(atlas: string, name: string, cap?: number[]): Promise<SpriteFrame> {
+  const compact = cityAtlas(atlas);
+  const city = compact ? await atlasData(compact) : undefined;
+  const at = city?.frames[name] ? city : await atlasData(atlas);
   const f = at.frames[name];
   if (!f) throw new PageAssetError(`${atlas}#${name}`);
   const sf = new SpriteFrame();

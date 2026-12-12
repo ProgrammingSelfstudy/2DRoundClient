@@ -33,6 +33,21 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   const { enterCity } = load("game"), { Windows } = load("windows"), { Store } = load("store");
   const { Session } = load("shared/session"), { readCity } = load("shared/city");
   const cdn = load("cdn");
+  const originalFetch = globalThis.fetch, originalBitmap = globalThis.createImageBitmap;
+  let textureRequests = 0, closedBitmaps = 0;
+  try {
+    globalThis.fetch = async (...args) => ++textureRequests === 1 ? new Response("", { status: 503 }) : originalFetch(...args);
+    globalThis.createImageBitmap = (async () => ({ width: 1, height: 1, close: () => { closedBitmaps++; } })) as typeof createImageBitmap;
+    const texture = "boot/txt_cn_logo.webp";
+    await assert.rejects(cdn.texturePma(texture), /503/);
+    const retried = await cdn.texturePma(texture);
+    assert.equal(await cdn.texturePma(texture), retried);
+    assert.equal(textureRequests, 2);
+    assert.equal(closedBitmaps, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.createImageBitmap = originalBitmap;
+  }
   const loadImage = cc.assetManager.loadRemote.bind(cc.assetManager);
   const sky = cdn.fileUrl("scene/centercity/4.webp");
   cc.assetManager.loadRemote = (url, options, done) => {
@@ -253,6 +268,9 @@ test("the dev54 city, original guide and summon alerts work through Cocos taps a
   assert.equal(label("fight_label"), "555");
   await click("build_4");
   assert.ok(findActive(canvas, "star_tower_page"));
+  for (const node of ["surface", "hull"]) {
+    assert.ok(findActive(canvas, node)?.getComponent(cc.Sprite)?.spriteFrame, `missing sea-prison art: ${node}`);
+  }
   await click("back", active("star_tower_page"));
   assert.ok(!findActive(canvas, "star_tower_page"));
 

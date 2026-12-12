@@ -133,12 +133,11 @@ test("error starts one same-role rejoin and gates gameplay until the city refres
   await advance(t, 0);
   next.frame(10193, { code: 1 });
   await advance(t, 0);
-  assert.deepEqual(next.sent, [1197, 1164, 1197, 10193, 10300]);
+  assert.deepEqual(next.sent.slice(0, 5), [1197, 1164, 1197, 10193, 10300]);
   next.frame(10301, role);
   next.frame(10302, { coin: "1200" });
-  for (const _request of MAIN_CITY_REQUESTS) await advance(t, 20);
+  for (const _request of MAIN_CITY_REQUESTS) await advance(t, 0);
   next.frame(10922, { act_list: [{ id: 615, status: 1 }] });
-  await advance(t, 500);
   const badgeReads = [10800, 10400, 16400, 20300, 25810, 13008, 10926, 23800];
   assert.deepEqual(next.sent.filter(cmd => cmd !== 1197), [1164, 10193, ...MAIN_CITY_REQUESTS.map(([cmd]) => cmd), ...badgeReads]);
   badgeReads.slice(1).forEach(cmd => next.frame(cmd, {}));

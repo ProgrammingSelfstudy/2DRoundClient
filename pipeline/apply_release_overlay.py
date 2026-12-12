@@ -5,13 +5,14 @@ Usage: apply_release_overlay.py BASE FRAGMENT TABLES OUTPUT [--version VERSION]
 The original release is never edited; existing content-addressed blobs are hard-linked.
 """
 from argparse import ArgumentParser
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 
 
-def build(base, fragment, tables, output, *, version=None, preserve_existing=False):
+def build(base, fragment, tables, output, *, version=None, preserve_existing=False, report=True):
     assert not output.exists(), f"Release already exists: {output}"
     manifest = json.loads((base / "manifest.web.json").read_text())
     overlay = json.loads((fragment / "manifest.web.json").read_text())
@@ -27,7 +28,13 @@ def build(base, fragment, tables, output, *, version=None, preserve_existing=Fal
         dest = output / blob.relative_to(source)
         dest.parent.mkdir(parents=True, exist_ok=True)
         if not dest.exists():
-            os.link(blob, dest)
+            try:
+                os.link(blob, dest)
+            except OSError as error:
+                if error.errno not in {errno.EXDEV, errno.EPERM, errno.EACCES}:
+                    raise
+                # Read-only source volumes and cross-device staging cannot hard-link.
+                dest.write_bytes(data)
 
     for entry in manifest["files"].values():
         install(base, entry)
@@ -58,7 +65,8 @@ def build(base, fragment, tables, output, *, version=None, preserve_existing=Fal
     manifest["version"] = version or output.name
     body = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode()
     (output / "manifest.web.json").write_bytes(body)
-    print(json.dumps({"version": manifest["version"], "logicalFiles": len(manifest["files"]), "recoveredOrCorrectedFiles": additions, "manifestHash": hashlib.sha256(body).hexdigest()}))
+    if report:
+        print(json.dumps({"version": manifest["version"], "logicalFiles": len(manifest["files"]), "recoveredOrCorrectedFiles": additions, "manifestHash": hashlib.sha256(body).hexdigest()}))
 
 
 if __name__ == "__main__":

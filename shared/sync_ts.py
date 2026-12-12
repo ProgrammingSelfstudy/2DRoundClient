@@ -13,7 +13,7 @@ import shutil
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SRC = os.path.join(ROOT, "web/src")
 DST = os.path.join(ROOT, "mini/assets/scripts/shared")
-FILES = ["proto/schema.ts", "proto/codec.ts", "proto/frame.ts", "md5.ts", "net.ts", "session.ts",
+FILES = ["proto/schema.ts", "proto/codec.ts", "proto/frame.ts", "md5.ts", "sha256.ts", "net.ts", "session.ts",
          "http.ts", "login.ts", "release.ts", "reconnect.ts", "city.ts", "shop.ts", "social.ts", "daysrank.ts"]  # not messages.ts: types only
 
 shutil.rmtree(DST, ignore_errors=True)

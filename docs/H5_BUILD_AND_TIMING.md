@@ -150,3 +150,20 @@ console.table(performance.getEntriesByType("measure")
 ```
 
 冷、热缓存各跑至少 5 次，记录中位数和最慢样本。需要定位原因时，在 Network 录制中对照对应测量窗口内的请求数量、实际传输字节数和耗时，同时记录失败的资源请求。
+
+### 生成登录启动清单并发布两个摘要
+
+最后一个资源叠加包作为输入。以下命令校验全量内容，在新的目录写入完整资源、海底监狱三张原画和登录面板实际使用的切片。登录背景与徽标复用原始资源，完整清单保留游戏内使用的原图集。需要 Pillow。
+
+```sh
+version=h5-hardening-fa69fe1
+python3 -B pipeline/prepare_h5_release.py "$base" "mini/build/cdn-h5-hardening" --version "$version"
+```
+
+正式本地产物为 `mini/build/web-mobile/` 和 `mini/build/cdn-h5-hardening/`。前者由 Creator 构建，后者由上面的命令生成。将整个 CDN 输出目录上传至该版本的 CDN 路径。发布界面填写完整清单 `manifest.web.json` 及其 `manifest_hash`、启动清单 `manifest.boot.json` 及其 `boot_manifest_hash`，然后发布。两个摘要使用脚本最后一行输出的 SHA-256。客户端验证原始字节。HTTPS 和本机回环优先使用 Web Crypto，旧的局域网 HTTP 预览使用相同的 SHA-256 校验。已发布的旧包可以继续只使用完整清单；启用双清单时必须配置两个摘要。
+
+「记住密码」默认关闭。玩家可在登录页主动启用，密码用不可导出的 Web Crypto 密钥加密后存入此浏览器的 IndexedDB。关闭选项会清除该浏览器保存的记录。在局域网明文 HTTP 页面上，正常登录可用，同源密码保存功能不可用。
+
+本地技能调优需要使用回环地址并显式启用写入，例如 `python3 mini/serve.py 127.0.0.1 8767 "$login_base" "$cdn_dir" --enable-tuning`。从启动终端复制一次性运行密钥，在点击保存时输入。普通预览和局域网访问均可沿用原有启动命令。
+
+Web Mobile 项目插屏目标为 500 毫秒。Creator 3.8.8 会读取项目设置中的插屏登记状态；未完成官方登记的构建可能继续输出默认的 2000 毫秒。构建后查看 `mini/build/web-mobile/src/settings.json` 的 `splashScreen.totalTime`，性能验收以产物为准。[Creator 项目设置](https://docs.cocos.com/creator/3.8/manual/zh/editor/project/#插屏设置)

@@ -2,6 +2,7 @@
 // role when there is none) and 10192 (enter). Every step reports to `step` so a page can show where it stands.
 import type { Msg } from "./proto/codec.ts";
 import type { Session } from "./session.ts";
+import { CLIENT_VERSION } from "./release.ts";
 import { fetchWithTimeout } from "./http.ts";
 
 export type Step = (name: string, state: "doing" | "done" | "fail", detail?: string) => void;
@@ -96,7 +97,7 @@ function loginArgs(account: string, token: string, srvId: string): Msg[] {
   const kv: [string, string][] = [
     ["account", account], ["timestamp", String(Math.floor(Date.now() / 1000))], ["enter_srv_id", srvId], ["platform", PLATFORM],
     ["device_id", deviceId()], ["device_type", "web"], ["token", token], ["channel", PLATFORM], ["os", "web"], ["now_ver", "v8"],
-    ["package_name", "web.client"], ["package_version", "0.1"]
+    ["package_name", "web.client"], ["package_version", CLIENT_VERSION]
   ];
   return kv.map(([key, val]) => ({ key, val }));
 }

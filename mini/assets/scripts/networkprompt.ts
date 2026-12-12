@@ -105,6 +105,7 @@ export function mountNetworkPrompt(onAction: () => void) {
 export function retryStartup<T>(load: () => Promise<T>, failed: () => void): Promise<T> {
   return new Promise(resolve => {
     let busy = false;
+    let update = false;
     const tryLoad = async () => {
       if (busy) return;
       busy = true;
@@ -116,10 +117,11 @@ export function retryStartup<T>(load: () => Promise<T>, failed: () => void): Pro
       } catch (error) {
         failed();
         busy = false;
-        prompt.show("游戏加载失败", (error as Error).message, "重试");
+        update = error instanceof Error && error.name === "UpdateRequired";
+        prompt.show(update ? "版本更新" : "游戏加载失败", (error as Error).message, update ? "刷新游戏" : "重试");
       }
     };
-    const prompt = mountNetworkPrompt(() => { void tryLoad(); });
+    const prompt = mountNetworkPrompt(() => { if (update) location.reload(); else void tryLoad(); });
     void tryLoad();
   });
 }

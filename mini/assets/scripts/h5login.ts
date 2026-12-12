@@ -1,11 +1,12 @@
 import { Node } from "cc";
 import type { App } from "./app";
-import { CLIENT_VERSION, loadRelease } from "./cdn";
+import { CLIENT_VERSION, completeRelease, loadRelease, prefetchFullRelease } from "./cdn";
 import { mountFeedback, type FeedbackResult } from "./feedback";
 import { enterCity } from "./game";
 import { buildLoginPage, type LoginPage } from "./loginpage";
 import { mountNetworkPrompt, retryStartup } from "./networkprompt";
 import { H5_OPERATION_LOG_PREFIX, OperationLog } from "./operationlog";
+import { reopenManualOrder } from "./paydata";
 import { canRememberPassword, forgetPassword, readPassword, rememberPassword } from "./rememberedpassword";
 import { h5Timing } from "./polishtiming";
 import { loadH5City } from "./shared/city";
@@ -57,20 +58,18 @@ export async function prepareH5(canvas: Node, preview: boolean) {
   const log = new OperationLog(CLIENT_VERSION);
   log.record("appOpened");
   const { release, page } = await retryStartup(async () => {
-    const release = await loadRelease();
+    const release = await loadRelease(!preview);
     log.setRelease(release.version);
     const rememberSupported = canRememberPassword();
     let account = "";
-    let remember = rememberSupported;
+    let remember = false;
     try {
       account = localStorage.getItem("account") ?? savedLogin()?.account ?? "";
-      remember = rememberSupported && localStorage.getItem("rememberPassword") !== "0";
+      remember = rememberSupported && localStorage.getItem("rememberPassword") === "1";
     } catch { /* Storage may be blocked. */ }
-    const [page, password] = await Promise.all([
-      preview ? null : buildLoginPage(canvas, account, remember, rememberSupported),
-      !preview && remember && account ? readPassword(account) : "",
-    ]);
-    if (page && page.account.string === account && !page.password.string) page.password.string = password;
+    const loginPage = preview ? null : buildLoginPage(canvas, account, remember, rememberSupported);
+    if (!preview) void prefetchFullRelease().catch(() => {});
+    const page = await loginPage;
     return { release, page };
   }, () => log.record("releaseFailed"));
   return { log, release, page };
@@ -152,11 +151,22 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     page.password.placeholder = saved && saved.account === page.account.string.trim() ? "可直接点击登陆" : "请输入密码";
   };
   passwordHint();
+  let passwordLookup = 0;
+  const fillRememberedPassword = async () => {
+    const lookup = ++passwordLookup;
+    const account = page.account.string.trim();
+    if (!page.remember || !account || page.password.string) return;
+    const password = await readPassword(account);
+    if (lookup === passwordLookup && !busy && page.remember && page.account.string.trim() === account && !page.password.string) {
+      page.password.string = password;
+    }
+  };
   page.account.node.on("text-changed", () => {
     page.password.string = "";
     page.maskPassword();
     page.setNote("");
     passwordHint();
+    void fillRememberedPassword();
   });
   page.onRemember(enabled => {
     if (!canRememberPassword()) {
@@ -165,7 +175,12 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     }
     try { localStorage.setItem("rememberPassword", enabled ? "1" : "0"); } catch { /* Storage may be blocked. */ }
     page.setNote("");
-    if (!enabled) void forgetPassword().then(ok => { if (!ok) page.setStatus("无法清除本机密码记录", true); });
+    if (!enabled) {
+      passwordLookup++;
+      void forgetPassword().then(ok => { if (!ok) page.setStatus("无法清除本机密码记录", true); });
+    } else {
+      void fillRememberedPassword();
+    }
   });
   const requireLogin = (message: string, rejected?: SavedLogin) => {
     if (rejected) forgetLogin(rejected);
@@ -174,6 +189,7 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     prompt.show("请重新登录", message, "返回登录");
   };
   let busy = false;
+  void fillRememberedPassword();
   const setBusy = (value: boolean) => { busy = value; page.setBusy(value); };
   const run = async (resume?: SavedLogin) => {
     if (busy || connection) return;
@@ -187,9 +203,9 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
     let windows: Windows | undefined;
     let entered: SavedLogin | undefined;
     try {
-      const role = await enterGame(session, release.wsUrl, account, password, (name, state) => {
+      const [, role] = await Promise.all([completeRelease(), enterGame(session, release.wsUrl, account, password, (name, state) => {
         if (state === "doing") page.setStatus(resume ? "正在恢复登录…" : `${name}…`);
-      }, resume?.token, savedRole(saved?.account === account ? saved : undefined));
+      }, resume?.token, savedRole(saved?.account === account ? saved : undefined))]);
       saved = entered = { account, token: role.token, rid: role.rid, srv_id: role.srv_id, at: Date.now() };
       try {
         localStorage.setItem("account", account);
@@ -204,7 +220,6 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
       page.maskPassword();
       page.setNote("");
       page.setStatus(`已进入游戏：${role.name}，正在加载主城…`);
-      store.load(await loadH5City(session));
       connection = keepConnected(session, release.wsUrl, account, role, (state, message) => {
         if (state === "connected") prompt.hide();
         else if (state === "reconnecting") prompt.reconnecting();
@@ -212,8 +227,9 @@ export function mountH5Login(canvas: Node, page: LoginPage, release: Release, qu
       });
       windows = new Windows(canvas);
       const tips = windows.layer("tip");
-      const app: App = { session: gameplay, store, windows, log, query, ensureConnected: connection.ensureConnected, toast: text => toast(tips, text) };
-      await enterCity(app, social);
+      const app: App = { session: gameplay, store, windows, log, query,
+        reopenOrder: orderNo => reopenManualOrder(orderNo, role.token, location.href), ensureConnected: connection.ensureConnected, toast: text => toast(tips, text) };
+      await enterCity(app, social, loadH5City(session).then(data => store.load(data)));
       log.record("city");
       disposeFeedback = mountFeedback({
         hideTrigger: () => !!(app.windows.layer("full").getChildByName("summon_page")?.activeInHierarchy ||

@@ -39,7 +39,7 @@ class Element extends EventTarget {
 class HTMLCanvasElement extends Element {
   constructor() { super("canvas"); }
   getContext() {
-    return { fillRect() {}, measureText: text => ({ width: Array.from(text).length * 14 }),
+    return { fillRect() {}, drawImage() {}, getImageData: (_x, _y, width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }), measureText: text => ({ width: Array.from(text).length * 14 }),
       createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }), putImageData() {} };
   }
 }

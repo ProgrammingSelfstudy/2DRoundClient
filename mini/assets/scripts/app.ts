@@ -13,6 +13,7 @@ export interface App {
   query: URLSearchParams; // the page's own ?key=value, for the dev conveniences
   toast(text: string): void;
   ensureConnected(): Promise<void>;
+  reopenOrder?(orderNo: string): Promise<string>;
 }
 
 // run what a tap started; what goes wrong (the server did not answer, a file did not load) is told to the player instead of being lost

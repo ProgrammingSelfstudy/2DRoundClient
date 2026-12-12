@@ -1,5 +1,6 @@
 import { GameSocket, type Logged } from "./net.ts";
 import { recv, send } from "./proto/schema.ts";
+import { gatewayURL } from "./release.ts";
 import { Session } from "./session.ts";
 import { enterGame } from "./login.ts";
 import { loadMainCity, type City } from "./city.ts";
@@ -8,10 +9,10 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const sock = new GameSocket();
 const session = new Session(sock);
 // the gateway's WebSocket is on the same host as this page, so the page works from localhost and from a LAN address alike
-const url = new URLSearchParams(location.search).get("ws") ?? `ws://${location.hostname}:8802/ws`;
+const url = gatewayURL(undefined, location);
 
 $("url").textContent = url;
-($("uilink") as HTMLAnchorElement).href = `http://${location.hostname}:8767/`;
+($("uilink") as HTMLAnchorElement).href = location.protocol === "https:" ? location.origin : `http://${location.hostname}:8767/`;
 $("schema").textContent = `${Object.keys(send).length} 个请求，${Object.keys(recv).length} 个响应`;
 sock.onState = s => {
   $("state").textContent = s.replace("closed-ok", "已断开");

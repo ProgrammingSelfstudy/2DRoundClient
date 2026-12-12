@@ -96,7 +96,12 @@ async function diamondTiers(body: Node, view: PayView) {
     await payFrame(get("icon"), VIP_ART, `vip_icon${value(tier.pic)}.png`);
   });
   else payNote(root, "unavailable", "暂无可展示的钻石档位", 330, 440, 600, 60);
-  payNote(root, "tier_note", "扫码付款后由后台确认到账", 330, 12, 644, 36, 23, Color.WHITE);
+  payNote(root, "tier_note", "扫码付款后由后台确认到账", view.reopenOrder ? 200 : 330, 16, 380, 36, 21, Color.WHITE);
+  if (view.reopenOrder) {
+    const link = payNote(root, "reopen_order", "找回已有订单", 536, 16, 210, 48, 23, new Color(255, 226, 142));
+    link.isUnderline = true;
+    dungeonTap(link.node, view.reopenOrder);
+  }
 }
 
 async function klbProducts(body: Node, view: PayView) {

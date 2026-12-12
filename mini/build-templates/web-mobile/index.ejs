@@ -1,0 +1,80 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+
+  <title>Cocos Creator | <%= projectName %></title>
+
+  <!--http://www.html5rocks.com/en/mobile/mobifying/-->
+  <meta name="viewport"
+        content="width=device-width,user-scalable=no,initial-scale=1,minimum-scale=1,maximum-scale=1,minimal-ui=true"/>
+
+  <!--https://developer.apple.com/library/safari/documentation/AppleApplications/Reference/SafariHTMLRef/Articles/MetaTags.html-->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="format-detection" content="telephone=no">
+
+  <!-- force webkit on 360 -->
+  <meta name="renderer" content="webkit"/>
+  <meta name="force-rendering" content="webkit"/>
+  <!-- force edge on IE -->
+  <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1"/>
+  <meta name="msapplication-tap-highlight" content="no">
+
+  <!-- force full screen on some browser -->
+  <meta name="full-screen" content="yes"/>
+  <meta name="x5-fullscreen" content="true"/>
+  <meta name="360-fullscreen" content="true"/>
+
+  <!--fix fireball/issues/3568 -->
+  <!--<meta name="browsermode" content="application">-->
+  <meta name="x5-page-mode" content="app">
+
+  <!--<link rel="apple-touch-icon" href=".png" />-->
+  <!--<link rel="apple-touch-icon-precomposed" href=".png" />-->
+
+  <script>
+    // Start the public release lookup while Cocos downloads. The client verifies the
+    // returned bytes before using them, and can retry with a new request after errors.
+    (() => {
+      const address = new URL(location.href);
+      for (const key of ["acct", "pass", "autologin"]) address.searchParams.delete(key);
+      if (address.href !== location.href) {
+        try { history.replaceState(history.state, "", address); } catch { /* Referrer policy still applies. */ }
+      }
+      if (typeof AbortSignal === "undefined" || !AbortSignal.timeout) return;
+      async function download(path, cache, timeout) {
+        const result = await fetch(path, { cache, signal: AbortSignal.timeout(timeout) });
+        if (!result.ok) throw new Error("HTTP " + result.status);
+        // A slow engine can start its consumer after the network deadline.
+        // Keep detached bytes so a completed early transfer still works then.
+        return new Response(await result.arrayBuffer(), { headers: { "Content-Type": "application/json" } });
+      }
+      const url = "/loginapi/client/config?platform=h5&ver=0.1";
+      const config = download(url, "no-store", 10000);
+      const manifest = config.then(async response => {
+        if (!response.ok) return;
+        const data = await response.clone().json();
+        const preview = ["skilltune", "skilldemo", "skillbtn", "skillpreview"].some(key => address.searchParams.has(key));
+        const path = data.release && ((!preview && data.release.boot_manifest_url) || data.release.manifest_url);
+        if (data.force_update || typeof path !== "string" || !path) return;
+        return { url: path, response: await download(path, "no-cache", 20000) };
+      });
+      manifest.catch(() => {});
+      window.roundStartup = { url, config, manifest };
+    })();
+  </script>
+  <link rel="stylesheet" type="text/css" href="<%= cssUrl %>"/>
+
+</head>
+<body>
+  <div id="GameDiv" cc_exact_fit_screen="true">
+      <div id="Cocos3dGameContainer">
+        <canvas id="GameCanvas" oncontextmenu="event.preventDefault()" tabindex="99"></canvas>
+      </div>
+    </div>
+  <%- include(cocosTemplate, {}) %>
+</body>
+</html>

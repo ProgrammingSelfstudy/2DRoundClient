@@ -27,7 +27,7 @@ export interface City {
   frames: { cmd: number; fields: number }[]; // every command that answered
 }
 
-export async function loadMainCity(session: Session, step: Step): Promise<City> {
+export async function loadMainCity(session: Session, step: Step, finish = () => session.quiet()): Promise<City> {
   const name = `拉取主城数据（10300 起共 ${MAIN_CITY_REQUESTS.length} 个请求）`;
   step(name, "doing");
   let disconnected: Error | undefined;
@@ -36,13 +36,14 @@ export async function loadMainCity(session: Session, step: Step): Promise<City> 
     ...[10922, 10924].map(cmd => session.on(cmd, msg => { icons = applyIconStatuses(icons, (msg.act_list as Msg[]) ?? []); })),
     ...[10923, 10925].map(cmd => session.on(cmd, msg => { icons = applyIconStatuses(icons, [msg]); }))];
   try {
-    for (const [cmd, msg] of MAIN_CITY_REQUESTS) {
+    for (let index = 0; index < MAIN_CITY_REQUESTS.length; index++) {
+      const [cmd, msg] = MAIN_CITY_REQUESTS[index];
       if (disconnected) throw disconnected;
       session.send(cmd, msg ?? {});
-      await new Promise(r => setTimeout(r, 20)); // the real client sends them back to back; a gap keeps the log readable
+      if ((index + 1) % 8 === 0) await new Promise(resolve => setTimeout(resolve, 0));
     }
     if (disconnected) throw disconnected;
-    await session.quiet();
+    await finish();
     const city = { ...readCity(session.last), icons };
     if (!city.role) throw new Error("服务器没有推送角色信息 10301");
     step(name, "done", `收到 ${city.frames.length} 种回复；英雄 ${city.partners.length}，任务 ${city.quests.length}`);
@@ -57,8 +58,12 @@ export async function loadMainCity(session: Session, step: Step): Promise<City> 
 }
 
 export async function loadH5City(session: Session, refreshing = false): Promise<City> {
-  const [, city] = await Promise.all([session.waitFor(10302), loadMainCity(session, () => {})]);
-  await Promise.all((refreshing ? H5_CITY_BADGE_READS : [10800]).map(cmd => session.request(cmd, {}, cmd)));
+  // The gateway dispatches a connection's requests in order. The final badge reply
+  // follows the main-city pushes, so unrelated later pushes need not hold up the UI.
+  const finish = async () => {
+    await Promise.all((refreshing ? H5_CITY_BADGE_READS : [10800]).map(cmd => session.request(cmd, {}, cmd)));
+  };
+  const [, city] = await Promise.all([session.waitFor(10302), loadMainCity(session, () => {}, finish)]);
   return { ...readCity(session.last), icons: city.icons };
 }
 

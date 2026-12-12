@@ -37,3 +37,39 @@ test("config and manifest failures can be retried without reusing a partial rele
     ["/config", "no-store"], ["/manifest", "no-cache"], ["/config", "no-store"], ["/manifest", "no-cache"],
   ]);
 });
+
+test("mandatory updates stop before any release transfer", async t => {
+  const fetched: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    fetched.push(url);
+    return Response.json({ cdn_base: "/cdn", force_update: true, min_version: "2.0" });
+  });
+  await assert.rejects(fetchRelease("/config", page, true), { name: "UpdateRequired", message: /2\.0/ });
+  assert.deepEqual(fetched, ["/config"]);
+});
+
+test("verified login and gameplay manifests load independently and reject changed bytes", async t => {
+  const { createHash } = await import("node:crypto");
+  const hash = (data: string) => createHash("sha256").update(data).digest("hex");
+  const boot = JSON.stringify({ version: "v2", files: {} });
+  const full = JSON.stringify({ version: "v2", files: { "city.json": { hash: "ab" } } });
+  const release = { version: "v2", manifest_url: "/full", manifest_hash: hash(full),
+    boot_manifest_url: "/boot", boot_manifest_hash: hash(boot) };
+  const fetched: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    fetched.push(url);
+    return url === "/config" ? Response.json({ cdn_base: "/cdn", release }) : new Response(url === "/boot" ? boot : full);
+  });
+  const data = await fetchRelease("/config", page, true);
+  assert.deepEqual(fetched, ["/config", "/boot"]);
+  assert.deepEqual(await data.loadFull!(), JSON.parse(full));
+  release.boot_manifest_hash = hash(boot + " ");
+  await assert.rejects(fetchRelease("/config", page, true), /摘要不匹配/);
+  release.boot_manifest_hash = hash(boot);
+  release.manifest_hash = hash(full + " ");
+  const damaged = await fetchRelease("/config", page, true);
+  await assert.rejects(damaged.loadFull!(), /摘要不匹配/);
+  await assert.rejects(fetchRelease("/config", page), /摘要不匹配/);
+  release.manifest_hash = "";
+  await assert.rejects(fetchRelease("/config", page, true), /摘要/);
+});

@@ -37,11 +37,13 @@ def login_response(handler, base):
     auth = request_path(handler.path).endswith(ACCOUNT_SUFFIXES + ("/userlogin/yxmmdasba",))
     payment = is_pay_request(handler.path)
     target = request_path(handler.path).removeprefix(PREFIX) if payment else handler.path[len(PREFIX):]
+    reopening = payment and target == "/pay/reopen"
     if payment:
         route = PAY_PATH.fullmatch(target)
-        if not route:
+        if not route and not reopening:
             return handler.send_error(404)
-        if handler.command != ("POST" if route.group(1) == "proof" else "GET"):
+        allowed = {"POST"} if reopening or route.group(1) == "proof" else {"GET", "POST"} if route.group(1) == "order" else {"GET"}
+        if handler.command not in allowed:
             return handler.send_error(405)
 
     def reply(status, body, headers):
@@ -51,6 +53,9 @@ def login_response(handler, base):
         cache = "no-store" if auth or payment else headers.get("Cache-Control")
         if cache:
             handler.send_header("Cache-Control", cache)
+        for name in ("Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options", "X-Frame-Options"):
+            if headers.get(name):
+                handler.send_header(name, headers[name])
         if headers.get("Allow"):
             handler.send_header("Allow", headers["Allow"])
         handler.end_headers()
@@ -63,7 +68,7 @@ def login_response(handler, base):
             length = int(handler.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        limit = MAX_PAY_PROOF if payment else MAX_ACCOUNT_FORM
+        limit = MAX_PAY_PROOF if payment and target.startswith("/pay/proof/") else MAX_ACCOUNT_FORM
         if not 0 <= length <= limit:
             return reply(413 if length > limit else 400, b"invalid request body length", {})
         form = handler.rfile.read(length)
@@ -74,6 +79,11 @@ def login_response(handler, base):
             headers["Content-Type"] = content_type
 
     req = Request(base + target, data=form, headers=headers, method=handler.command)
+    if payment:
+        # These headers belong only to the operator-configured upstream, never a redirect.
+        for name in ("Authorization", "X-Order-Access"):
+            if handler.headers.get(name):
+                req.add_unredirected_header(name, handler.headers[name])
     try:
         try:
             response = urlopen(req, timeout=8)

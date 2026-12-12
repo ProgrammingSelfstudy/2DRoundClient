@@ -61,42 +61,33 @@ export async function buildLoginPage(canvas: Node, account: string, remember = t
     const k = Math.max(vs.width / W, vs.height / H);
     bgNode.getComponent(UITransform)!.setContentSize(W * k, H * k);
   };
-  try {
-    const bg = child(root, "bg", 0, 0, W, H);
-    bgNode = bg;
-    const s = bg.addComponent(Sprite);
-    s.sizeMode = Sprite.SizeMode.CUSTOM;
-    s.spriteFrame = await spriteFrame("boot/first_loading_bg.webp");
-    cover();
-  } catch (e) {
-    console.error("login background:", e);
-    root.destroy();
-    throw new Error("无法加载登录背景，请重试。");
-  }
-  try {
-    const logo = child(root, "logo", 0, 330, 560, 376);
-    const ls = logo.addComponent(Sprite);
-    ls.sizeMode = Sprite.SizeMode.CUSTOM;
-    ls.spriteFrame = await spriteFrame("boot/txt_cn_logo.webp");
-    logo.getComponent(UITransform)!.setContentSize(560, 376);
-  } catch (e) {
-    console.error("login logo:", e);
-  }
-
-  // the original panel, 500x360, its bottom-left corner placed so the panel sits in the lower middle
+  const bg = child(root, "bg", 0, 0, W, H);
+  bgNode = bg;
+  const bgSprite = bg.addComponent(Sprite);
+  bgSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+  const logo = child(root, "logo", 0, 330, 560, 376);
+  const logoSprite = logo.addComponent(Sprite);
+  logoSprite.sizeMode = Sprite.SizeMode.CUSTOM;
   let acct: EditBox | null = null, pass: EditBox | null = null;
   let bLogin: Node | null = null, bRegist: Node | null = null, loginText: Label | null = null;
   try {
-    const layout = await loadJson<LNode>("layouts/login/user_panel.json"); // the file is the tree itself
-    const built = await buildLayout(layout, root, { hide: ["btn_mail"] });
-    built.root.setPosition(-250, -360, 0);
-    acct = built.byName.get("user_name_input")!.getComponent(EditBox);
-    pass = built.byName.get("password_input")!.getComponent(EditBox);
-    bLogin = built.byName.get("btn_login") ?? null;
-    bRegist = built.byName.get("btn_regist") ?? null;
+    const [background, mark, layout] = await Promise.all([
+      spriteFrame("boot/first_loading_bg.webp"),
+      spriteFrame("boot/txt_cn_logo.webp").catch(error => { console.warn("login logo:", error); return null; }),
+      loadJson<LNode>("layouts/login/user_panel.json").then(tree => buildLayout(tree, root, { hide: ["btn_mail"] })),
+    ]);
+    bgSprite.spriteFrame = background;
+    cover();
+    if (mark) logoSprite.spriteFrame = mark;
+    logo.getComponent(UITransform)!.setContentSize(560, 376);
+    layout.root.setPosition(-250, -360, 0);
+    acct = layout.byName.get("user_name_input")?.getComponent(EditBox) ?? null;
+    pass = layout.byName.get("password_input")?.getComponent(EditBox) ?? null;
+    bLogin = layout.byName.get("btn_login") ?? null;
+    bRegist = layout.byName.get("btn_regist") ?? null;
     loginText = bLogin?.getChildByName("text")?.getComponent(Label) ?? null;
-  } catch (e) {
-    console.error("login panel:", e);
+  } catch (error) {
+    console.error("login page:", error);
   }
   if (!acct || !pass || !bLogin || !bRegist) {
     root.destroy();
